@@ -327,6 +327,14 @@ struct PresentSink::ScanoutMonitor {
         std::lock_guard lock(mutex_);
         return tracker_.snapshot(nowQpc, active, compositionMode);
     }
+    // Default: no polling thread. The Present owner feeds the tracker with one
+    // GetFrameStatistics per Present (pollInline), like FrameDoubler 3.x, which removes a
+    // ~2.4-4 ms high-resolution timer thread. VEYRA_SCANOUT_THREAD=1 (or the raw scanout
+    // log, which needs 0.5 ms polling) keeps the sub-refresh polling thread.
+    static bool threadRequested(bool fileMode) {
+        static const bool forced = GetEnvironmentVariableW(L"VEYRA_SCANOUT_THREAD", nullptr, 0) > 0;
+        return forced || fileMode;
+    }
     void start(IDXGISwapChain* chain) {
         stop();
         if (!chain) return;
@@ -335,13 +343,39 @@ struct PresentSink::ScanoutMonitor {
             latestFixed_ = {};
         }
         chain_ = chain;
+        inline_ = !threadRequested(hasFile_.load(std::memory_order_relaxed));
         running_.store(true, std::memory_order_release);
-        thread_ = std::thread([this] { run(); });
+        if (!inline_) thread_ = std::thread([this] { run(); });
     }
     void stop() {
         running_.store(false, std::memory_order_release);
         if (thread_.joinable()) thread_.join();
+        inline_ = false;
         chain_.Reset();
+    }
+    // Present-owner thread only, after Present(). No-op in thread mode.
+    void pollInline() {
+        if (!inline_ || !running_.load(std::memory_order_acquire) || !chain_) return;
+        DXGI_FRAME_STATISTICS stats{};
+        const HRESULT hr = chain_->GetFrameStatistics(&stats);
+        LARGE_INTEGER polled{};
+        QueryPerformanceCounter(&polled);
+        if (FAILED(hr)) {
+            if (hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT) {
+                std::lock_guard lock(mutex_);
+                tracker_.observeDisjoint(polled.QuadPart);
+                latestFixed_ = {};
+            }
+            return;
+        }
+        if (!stats.SyncQPCTime.QuadPart) return;
+        const double periodQpc = periodQpc_.load(std::memory_order_relaxed);
+        const bool vrrActive = vrrActive_.load(std::memory_order_relaxed);
+        std::lock_guard lock(mutex_);
+        latestFixed_ = vrrActive ? DXGI_FRAME_STATISTICS{} : stats;
+        tracker_.observe({stats.PresentCount, stats.PresentRefreshCount,
+                          stats.SyncRefreshCount, stats.SyncQPCTime.QuadPart,
+                          periodQpc, vrrActive, polled.QuadPart});
     }
     void close() {
         stop();
@@ -523,6 +557,7 @@ private:
     std::atomic<bool> vrrActive_{false};
     std::thread thread_;
     std::atomic<bool> running_{false};
+    bool inline_ = false;
     ComPtr<IDXGISwapChain> chain_;
 };
 
@@ -996,6 +1031,7 @@ bool PresentSink::present(Status& status, bool retainDisplaySlot)
         // Query GetFrameStatistics AFTER Present() so synchronous DXGI stats
         // overhead never adds to capture-to-display latency.
         sampleDisplayLatency();
+        if(scanoutMonitor_)scanoutMonitor_->pollInline();
     }
     if(SUCCEEDED(hr)&&!xess_&&scanoutMonitor_&&scanoutMonitor_->hasLogFile()){
         LARGE_INTEGER after{};QueryPerformanceCounter(&after);
