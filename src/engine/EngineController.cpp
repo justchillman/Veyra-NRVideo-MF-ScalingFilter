@@ -766,8 +766,8 @@ uint64_t EngineController::publishSettingsRequest(EnhancementSettings s, std::op
     desiredNodeOrder_=order;desired_=s;snapshot_.desired=s;snapshot_.applying=snapshot_.applied!=desired_;
     return s.revision;
 }
-void EngineController::saveFrame(const std::wstring& path,uint64_t requiredRevision,sink::HdrScreenshotMode hdrMode){
-    std::lock_guard lock(mutex_);savePath_=path;saveRevision_=requiredRevision;saveHdrMode_=hdrMode;
+void EngineController::saveFrame(const std::wstring& path,uint64_t requiredRevision,sink::HdrScreenshotMode hdrMode,bool original){
+    std::lock_guard lock(mutex_);savePath_=path;saveRevision_=requiredRevision;saveHdrMode_=hdrMode;saveOriginal_=original;
     snapshot_.savedFramePath.clear();snapshot_.savedFrameSecondaryPath.clear();snapshot_.savedFrameConvertedToSdr=false;
 }
 bool EngineController::requestRecording(const RecordingSettings& options,std::wstring& error){return recorder_->start(options,error);}
@@ -3494,20 +3494,21 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                 // Playing video and capture share the presenter's asynchronous
                 // readback. Paused file frames and still-image export use the
                 // current graph output, including the still image's alpha.
-                std::wstring save;sink::HdrScreenshotMode saveHdrMode=sink::HdrScreenshotMode::AutoSdr;EnhancementSettings requested;std::optional<ChainRuntimeOrder> requestedOrder;
+                std::wstring save;bool saveOriginal=false;sink::HdrScreenshotMode saveHdrMode=sink::HdrScreenshotMode::AutoSdr;EnhancementSettings requested;std::optional<ChainRuntimeOrder> requestedOrder;
                 {std::lock_guard lock(mutex_);requested=desired_;requestedOrder=desiredNodeOrder_;
                  if(isImage)requested.multiplier=1;
                  if(saveRevision_&&(snapshot_.rejectedRevision==saveRevision_||requested.revision>saveRevision_))savePath_.clear();
                  if(!savePath_.empty()&&hasOutput&&!liveScreenshot.active()&&
                     (!saveRevision_||snapshot_.applied.revision==saveRevision_)&&
                     ((!paused_&&!isImage)||(!refreshPausedFrame_&&requestedOrder==options.nodeOrder&&
-                        requested.sameActiveVideoParameters(snapshot_.applied)))){save.swap(savePath_);saveHdrMode=saveHdrMode_;}
+                        requested.sameActiveVideoParameters(snapshot_.applied)))){save.swap(savePath_);saveHdrMode=saveHdrMode_;saveOriginal=saveOriginal_;}
                  if(savePath_.empty())saveRevision_=0;}
-                if (!save.empty() && (isCapture || (!isImage && !paused_))) {
+                if (!save.empty() && (saveOriginal || isCapture || (!isImage && !paused_))) {
                     const float hdrPeakNits = graph->sourceColor().isHdrPath()
                         ? pipeline::hdrToneMapPeak(graph->sourceColor()).nits
                         : 1000.0f;
-                    liveScreenshot.request(std::move(save), saveHdrMode, hdrPeakNits);
+                    liveScreenshot.request(std::move(save), saveHdrMode, hdrPeakNits, saveOriginal);
+                    if(saveOriginal && (paused_ || isImage)) refreshPausedFrame_=true;
                     presenter->setCapture(&capturesWithScreenshot);
                 } else if(!save.empty()){try{sink::RgbaImage result;auto e=std::filesystem::path(save).extension().wstring();for(auto& c:e)c=towlower(c);
                     const auto saved=[this](const std::wstring& path,const std::wstring& secondaryPath,bool convertedToSdr,const std::wstring& message){
@@ -3986,7 +3987,7 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                         if(cachedFrame){
                             pipeline::EnhanceGraph::FrameOutputs refreshed;
                             const double refreshPtsMs=cachedPacket.pts.toDouble()*1000.0;
-                            if(graph->process(cachedFrame,refreshPtsMs,true,refreshed,cachedPacket.sequence,&cachedPacket.colorInfo,&cachedPacket.hardwareSurface,false,{},0,true,{},cachedPacket.doviEl,&cachedPacket.doviP7)){
+                            if(graph->process(cachedFrame,refreshPtsMs,true,refreshed,cachedPacket.sequence,&cachedPacket.colorInfo,&cachedPacket.hardwareSurface,liveScreenshot.needsOriginal()||comparisonMode_!=0,{},0,true,{},cachedPacket.doviEl,&cachedPacket.doviP7)){
                                 out=refreshed;
                                 hasOutput=true;
                                 // Custom: the still frame is re-presented below, so
@@ -5623,7 +5624,7 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                             preblitOrderOk=presenter->orderGraphAfterPreblit(ring.queue());
                     };
                     if(!historyReset)checkpoint();
-                    processed=preblitOrderOk&&!injectedReject&&graph->process(frame,pts,historyReset,out,pkt.sequence,&pkt.colorInfo,&pkt.hardwareSurface,comparisonMode_!=0,admitFg,pairFgMultiplier,(paused_||isImage)&&transaction,checkpoint,pkt.doviEl,&pkt.doviP7,isCapture||fileGpuHeadroom);}
+                    processed=preblitOrderOk&&!injectedReject&&graph->process(frame,pts,historyReset,out,pkt.sequence,&pkt.colorInfo,&pkt.hardwareSurface,comparisonMode_!=0||liveScreenshot.needsOriginal(),admitFg,pairFgMultiplier,(paused_||isImage)&&transaction,checkpoint,pkt.doviEl,&pkt.doviP7,isCapture||fileGpuHeadroom);}
                     presenter->endReflex(currentReflexFrame);
                     if(!preblitOrderOk){status(L"GPU 送显队列等待失败，已停止。详见日志",true);break;}
                     processSlotWaitMs=ring.cpuWaitMilliseconds()-processWaitMsBase;
@@ -5723,7 +5724,7 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                         bool rolledBack=false;
                         {
                             EngineWatchdog::ScopedGrace rollbackGrace(watchdog_.get(), 35000, "graph-rollback");
-                            rolledBack=graph->initialize(gd,&stop_)&&openPreparedPresenter(options)&&graph->process(frame,pts,true,out,pkt.sequence,&pkt.colorInfo,&pkt.hardwareSurface,comparisonMode_!=0,{},0,false,{},pkt.doviEl,&pkt.doviP7);
+                            rolledBack=graph->initialize(gd,&stop_)&&openPreparedPresenter(options)&&graph->process(frame,pts,true,out,pkt.sequence,&pkt.colorInfo,&pkt.hardwareSurface,comparisonMode_!=0||liveScreenshot.needsOriginal(),{},0,false,{},pkt.doviEl,&pkt.doviP7);
                         }
                         if(rolledBack){
                             publishFrameGenerationCapabilities();

@@ -1123,6 +1123,8 @@ bool VideoPresenter::presentImpl(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRi
         const uint32_t preferredHeight=graph.usesPreviewDisplayResolution()?graph.workHeight():graph.sourceHeight();
         PresentCapture::Frame captureFrame{source,graph.outputFormat(),graph.workWidth(),graph.workHeight(),hdrMode,graph.outputDitherStep(),generated,preferredWidth,preferredHeight,graph.highQualityPresentation()};
         captureFrame.pacingOffset100ns=displaySlotOffset100ns.value_or(0);
+        captureFrame.originalTexture=(!generated && referencesValid) ? graph.sourceReference(slot) : nullptr;
+        captureFrame.originalHdr=graph.hdrWorking();
         if(capture_)captureRecorded=capture_->record(list,captureFrame);
         if(contentTap){
             // A new blit replaces any prepared frame that did not flip.

@@ -406,7 +406,7 @@ public:
     // thread (never the UI thread). Read by the engine's GPU overload guard.
     void reportGpuUtilization(double percent){gpuUtilization_.store(percent,std::memory_order_relaxed);}
     void saveFrame(const std::wstring& path, uint64_t requiredRevision = 0,
-                   sink::HdrScreenshotMode hdrMode = sink::HdrScreenshotMode::AutoSdr);
+                   sink::HdrScreenshotMode hdrMode = sink::HdrScreenshotMode::AutoSdr, bool original = false);
     void startExport(const std::wstring& input,const std::wstring& output,PlayerOptions,bool hevc);
     PlayerSnapshot snapshot()const;
     // Live recording of the processed picture and the played sound
@@ -484,6 +484,7 @@ private:
     PresentationUpscaler presentationUpscaler_=PresentationUpscaler::Legacy;
     unsigned presentationUpscalerStrength_=kDefaultUpscalerStrength;
     std::wstring savePath_;
+    bool saveOriginal_=false;
     uint64_t saveRevision_=0;
     sink::HdrScreenshotMode saveHdrMode_=sink::HdrScreenshotMode::AutoSdr;
     // Declared before virtualCamera_ and worker_: outlives both the virtual

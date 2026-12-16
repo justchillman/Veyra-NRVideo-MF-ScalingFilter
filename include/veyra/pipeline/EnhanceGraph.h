@@ -878,6 +878,7 @@ public:
     bool nrPreparing() const { return nrPreparing_; }
     bool fgEnabled() const { return fgEnabled_; }
     bool hdrOutput() const { return desc_.hdrOutput; }
+    bool hdrWorking() const { return desc_.hdrWorking(); }
     // Whether the *source* is HDR (PQ/HLG ingress). The brightness curve is restricted
     // to real HDR sources: an SDR source has no true highlights, so the roll-off and
     // the ceiling could never engage and the control would silently do nothing.

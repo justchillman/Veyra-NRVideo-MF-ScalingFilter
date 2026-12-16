@@ -3,6 +3,10 @@
 #include "veyra/Log.h"
 
 #include <chrono>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <DirectXPackedVector.h>
 #include <cwctype>
 #include <filesystem>
 #include <format>
@@ -17,8 +21,8 @@ bool isJpegExtension(const std::wstring& path) {
     return ext == L".jpg" || ext == L".jpeg";
 }
 LiveScreenshot::Result writeScreenshot(std::wstring path, sink::ImageReadback readback,
-                                       sink::HdrScreenshotMode hdrMode, float hdrSourcePeakNits) {
-    const bool hdr = readback.format != DXGI_FORMAT_R8G8B8A8_UNORM;
+                                       sink::HdrScreenshotMode hdrMode, float hdrSourcePeakNits, bool original, bool originalHdr) {
+    const bool hdr = original ? originalHdr : readback.format != DXGI_FORMAT_R8G8B8A8_UNORM;
     const auto result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(result)) {
         log::warn("image-save", std::format("live screenshot COM initialization failed hr=0x{:08X}", unsigned(result)));
@@ -29,6 +33,22 @@ LiveScreenshot::Result writeScreenshot(std::wstring path, sink::ImageReadback re
         sink::RgbaImage raw;
         if (!sink::readImagePixels(readback, raw)) return {std::move(path), {}, hdr, false, false};
         readback.buffer.Reset();
+        if (original && !hdr) {
+            if (readback.format != DXGI_FORMAT_R16G16B16A16_FLOAT || raw.pixels.size() != size_t(raw.width)*raw.height*8) return {std::move(path), {}, false, false, false};
+            sink::RgbaImage sdr; sdr.width=raw.width; sdr.height=raw.height; sdr.pixels.resize(size_t(raw.width)*raw.height*4);
+            for(size_t i=0;i<size_t(raw.width)*raw.height;++i) {
+                uint16_t half[4]; std::memcpy(half,raw.pixels.data()+i*8,8);
+                for(size_t c=0;c<3;++c) {
+                    float v=DirectX::PackedVector::XMConvertHalfToFloat(half[c]);
+                    if(!std::isfinite(v)) v=0; v=std::clamp(v,0.0f,1.0f);
+                    v=v<=0.0031308f ? 12.92f*v : 1.055f*std::pow(v,1.0f/2.4f)-0.055f;
+                    sdr.pixels[i*4+c]=static_cast<uint8_t>(std::lround(v*255.0f));
+                }
+                sdr.pixels[i*4+3]=255;
+            }
+            const bool saved=sink::saveImage(path,sdr,isJpegExtension(path),sink::ImageAlpha::Opaque);
+            return {std::move(path),{},false,false,saved};
+        }
         if (hdr) {
             auto saved = sink::saveHdrFrame(path, raw, readback.format, hdrMode, hdrSourcePeakNits);
             if (saved.saved) {
@@ -47,8 +67,10 @@ LiveScreenshot::Result writeScreenshot(std::wstring path, sink::ImageReadback re
 }
 }
 
-void LiveScreenshot::request(std::wstring path, sink::HdrScreenshotMode hdrMode, float hdrSourcePeakNits) {
+void LiveScreenshot::request(std::wstring path, sink::HdrScreenshotMode hdrMode, float hdrSourcePeakNits, bool original) {
     path_ = std::move(path);
+    original_ = original;
+    deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     hdrMode_ = hdrMode;
     hdrSourcePeakNits_ = hdrSourcePeakNits;
 }
@@ -63,13 +85,16 @@ bool LiveScreenshot::needsFrame() const {
 
 bool LiveScreenshot::record(ID3D12GraphicsCommandList* list, const Frame& frame) {
     if (!needsFrame() || frame.generated) return false;
+    auto* texture=original_ ? frame.originalTexture : frame.texture;
+    if(original_ && !texture) return false;
+    capturedOriginalHdr_=frame.originalHdr;
     Microsoft::WRL::ComPtr<ID3D12Device> device;
-    if (!frame.texture || FAILED(frame.texture->GetDevice(IID_PPV_ARGS(&device))) ||
-        !sink::prepareImageReadback(device.Get(), frame.texture, readback_)) {
+    if (!texture || FAILED(texture->GetDevice(IID_PPV_ARGS(&device))) ||
+        !sink::prepareImageReadback(device.Get(), texture, readback_)) {
         failed_ = Result{std::exchange(path_, {}), {}, frame.hdrMode != 0, false, false};
         return false;
     }
-    sink::recordImageReadback(list, frame.texture, readback_);
+    sink::recordImageReadback(list, texture, readback_);
     return true;
 }
 
@@ -86,6 +111,10 @@ void LiveScreenshot::discarded() {
 
 std::optional<LiveScreenshot::Result> LiveScreenshot::poll() {
     if (failed_) return std::exchange(failed_, std::nullopt);
+    if (needsFrame() && std::chrono::steady_clock::now() >= deadline_) {
+        log::warn("image-save", "screenshot timed out waiting for a valid frame");
+        return Result{std::exchange(path_, {}), {}, false, false, false};
+    }
     if (fence_) {
         const auto completed = fence_->GetCompletedValue();
         if (completed == UINT64_MAX) {
@@ -102,7 +131,7 @@ std::optional<LiveScreenshot::Result> LiveScreenshot::poll() {
             const auto mode = hdrMode_;
             const float peak = hdrSourcePeakNits_;
             try {
-                writer_ = std::async(std::launch::async, writeScreenshot, std::move(path), std::move(captured), mode, peak);
+                writer_ = std::async(std::launch::async, writeScreenshot, std::move(path), std::move(captured), mode, peak, original_, capturedOriginalHdr_);
             } catch (const std::exception& e) {
                 log::warn("image-save", std::format("live screenshot writer start failed: {}", e.what()));
                 return Result{{}, {}, hdr, false, false};

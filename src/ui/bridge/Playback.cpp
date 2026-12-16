@@ -738,8 +738,10 @@ bool QmlPlayerBridge::takeScreenshot() {
     if (screenshotBusy()) { emit notice(tr("请等待当前图片导出完成"), true); return false; }
     const QString folder = screenshotDirectory();
     if (!QDir().mkpath(folder)) { emit notice(tr("截图目录不可用：%1").arg(folder), true); return false; }
-    const QString name = QStringLiteral("veyra-%1.png")
-                             .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));
+    const bool original = impl_->holdKeyDown;
+    const QString name = QStringLiteral("veyra-%1_%2.png")
+                             .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")),
+                                  original ? QStringLiteral("original") : QStringLiteral("process"));
     const QString path = QDir(folder).filePath(name);
     uint64_t revision=0;
     if(!restoreNrLabPreview(&revision))return false;
@@ -747,7 +749,9 @@ bool QmlPlayerBridge::takeScreenshot() {
     const auto hdrMode = modeStr == QLatin1String("both") ? sink::HdrScreenshotMode::Both
         : modeStr == QLatin1String("hdr") ? sink::HdrScreenshotMode::HdrOnly
         : sink::HdrScreenshotMode::AutoSdr;
-    impl_->engine.saveFrame(wideOf(QDir::toNativeSeparators(path)),revision,hdrMode);
+    // Snapshot the key state at the time of the request; the asynchronous
+    // capture must not change source when the key is subsequently released.
+    impl_->engine.saveFrame(wideOf(QDir::toNativeSeparators(path)),revision,hdrMode,original);
     impl_->pendingScreenshot=path;
     impl_->pendingScreenshotDeadline=QDateTime::currentMSecsSinceEpoch()+30000;
     impl_->lastScreenshot.clear();

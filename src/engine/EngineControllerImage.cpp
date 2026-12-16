@@ -126,18 +126,18 @@ void EngineController::runLargeImage(HWND window,const sink::RgbaImage& original
             snapshot_.applying=desired_!=applied||desiredNodeOrder_!=appliedOrder;
             snapshot_.metrics.resolution.settingsRevision=applied.revision;
         }
-        std::wstring save;
+        std::wstring save; bool saveOriginal=false;
         {
             std::lock_guard lock(mutex_);
             if(saveRevision_&&(snapshot_.rejectedRevision==saveRevision_||desired_.revision>saveRevision_))savePath_.clear();
             if(!savePath_.empty()&&(!saveRevision_||applied.revision==saveRevision_)&&
-                renderedMatches(desired_,desiredNodeOrder_))save.swap(savePath_);
+                renderedMatches(desired_,desiredNodeOrder_)){save.swap(savePath_);saveOriginal=saveOriginal_;}
             if(savePath_.empty())saveRevision_=0;
         }
         if(!save.empty()){
             try {
                 auto ext=std::filesystem::path(save).extension().wstring();for(auto& c:ext)c=towlower(c);
-                if(!sink::saveImage(save,enhanced,ext==L".jpg"||ext==L".jpeg"))status(L"图片保存失败（目标可能已存在）",false);
+                if(!sink::saveImage(save,saveOriginal?original:enhanced,ext==L".jpg"||ext==L".jpeg"))status(L"图片保存失败（目标可能已存在）",false);
                 else {
                     {std::lock_guard lock(mutex_);snapshot_.savedFramePath=save;snapshot_.savedFrameSecondaryPath.clear();snapshot_.savedFrameConvertedToSdr=false;}
                     status(L"图片已保存，完整结果仍可继续预览");

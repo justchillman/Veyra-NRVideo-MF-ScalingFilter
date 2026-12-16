@@ -4,6 +4,7 @@
 #include "veyra/sink/ImageExportSink.h"
 #include <filesystem>
 #include <chrono>
+#include <cmath>
 #include <thread>
 #include <iostream>
 #include <string_view>
@@ -12,6 +13,42 @@ using namespace veyra::engine;
 namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
+
+int originalFixture(HWND window,const std::filesystem::path& dir,const std::wstring& video) {
+    using namespace veyra::sink;
+    RgbaImage input;input.width=128;input.height=128;input.pixels.resize(128*128*4);
+    for(unsigned y=0;y<128;++y)for(unsigned x=0;x<128;++x){
+        const size_t p=(size_t(y)*128+x)*4;
+        input.pixels[p]=uint8_t(32+x);input.pixels[p+1]=uint8_t(40+y);
+        input.pixels[p+2]=uint8_t(50+(x+y)/2);input.pixels[p+3]=255;
+    }
+    const auto fixture=dir/L"original-fixture-input.png";
+    const auto processed=dir/L"original-fixture-processed.png";
+    const auto original=dir/L"original-fixture-original.png";
+    if(!saveImage(fixture.wstring(),input))return 1;
+    EngineController engine;engine.setVolume(0,true);
+    EnhancementSettings settings;settings.color.enabled=true;settings.color.exposure=1.0f;
+    engine.open(window,video==L"unused"?fixture.wstring():video,PlayerOptions::from(settings));
+    auto wait=[&](auto predicate){const auto end=Clock::now()+20s;
+        while(Clock::now()<end){MSG m;while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageW(&m);}
+            const auto s=engine.snapshot();if(s.failed)return false;if(predicate(s))return true;std::this_thread::sleep_for(10ms);}return false;};
+    bool ok=wait([](const auto& s){return s.frames>=1&&!s.applying;});
+    if(ok){engine.saveFrame(processed.wstring());ok=wait([&](const auto& s){return s.savedFramePath==processed.wstring();});}
+    if(ok){engine.comparison(1,false);engine.saveFrame(original.wstring(),0,HdrScreenshotMode::AutoSdr,true);engine.comparison(0,false);
+        ok=wait([&](const auto& s){return s.savedFramePath==original.wstring();});}
+    RgbaImage a,b;
+    ok=ok&&loadImage(original.wstring(),a)&&loadImage(processed.wstring(),b)&&
+       a.width==input.width&&a.height==input.height&&b.width==input.width&&b.height==input.height;
+    if(ok){double sourceError=0,effectDifference=0;size_t n=0;
+        for(size_t p=0;p<input.pixels.size();p+=4)for(size_t c=0;c<3;++c){
+            sourceError+=std::abs(int(a.pixels[p+c])-int(input.pixels[p+c]));
+            effectDifference+=std::abs(int(a.pixels[p+c])-int(b.pixels[p+c]));++n;}
+        sourceError/=n;effectDifference/=n;
+        std::cout<<"FIXTURE originalError="<<sourceError<<" effectDifference="<<effectDifference<<std::endl;
+        ok=sourceError<=3.0&&effectDifference>=10.0;
+    }
+    engine.stop();return ok?0:1;
+}
 
 int liveScreenshot(HWND window, const wchar_t* input, const std::filesystem::path& dir,
                    bool capture, bool vfg, bool hdr, bool simulateCapture) {
@@ -123,13 +160,15 @@ int wmain(int argc,wchar_t** argv){
     const size_t prefix = screenshot ? shot.size() : mode.starts_with(control) ? control.size() : 0;
     const auto suffix = mode.substr(prefix);
     const bool live = prefix && (suffix.empty() || suffix == L"-hdr" || suffix == L"-vfg" || suffix == L"-vfg-hdr");
-    if(argc!=3&&!live)return 2;
+    const bool fixture=argc==4&&mode==L"--original-fixture";
+    if(argc!=3&&!live&&!fixture)return 2;
     const std::filesystem::path dir=argv[2];std::filesystem::create_directories(dir);
     if(live)veyra::Logger::instance().startAsync();
     veyra::Logger::instance().openFile((dir/L"engine.log").wstring());
     if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 2;
     HWND window=CreateWindowExW(0,L"STATIC",L"Screenshot combination regression",WS_OVERLAPPEDWINDOW|WS_VISIBLE,80,80,960,600,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!window){CoUninitialize();return 2;}
+    if(fixture){const int result=originalFixture(window,dir,argv[1]);DestroyWindow(window);CoUninitialize();return result;}
     if(live){
         const int result=liveScreenshot(window, argv[1], dir, screenshot,
                                         suffix.starts_with(L"-vfg"), suffix.ends_with(L"-hdr"), !file);
@@ -169,6 +208,32 @@ int wmain(int argc,wchar_t** argv){
             const bool saved=wait([&](const auto&){return std::filesystem::exists(actual)&&std::filesystem::file_size(actual)>100;});
             veyra::sink::RgbaImage decoded;const bool reopened=saved&&veyra::sink::loadImage(actual.wstring(),decoded)&&decoded.width>0&&decoded.height>0;
             std::cout<<"SCREENSHOT nr="<<nr<<" hdrRequested="<<hdr<<" hdrOutput="<<hdrOutput<<" paused="<<paused<<" saved="<<saved<<" reopened="<<reopened<<std::endl;ok=reopened&&ok;
+            // A hold request remains original even if comparison is released
+            // immediately after the request. Exercise live and paused paths.
+            const auto original=dir/(std::to_wstring(nr)+L"-"+std::to_wstring(hdr)+L"-"+std::to_wstring(paused)+L"-original.png");
+            engine.comparison(1,false);
+            engine.saveFrame(original.wstring(),0,veyra::sink::HdrScreenshotMode::AutoSdr,true);
+            engine.comparison(0,false);
+            const bool originalSaved=wait([&](const auto& s){return s.savedFramePath==original.wstring()&&std::filesystem::exists(original);});
+            veyra::sink::RgbaImage originalImage;
+            const bool originalReopened=originalSaved&&veyra::sink::loadImage(original.wstring(),originalImage)&&originalImage.width>0&&originalImage.height>0;
+            std::cout<<"ORIGINAL nr="<<nr<<" hdrRequested="<<hdr<<" paused="<<paused<<" saved="<<originalSaved<<" reopened="<<originalReopened<<std::endl;
+            ok=originalReopened&&ok;
+            // On a paused SDR frame with all enhancements disabled, the two
+            // paths must encode the same picture. This catches transfer-curve
+            // mistakes and stale or unrelated originals, not just file I/O.
+            if(paused&&!nr&&!hdr&&reopened&&originalReopened){
+                bool matching=decoded.width==originalImage.width&&decoded.height==originalImage.height&&decoded.pixels.size()==originalImage.pixels.size();
+                double total=0;size_t samples=0;
+                if(matching){
+                    for(size_t p=0;p+3<decoded.pixels.size();p+=4)for(size_t c=0;c<3;++c){
+                        total+=std::abs(int(decoded.pixels[p+c])-int(originalImage.pixels[p+c]));++samples;
+                    }
+                    matching=samples&&total/double(samples)<=3.0;
+                }
+                std::cout<<"ORIGINAL_SDR meanError="<<(samples?total/double(samples):-1)<<" matching="<<matching<<std::endl;
+                ok=matching&&ok;
+            }
         }
         failures+=!ok;engine.stop();
     }

@@ -25,6 +25,8 @@ public:
         // and the frame's scheduled scanout/deadline. Consumers that stamp on a
         // presentation grid add this offset so early flips do not distort cadence.
         int64_t pacingOffset100ns=0;
+        ID3D12Resource* originalTexture=nullptr; // same leased real frame, COMMON
+        bool originalHdr=false;
     };
     virtual ~PresentCapture()=default;
     // true: must present even on a static/paused frame (e.g. screenshot or
