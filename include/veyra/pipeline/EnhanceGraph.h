@@ -37,6 +37,8 @@
 #include "veyra/pipeline/ResetCoordinator.h"
 #include "veyra/diagnostics/DiagnosticEvent.h"
 #include <functional>
+#include "veyra/Result.h"
+#include <future>
 #include <memory>
 #include <string>
 #include <vector>
@@ -1087,6 +1089,11 @@ private:
     bool createFgMotionResources();
     Extent firstSrMotionExtent() const;
     bool initNgxFeatures(const std::atomic<bool>* rdna3StartupCancel);
+    // Starts the first NGX core of a device on a worker while resources and the frame
+    // generation backend are created, instead of after them (FrameDoubler 3.2.6).
+    void startEarlyNgxCore();
+    std::shared_ptr<ngx::NgxCoreHost> joinEarlyNgxCore(veyra::Status& status);
+    void discardEarlyNgxCore();
     bool initFsrSr();
     bool initXessSr();
     bool initFsr4Sr();
@@ -1425,6 +1432,8 @@ private:
     ComPtr<ID3D12Fence> nvofOutFence_;
     HANDLE nvofOutEvent_ = nullptr;
     std::shared_ptr<ngx::NgxCoreHost> coreHost_;
+    std::future<std::shared_ptr<ngx::NgxCoreHost>> earlyCore_;
+    veyra::Status earlyCoreStatus_ = veyra::Status::Ok;
     std::unique_ptr<ngx::DlssNrRuntimeAdapter> nrAdapter_;
     bool nrModelLabFailed_ = false;
     uint8_t nrModelLabModels_ = 0, nrModelLabInstalled_ = 0;

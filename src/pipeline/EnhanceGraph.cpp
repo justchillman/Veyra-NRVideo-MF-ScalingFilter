@@ -1200,6 +1200,7 @@ bool EnhanceGraph::initialize(const EnhanceGraphDesc& desc, const std::atomic<bo
         veyra::log::info("graph","NGX core initialized alone (prewarm); no resources or features");
         return true;
     }
+    startEarlyNgxCore();
     if (!createResources()) return false;
     if (!initZeroAndDepthTextures()) return false;
     if (supersededAt("before-optical-flow")) return false;
@@ -2450,6 +2451,62 @@ bool EnhanceGraph::initRife()
     return true;
 }
 
+void EnhanceGraph::startEarlyNgxCore()
+{
+    discardEarlyNgxCore();
+    // Only a device's first plain core, and only for NR / video HDR / NGX video SR. DLSS-G,
+    // ANR and compatibility-patched sessions prepare the core differently and stay serial.
+    const bool needed=(nrEnabled_&&!lmxxfNr_)||desc_.convertVideoHdr()||
+        (srEnabled_&&(desc_.finalSrQuality()==0||desc_.firstSrRuns(0)||ngxVideoSrPass(desc_,vsr183Native_)));
+    const bool otherFg=fgEnabled_&&desc_.frameGenerationBackend!=engine::FrameGenerationBackend::Vfg;
+    if(!needed||otherFg||desc_.ngxCoreOnly||desc_.noNgx||desc_.noFeatures||!context_.adapter().isNvidia)return;
+    if(coreCache_&&!coreCache_->empty())return;
+    if(!ngx::FgCompatibilitySession::processHealthy())return;
+    static const bool off=GetEnvironmentVariableW(L"VEYRA_TEST_NGX_EARLY_OFF",nullptr,0)!=0;
+    if(off)return;
+    std::ifstream ids(std::wstring(desc_.runtimeAbsPath)+L"\\..\\config\\ngx-local.json",std::ios::binary);
+    const std::string idText((std::istreambuf_iterator<char>(ids)),std::istreambuf_iterator<char>());
+    const auto scan=[&idText](const char* key){
+        const std::string needle=std::string("\"")+key+"\"";
+        size_t p=idText.find(needle);
+        if(p==std::string::npos)return std::string();
+        p=idText.find('"',idText.find(':',p+needle.size()));
+        if(p==std::string::npos)return std::string();
+        return idText.substr(p+1,idText.find('"',p+1)-p-1);
+    };
+    std::string projectId=scan("ngxProjectId"),engineVersion=scan("engineVersion");
+    if(projectId.empty())return;
+    veyra::log::info("ngx","core-host: early initialization started");
+    earlyCore_=std::async(std::launch::async,[this,device=context_.device(),runtime=std::wstring(desc_.runtimeAbsPath),
+                                              projectId=std::move(projectId),engineVersion=std::move(engineVersion),
+                                              videoSr=vsr183Directory_](){
+        auto host=std::make_shared<ngx::NgxCoreHost>();
+        Status st=Status::Ok;
+        (void)host->initialize(device,runtime,projectId.c_str(),engineVersion.c_str(),st,std::wstring(),videoSr);
+        earlyCoreStatus_=st;
+        return host;
+    });
+}
+
+std::shared_ptr<ngx::NgxCoreHost> EnhanceGraph::joinEarlyNgxCore(Status& status)
+{
+    const auto started=std::chrono::steady_clock::now();
+    std::shared_ptr<ngx::NgxCoreHost> host;
+    try{host=earlyCore_.get();}catch(...){}
+    if(!host){host=std::make_shared<ngx::NgxCoreHost>();status=Status::DeviceFailure;}
+    else if(!host->initialized())status=earlyCoreStatus_;
+    veyra::log::info("ngx",std::format("core-host: early initialization joined ok={} waitMs={:.1f}",host->initialized(),
+        std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count()));
+    return host;
+}
+
+void EnhanceGraph::discardEarlyNgxCore()
+{
+    if(!earlyCore_.valid())return;
+    try{earlyCore_.get();}catch(...){}
+    veyra::log::info("ngx","core-host: unused early core closed");
+}
+
 bool EnhanceGraph::initNgxFeatures(const std::atomic<bool>* rdna3StartupCancel)
 {
     const bool anr=fgEnabled_&&desc_.frameGenerationBackend==engine::FrameGenerationBackend::Anr;
@@ -2569,6 +2626,7 @@ bool EnhanceGraph::initNgxFeatures(const std::atomic<bool>* rdna3StartupCancel)
     if(supersededAt("before-ngx-core"))return false;
     failedBackend_=engine::FailedBackend::NgxCore;
     coreHost_ = coreCache_?coreCache_->borrow():nullptr;
+    if(coreHost_&&earlyCore_.valid())discardEarlyNgxCore();
     st = Status::Ok;
     bool coreCreatedHere=false;
     // One retry after a successful Init whose capability query rejects this
@@ -2595,9 +2653,10 @@ bool EnhanceGraph::initNgxFeatures(const std::atomic<bool>* rdna3StartupCancel)
     // discard that work and immediately pay for another cold graph.
     supersededCheck_={};
     coreCreatedHere=true;
-    coreHost_ = std::make_shared<ngx::NgxCoreHost>();
+    const bool earlyCore=earlyCore_.valid();
+    coreHost_=earlyCore?joinEarlyNgxCore(st):std::make_shared<ngx::NgxCoreHost>();
     if(fgCompatibility_&&!fgCompatibility_->beginInitialization())return false;
-    const bool initialized=coreHost_->initialize(context_.device(), desc_.runtimeAbsPath.c_str(),
+    const bool initialized=earlyCore?coreHost_->initialized():coreHost_->initialize(context_.device(), desc_.runtimeAbsPath.c_str(),
             projectId.c_str(), engineVersion.c_str(), st, dlssgDirectory_, vsr183Directory_);
     const bool initRestored=!fgCompatibility_||fgCompatibility_->endInitialization(initialized);
     if (!initialized || !initRestored) {
@@ -7182,6 +7241,7 @@ void EnhanceGraph::collectSmartSrProbe(){
 
 void EnhanceGraph::shutdown()
 {
+    discardEarlyNgxCore();
     pausedNrCacheValid_=pausedNrResidualOnly_=false;pausedNrFrame_=nullptr;
     lastAppliedSettings_.reset();pausedNrSettings_.reset();
     if (!hasGraphState_ && !initialized_ && !coreHost_ && !nrAdapter_ && !nvof_) return;

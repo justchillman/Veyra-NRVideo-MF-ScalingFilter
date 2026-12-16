@@ -27,6 +27,7 @@ public:
     std::shared_ptr<NgxCoreHost> borrow();
     void publish(const std::shared_ptr<NgxCoreHost>& core);
     bool owns(const std::shared_ptr<NgxCoreHost>& core) const;
+    bool empty() const { return !core_; }
     bool close(const char* reason = "device-close");
 private:
     Key key_;
