@@ -1,4 +1,5 @@
 #include "veyra/pipeline/ColorMetadata.h"
+#include "veyra/pipeline/CaptureDeband.h"
 #include "veyra/RuntimePaths.h"
 #include "veyra/pipeline/DolbyVisionP5.h"
 #include "veyra/pipeline/HdrToneMap.h"
@@ -1658,17 +1659,31 @@ bool EnhanceGraph::borderGuardUsesOwnFastFlow() const
         desc_.borderGuardOwnHalfFlow && !desc_.stillImage && !desc_.noFeatures;
 }
 
-bool EnhanceGraph::ensureComparisonReferences()
+bool EnhanceGraph::ensureComparisonReferences(bool distinctBase)
 {
-    if (sourceReferences_[0] && sourceReferences_[1] && baseReferences_[0] && baseReferences_[1]) return true;
+    if (sourceReferences_[0] && sourceReferences_[1] && baseReferences_[0] && baseReferences_[1] &&
+        (!distinctBase || (baseReferences_[0].Get()!=sourceReferences_[0].Get() &&
+                           baseReferences_[1].Get()!=sourceReferences_[1].Get()))) return true;
     const bool directBase = (workRgba_.Get() == srcRgba_.Get());
     const bool anyColor = desc_.color.enabled || std::any_of(desc_.additionalColors.begin(),
         desc_.additionalColors.begin() + desc_.additionalColorCount, [](const auto& s) { return s.enabled; });
+    // Allocate replacements first: a failure must leave the old references intact.
+    // FrameLease owns the old resources while an earlier frame is in flight.
+    ComPtr<ID3D12Resource> sources[2]{sourceReferences_[0],sourceReferences_[1]};
+    ComPtr<ID3D12Resource> bases[2]{baseReferences_[0],baseReferences_[1]};
     for (unsigned i = 0; i < 2; ++i) {
-        if (!sourceReferences_[i]) sourceReferences_[i] = makeTexture(context_.device(), srcW_, srcH_, DXGI_FORMAT_R16G16B16A16_FLOAT, false);
-        if (!baseReferences_[i]) baseReferences_[i] = (directBase && !anyColor) ? sourceReferences_[i] : makeTexture(context_.device(), workW_, workH_, DXGI_FORMAT_R16G16B16A16_FLOAT, false);
-        if (!sourceReferences_[i] || !baseReferences_[i]) return false;
+        if (!sources[i]) {
+            if (desc_.comparisonReferenceAllocationFailProbe && desc_.comparisonReferenceAllocationFailProbe(i+2)) return false;
+            sources[i] = makeTexture(context_.device(), srcW_, srcH_, DXGI_FORMAT_R16G16B16A16_FLOAT, false);
+        }
+        if (!sources[i]) return false;
+        if (!bases[i] || (distinctBase && bases[i].Get()==sources[i].Get())) {
+            if (distinctBase && desc_.comparisonReferenceAllocationFailProbe && desc_.comparisonReferenceAllocationFailProbe(i)) return false;
+            bases[i] = (directBase && !anyColor && !distinctBase) ? sources[i] : makeTexture(context_.device(), workW_, workH_, DXGI_FORMAT_R16G16B16A16_FLOAT, false);
+        }
+        if (!bases[i]) return false;
     }
+    for (unsigned i = 0; i < 2; ++i) { sourceReferences_[i]=sources[i]; baseReferences_[i]=bases[i]; }
     return true;
 }
 
@@ -4343,7 +4358,7 @@ void EnhanceGraph::composeExclusion(ID3D12GraphicsCommandList* list,unsigned out
 }
 
 bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, FrameOutputs& out, uint64_t sourceFrameId, const ColorDescription* color, const HardwareSurfaceInput* hardwareSurface, bool retainReferences, const FgAdmission& admitFg, unsigned previewMultiplier, bool pausedResidualRefresh, const std::function<void()>& previewCheckpoint, const AVFrame* doviEl, const DoviP7Constants* doviP7,
-                           bool deferVfgBorderFlow)
+                           bool deferVfgBorderFlow, bool captureDeband, SourceKind sourceKind)
 {
     doviElFrame_ = doviEl;   // Custom (P5): borrowed for this frame only
     p7Ready_ = doviP7 != nullptr && doviP7->ready;
@@ -4377,20 +4392,7 @@ bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, Frame
 
     reset=reset||nrAutoResetPending_;nrAutoResetPending_=false;
     frameFlowValid_=false;
-    // Whole-chain duplicate reuse failed the unchanged-output experiment.
-    // This narrower path only handles repeated edits of the SAME paused
-    // frame, after one complete reset evaluation under this configuration.
-    const bool pausedEligible=pausedResidualRefresh&&reset&&context_.adapter().isNvidia&&nrEnabled_&&nrInstances_.size()==1&&
-        !nrInstances_[0]->temporalEnabled&&!nrInstances_[0]->stabilised&&!lmxxfNr_&&
-        desc_.nrRuntime==engine::NrRuntime::Original&&!desc_.enableSr&&!desc_.enableFg&&
-        !srEnabled_&&!fgEnabled_&&!desc_.videoHdr.enabled&&!desc_.hdrInput&&!desc_.hdrOutput&&
-        !colorGradeActive()&&!tailColorActiveCount_&&!preNrColorActiveCount_&&
-        !preSrColorActiveCount_&&!interNrColorActiveCount_&&!slotPassesActive()&&!desc_.writesProtectedOutput()&&!subtitleHold_&&desc_.nrHoldStrength==0&&
-        (!hardwareSurface||!hardwareSurface->present())&&
-        !GetEnvironmentVariableW(L"VEYRA_TEST_DISABLE_PAUSED_NR_RESIDUAL_REUSE",nullptr,0);
-    const bool reusePausedNr=pausedEligible&&pausedNrCacheValid_&&pausedNrResidualOnly_&&
-        frame==pausedNrFrame_&&sourceFrameId==pausedNrSourceId_&&ptsMs==pausedNrPts_;
-    if(pausedResidualRefresh&&realFrameIndex_<3)log::info("paused-nr-cache",std::format("event=eligibility eligible={} valid={} residualOnly={} sameFrame={} sameId={} samePts={} layers={} temporal={} stabilised={} sr={} fg={} color={} hdr={} hold={} applied={}",pausedEligible,pausedNrCacheValid_,pausedNrResidualOnly_,frame==pausedNrFrame_,sourceFrameId==pausedNrSourceId_,ptsMs==pausedNrPts_,nrInstances_.size(),nrInstances_.empty()?false:nrInstances_[0]->temporalEnabled,nrInstances_.empty()?false:nrInstances_[0]->stabilised,srEnabled_,fgEnabled_,colorGradeActive(),desc_.hdrWorking(),desc_.nrHoldStrength,bool(lastAppliedSettings_)));
+    const bool hadPausedNrCache=pausedNrCacheValid_;
     pausedNrCacheValid_=false; // Every failure path remains an invalid cache.
     diagnostics::CpuStallTrace cpuTrace("graph-cpu-stall",sourceFrameId,30.0);
     failedBackend_=engine::FailedBackend::Infrastructure;
@@ -4419,6 +4421,50 @@ bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, Frame
     }
     const auto resolved=captureWarmup?ColorDescription{}:resolveFrameColor(*frame,color?*color:ColorDescription{});
     lastSourceColor_=resolved;
+    const bool runCaptureDeband=!graphOff&&captureDebandEligible(captureDeband,sourceKind,resolved.isHdrPath(),desc_.hdrWorking());
+    if(runCaptureDeband&&!captureDebandAttempted_){
+        captureDebandAttempted_=true;
+        std::vector<uint8_t> shader;
+        if(captureDebandPass_.loadShader("CaptureDeband.dxil",shader) &&
+           captureDebandPass_.create(context_.device(),shader,2,1,1,4)) {
+            captureDebandScratch_=makeTexture(context_.device(),srcW_,srcH_,DXGI_FORMAT_R16G16B16A16_FLOAT,true);
+            if(captureDebandScratch_){
+                makeSrv(context_.device(),srcRgba_.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,cpuHandleOf(captureDebandPass_,0));
+                makeUav(context_.device(),captureDebandScratch_.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,cpuHandleOf(captureDebandPass_,1));
+            }
+        }
+        if(!captureDebandScratch_)veyra::log::warn("capture-deband","Shader or texture unavailable; bypassing debanding");
+    }
+    bool debandActive=runCaptureDeband&&captureDebandScratch_;
+    if(!graphOff && retainReferences && !ensureComparisonReferences(debandActive)) {
+        if(debandActive) {
+            veyra::log::warn("capture-deband", "Distinct base reference allocation failed; bypassing debanding for this frame");
+            debandActive=false;
+        }
+        // Protected composition and comparison must never consume an older
+        // source frame. Fail before acquiring a command slot if even the
+        // original reference contract cannot be maintained.
+        if(!ensureComparisonReferences(false)) {
+            veyra::log::error("graph", "Required frame references unavailable; refusing frame");
+            return false;
+        }
+    }
+    const bool debandTransition=debandActive!=captureDebandActive_;
+    if(debandTransition)reset=true;
+    // Whole-chain duplicate reuse failed the unchanged-output experiment.
+    // This narrower path only handles repeated edits of the SAME paused
+    // frame, after one complete reset evaluation under this configuration.
+    const bool pausedEligible=captureDebandAllowsPausedReuse(debandActive,debandTransition)&&pausedResidualRefresh&&reset&&context_.adapter().isNvidia&&nrEnabled_&&nrInstances_.size()==1&&
+        !nrInstances_[0]->temporalEnabled&&!nrInstances_[0]->stabilised&&!lmxxfNr_&&
+        desc_.nrRuntime==engine::NrRuntime::Original&&!desc_.enableSr&&!desc_.enableFg&&
+        !srEnabled_&&!fgEnabled_&&!desc_.videoHdr.enabled&&!desc_.hdrInput&&!desc_.hdrOutput&&
+        !colorGradeActive()&&!tailColorActiveCount_&&!preNrColorActiveCount_&&
+        !preSrColorActiveCount_&&!interNrColorActiveCount_&&!slotPassesActive()&&!desc_.writesProtectedOutput()&&!subtitleHold_&&desc_.nrHoldStrength==0&&
+        (!hardwareSurface||!hardwareSurface->present())&&
+        !GetEnvironmentVariableW(L"VEYRA_TEST_DISABLE_PAUSED_NR_RESIDUAL_REUSE",nullptr,0);
+    const bool reusePausedNr=pausedEligible&&hadPausedNrCache&&pausedNrResidualOnly_&&
+        frame==pausedNrFrame_&&sourceFrameId==pausedNrSourceId_&&ptsMs==pausedNrPts_;
+    if(pausedResidualRefresh&&realFrameIndex_<3)log::info("paused-nr-cache",std::format("event=eligibility eligible={} valid={} residualOnly={} sameFrame={} sameId={} samePts={} layers={} temporal={} stabilised={} sr={} fg={} color={} hdr={} hold={} applied={}",pausedEligible,hadPausedNrCache,pausedNrResidualOnly_,frame==pausedNrFrame_,sourceFrameId==pausedNrSourceId_,ptsMs==pausedNrPts_,nrInstances_.size(),nrInstances_.empty()?false:nrInstances_[0]->temporalEnabled,nrInstances_.empty()?false:nrInstances_[0]->stabilised,srEnabled_,fgEnabled_,colorGradeActive(),desc_.hdrWorking(),desc_.nrHoldStrength,bool(lastAppliedSettings_)));
     if(resolved.isHdrPath()&&!desc_.hdrOutput&&!toneMapPeakNits_){
         const auto peak=hdrToneMapPeak(resolved);toneMapPeakNits_=peak.nits;
         log::info("hdr-tone-map",std::format("method=BT2390-luminance sourcePeakNits={} peakSource={} targetPeakNits=203 blackNits=0 gamut=neutral-ray-soft-knee staticPerGraph=1",peak.nits,peak.source));
@@ -4884,9 +4930,6 @@ bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, Frame
     const bool beautyRestore=beautyNodesActive_&&beautyRestoreRequested();
     const bool beautyCopy=beautyOriginal_&&beautyRestore;
     bool ungradedReadyInSrc=false;
-    if (retainReferences) {
-        if (!ensureComparisonReferences()) retainReferences = false;
-    }
     if((colorGradeActive()||desc_.writesProtectedOutput()||subtitleHold_)&&(retainReferences||beautyCopy)){
         convertInput(false,srcRgba_.Get(),0);
         ungradedReadyInSrc=true;
@@ -4918,6 +4961,23 @@ bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, Frame
         tracker_.transition(list,colorScratch_[0].Get(),D3D12_RESOURCE_STATE_COPY_SOURCE);
         tracker_.transition(list,srcRgba_.Get(),D3D12_RESOURCE_STATE_COPY_DEST);
         list->CopyResource(srcRgba_.Get(),colorScratch_[0].Get());
+    }
+    if(debandActive&&retainReferences&&!colorGradeActive()&&!desc_.writesProtectedOutput()&&!subtitleHold_){
+        tracker_.transition(list,srcRgba_.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE);
+        tracker_.transition(list,sourceReferences_[parity].Get(),D3D12_RESOURCE_STATE_COPY_DEST);
+        list->CopyResource(sourceReferences_[parity].Get(),srcRgba_.Get());
+        tracker_.transition(list,sourceReferences_[parity].Get(),D3D12_RESOURCE_STATE_COMMON);
+    }
+    if(debandActive){
+        tracker_.transition(list,srcRgba_.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        tracker_.transition(list,captureDebandScratch_.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        const float constants[4]={uintBits(srcW_),uintBits(srcH_),0,0};
+        captureDebandPass_.bind(list,constants,gpuHandleOf(captureDebandPass_,0).ptr,gpuHandleOf(captureDebandPass_,1).ptr);
+        list->Dispatch((srcW_+7)/8,(srcH_+7)/8,1);
+        tracker_.uavBarrier(list,captureDebandScratch_.Get());
+        tracker_.transition(list,captureDebandScratch_.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE);
+        tracker_.transition(list,srcRgba_.Get(),D3D12_RESOURCE_STATE_COPY_DEST);
+        list->CopyResource(srcRgba_.Get(),captureDebandScratch_.Get());
     }
     tracker_.transition(list, srcRgba_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     if(gpuRgb)tracker_.transition(list,hardwareSurface->texture,D3D12_RESOURCE_STATE_COMMON);
@@ -5798,7 +5858,7 @@ bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, Frame
         // Comparison references belong to this real-frame lease. Avoid the two
         // full-frame copies when comparison is disabled.
         auto retain=[&](ID3D12Resource* src,ID3D12Resource* dst){tracker_.transition(list,src,D3D12_RESOURCE_STATE_COPY_SOURCE);tracker_.transition(list,dst,D3D12_RESOURCE_STATE_COPY_DEST);list->CopyResource(dst,src);tracker_.transition(list,dst,D3D12_RESOURCE_STATE_COMMON);tracker_.transition(list,src,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);};
-        if(!colorGradeActive()&&!desc_.writesProtectedOutput()&&!subtitleHold_)retain(srcRgba_.Get(),sourceReferences_[parity].Get());
+        if(!debandActive&&!colorGradeActive()&&!desc_.writesProtectedOutput()&&!subtitleHold_)retain(srcRgba_.Get(),sourceReferences_[parity].Get());
         if(baseReferences_[parity].Get()!=sourceReferences_[parity].Get())retain(workRgba_.Get(),baseReferences_[parity].Get());
     }
 
@@ -6760,6 +6820,9 @@ bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, Frame
         pausedNrCacheValid_=true;pausedNrFrame_=frame;pausedNrSourceId_=sourceFrameId;pausedNrPts_=ptsMs;
         pausedNrSettings_=lastAppliedSettings_;
     }
+    // Commit only once the entire frame succeeds. A failed submission must
+    // leave the transition pending so the retry resets temporal history again.
+    captureDebandActive_=debandActive;
     return true;
 }
 
@@ -7508,6 +7571,7 @@ void EnhanceGraph::shutdown()
     for(auto& r:hudDetectionSource_)r.Reset();
     for(auto& r:exclusionUi_)r.Reset();
     for(auto& r:sourceReferences_)r.Reset();for(auto& r:baseReferences_)r.Reset();workRgba_.Reset();
+    captureDebandPass_={};captureDebandScratch_.Reset();captureDebandAttempted_=false;captureDebandActive_=false;
     preGradeRgba_.Reset();srcRgba_.Reset();videoSrInput_.Reset();videoSrOutput_.Reset();srPrescaled_.Reset();smartSrMid_.Reset();
     smartSrProbeReduced_.Reset();smartSrProbeStats_.Reset();smartSrProbeReadback_.Reset();smartSrProbePending_=false;smartSrProbeCursor_=0;smartSrProbeFence_=0;
     elLumaTexture_.Reset();elLumaUpload_[0].Reset();elLumaUpload_[1].Reset();elLumaW_=elLumaH_=elLumaPitch_=0;

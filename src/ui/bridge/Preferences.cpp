@@ -434,7 +434,7 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
                                    "sourcePresetMemory", "playlistPinned", "fgBorderGuard", "fgAntiFlicker", "amdFlowPyramid", "amdFlowObject",
                                    "vfgPerfOptimized", "fsr4Win10Unlock", "autoWindowsHdr", "proMetersCollapsed",
                                    // Node canvas: left-drag pan for a keyboard or trackpad with no middle button.
-                                   "nodeHandPan", "presentationUpscalingEnabled"};
+                                   "nodeHandPan", "presentationUpscalingEnabled", "captureDeband"};
     QVariant stored;
     if (ranges.contains(key)) {
         bool ok = false; const int n = value.toInt(&ok);
@@ -587,6 +587,10 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
     return true;
 }
 void QmlPlayerBridge::applyPreference(const QString& key) {
+    if (key == QLatin1String("captureDeband")) {
+        impl_->engine.setCaptureDeband(impl_->prefBool("captureDeband", false));
+        return;
+    }
     if (isUpscalerPreference(key)) {
         using engine::PresentationUpscaler;
         auto id=impl_->prefString("presentationUpscaler");

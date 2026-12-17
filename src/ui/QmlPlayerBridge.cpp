@@ -237,6 +237,7 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
     if (!impl_->facade.loadPreferences())
         veyra::log::error("ui", "preferences not loaded: " + utf8Of(impl_->facade.error()).toStdString());
     applyPreference(QStringLiteral("presentationUpscaler"));
+    applyPreference(QStringLiteral("captureDeband"));
     auto restored = impl_->session;
     QString restoreError;
     if (!impl_->facade.loadChainSession(restored)) {

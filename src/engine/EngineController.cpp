@@ -3987,7 +3987,7 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                         if(cachedFrame){
                             pipeline::EnhanceGraph::FrameOutputs refreshed;
                             const double refreshPtsMs=cachedPacket.pts.toDouble()*1000.0;
-                            if(graph->process(cachedFrame,refreshPtsMs,true,refreshed,cachedPacket.sequence,&cachedPacket.colorInfo,&cachedPacket.hardwareSurface,liveScreenshot.needsOriginal()||comparisonMode_!=0,{},0,true,{},cachedPacket.doviEl,&cachedPacket.doviP7)){
+                            if(graph->process(cachedFrame,refreshPtsMs,true,refreshed,cachedPacket.sequence,&cachedPacket.colorInfo,&cachedPacket.hardwareSurface,liveScreenshot.needsOriginal()||comparisonMode_!=0,{},0,true,{},cachedPacket.doviEl,&cachedPacket.doviP7,true,captureDeband_.load(),cachedPacket.sourceKind)){
                                 out=refreshed;
                                 hasOutput=true;
                                 // Custom: the still frame is re-presented below, so
@@ -5624,7 +5624,7 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                             preblitOrderOk=presenter->orderGraphAfterPreblit(ring.queue());
                     };
                     if(!historyReset)checkpoint();
-                    processed=preblitOrderOk&&!injectedReject&&graph->process(frame,pts,historyReset,out,pkt.sequence,&pkt.colorInfo,&pkt.hardwareSurface,comparisonMode_!=0||liveScreenshot.needsOriginal(),admitFg,pairFgMultiplier,(paused_||isImage)&&transaction,checkpoint,pkt.doviEl,&pkt.doviP7,isCapture||fileGpuHeadroom);}
+                    processed=preblitOrderOk&&!injectedReject&&graph->process(frame,pts,historyReset,out,pkt.sequence,&pkt.colorInfo,&pkt.hardwareSurface,comparisonMode_!=0||liveScreenshot.needsOriginal(),admitFg,pairFgMultiplier,(paused_||isImage)&&transaction,checkpoint,pkt.doviEl,&pkt.doviP7,isCapture||fileGpuHeadroom,captureDeband_.load(),pkt.sourceKind);}
                     presenter->endReflex(currentReflexFrame);
                     if(!preblitOrderOk){status(L"GPU 送显队列等待失败，已停止。详见日志",true);break;}
                     processSlotWaitMs=ring.cpuWaitMilliseconds()-processWaitMsBase;
@@ -5724,7 +5724,7 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                         bool rolledBack=false;
                         {
                             EngineWatchdog::ScopedGrace rollbackGrace(watchdog_.get(), 35000, "graph-rollback");
-                            rolledBack=graph->initialize(gd,&stop_)&&openPreparedPresenter(options)&&graph->process(frame,pts,true,out,pkt.sequence,&pkt.colorInfo,&pkt.hardwareSurface,comparisonMode_!=0||liveScreenshot.needsOriginal(),{},0,false,{},pkt.doviEl,&pkt.doviP7);
+                            rolledBack=graph->initialize(gd,&stop_)&&openPreparedPresenter(options)&&graph->process(frame,pts,true,out,pkt.sequence,&pkt.colorInfo,&pkt.hardwareSurface,comparisonMode_!=0||liveScreenshot.needsOriginal(),{},0,false,{},pkt.doviEl,&pkt.doviP7,true,captureDeband_.load(),pkt.sourceKind);
                         }
                         if(rolledBack){
                             publishFrameGenerationCapabilities();

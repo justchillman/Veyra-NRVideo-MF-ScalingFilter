@@ -673,6 +673,8 @@ struct EnhanceGraphDesc {
     // Isolated contract probes only. Unset by every product entry point.
     // Caller retains any supplied resources until graph drain/shutdown.
     std::function<void(NVSDK_NGX_Parameter*,ID3D12Resource*,ID3D12Resource*,uint32_t,uint32_t)> nrParameterProbe;
+    // Test-only fault injection: indices 0/1 are distinct base, 2/3 source slots.
+    std::function<bool(unsigned)> comparisonReferenceAllocationFailProbe;
     // Isolated SR diagnostics only; unset by product entry points. Borrowed
     // working-extent RG16F current->previous pixel motion, ready in SRV state.
     // Caller retains it through graph drain/shutdown, synchronizing any writes.
@@ -765,7 +767,7 @@ public:
     // timing collection, or structural/settings mutation. Resolving an old
     // lease's status and recording its consumer fence are allowed. Never retained.
     bool process(const AVFrame* frame, double ptsMs, bool reset, FrameOutputs& out, uint64_t sourceFrameId = 0, const ColorDescription* color = nullptr, const HardwareSurfaceInput* hardwareSurface = nullptr, bool retainReferences = true, const FgAdmission& admitFg = {}, unsigned previewMultiplier = 0, bool pausedResidualRefresh = false, const std::function<void()>& previewCheckpoint = {}, const AVFrame* doviEl = nullptr, const DoviP7Constants* doviP7 = nullptr,
-                 bool deferVfgBorderFlow = true);
+                 bool deferVfgBorderFlow = true, bool captureDeband = false, SourceKind sourceKind = SourceKind::Unknown);
     bool nextFrameSlotAvailable()const {
         const unsigned slot=unsigned(realFrameIndex_%2);
         if(presentationFences_[slot]&&presentationFences_[slot]->GetCompletedValue()<presentationValues_[slot])return false;
@@ -1083,7 +1085,7 @@ private:
     bool initZeroAndDepthTextures();
     bool needsExternalFlow() const;
     bool borderGuardUsesOwnFastFlow() const;
-    bool ensureComparisonReferences();
+    bool ensureComparisonReferences(bool distinctBase = false);
     bool prepareNvofGrid();
     bool initNvof();
     bool createFgMotionResources();
@@ -1140,6 +1142,10 @@ private:
     ComPtr<ID3D12Resource> lumaTex_;
     ComPtr<ID3D12Resource> chromaTex_;
     ComPtr<ID3D12Resource> srcRgba_;
+    ComPtr<ID3D12Resource> captureDebandScratch_;
+    ComputePass captureDebandPass_;
+    bool captureDebandAttempted_ = false;
+    bool captureDebandActive_ = false;
     // Preserve the ungraded decode at FP32 when the first enabled grade is an
     // independent instance; later passes still use the RGBA16F chain.
     ComPtr<ID3D12Resource> preGradeRgba_;

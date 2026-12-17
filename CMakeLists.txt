@@ -147,6 +147,12 @@ target_link_libraries(veyra_logger_tests PRIVATE veyra_base)
 # EDID peak luminance parsing. DXGI reports MaxLuminance as a full-scale fill while
 # HDR is on, so the panel's own CTA-861 declaration is the only truthful source.
 # Pure byte parsing: no Windows API, so the samples are real exported EDIDs.
+add_executable(veyra_capture_deband_tests tests/unit/CaptureDebandTests.cpp)
+target_compile_features(veyra_capture_deband_tests PRIVATE cxx_std_20)
+target_compile_definitions(veyra_capture_deband_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(veyra_capture_deband_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME veyra_capture_deband COMMAND veyra_capture_deband_tests)
+
 add_executable(veyra_edid_peak_tests tests/unit/EdidPeakTests.cpp)
 target_compile_features(veyra_edid_peak_tests PRIVATE cxx_std_20)
 target_include_directories(veyra_edid_peak_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -561,6 +567,7 @@ veyra_add_compute_shader(veyra_shader_nr_downsample_encode NrDownsampleEncode)
 veyra_add_compute_shader(veyra_shader_nr_downsample_encode_2x NrDownsampleEncode2x)
 veyra_add_compute_shader_variant(veyra_shader_nr_downsample_encode_3_to_2 NrDownsampleEncode NrDownsampleEncode3To2 VEYRA_REDUCE_3_TO_2)
 veyra_add_compute_shader(veyra_shader_nr_residual NrResidualComposite)
+veyra_add_compute_shader(veyra_shader_capture_deband CaptureDeband)
 veyra_add_compute_shader(veyra_shader_nr_temporal NrTemporal)
 veyra_add_compute_shader(veyra_shader_nr_temporal_reduce NrTemporalReduce)
 # Stage-5 output stabiliser (anti-flicker, default off).
@@ -1021,6 +1028,7 @@ if(VEYRA_FFMPEG_ROOT AND EXISTS "${VEYRA_FFMPEG_ROOT}/include/libavformat/avform
 
   # veyra_sources: product input sources (Playbook R3/R7). MediaFileSource
   # composes veyra_media; no second decode implementation exists.
+  add_dependencies(veyra_pipeline veyra_shader_capture_deband)
   add_dependencies(veyra_pipeline veyra_shader_subtitle_hold veyra_shader_subtitle_hold_fill veyra_shader_subtitle_hold_compose veyra_shader_effect_exclusion veyra_shader_hud_lock_update veyra_shader_hud_lock_mask veyra_shader_hud_lock_inpaint veyra_shader_hud_lock_dynamic veyra_shader_hud_lock_fill veyra_shader_hud_lock_compose veyra_shader_hud_protect_motion veyra_shader_hud_protect_detect veyra_shader_hud_protect_repair veyra_shader_hud_protect_flow veyra_shader_hud_protect_compose veyra_shader_border_guard_history veyra_shader_border_guard_fast_luma veyra_shader_border_guard_fast_flow veyra_shader_border_guard_edge_vel veyra_shader_border_guard_splat veyra_shader_border_guard_resolve veyra_shader_fg_anti_flicker_reduce_real veyra_shader_fg_anti_flicker_usm_reduce veyra_shader_fg_anti_flicker_conserve veyra_shader_sr_resolve veyra_shader_sr_resolve_2x veyra_shader_nr_downsample veyra_shader_nr_downsample_encode veyra_shader_nr_downsample_encode_2x veyra_shader_nr_residual veyra_shader_nr_temporal veyra_shader_nr_temporal_reduce veyra_shader_nr_hold veyra_shader_nr_reuse_compose veyra_shader_nr_reuse_warp veyra_shader_flow_adapt veyra_shader_flow_refine veyra_shader_flow_fill veyra_shader_flow_claim veyra_shader_flow_subpixel veyra_shader_nr_motion_median veyra_shader_vfg_shot_change veyra_shader_vfg_amd_preprocess veyra_shader_vfg_amd_window_cross_attn veyra_shader_vfg_amd_flow_mid_warp veyra_shader_vfg_amd_final_merge veyra_shader_vfg_amd_shot_change veyra_shader_vfg_amd_med_preprocess veyra_shader_vfg_amd_med_mid_warp veyra_shader_vfg_amd_med_final_warp veyra_shader_vfg_amd_med_window_attn veyra_shader_vfg_amd_med_exact_gelu veyra_shader_rife_pack veyra_shader_rife_unpack veyra_shader_rife_shot_change)
   add_dependencies(veyra_pipeline veyra_shader_nr_downsample_encode_3_to_2)
   add_library(veyra_sources STATIC
@@ -2267,6 +2275,24 @@ target_link_options(veyra_hdr_tuning_tests PRIVATE /STACK:33554432)
   # as SHA-256 so a build from before a change can be compared with one after it.
   add_executable(veyra_effect_slot_regression_tests tests/integration/EffectSlotRegressionTests.cpp)
   # GPU quality / HDR / temporal / slot / tiled / timing checks of the anti-aliasing effect (#53).
+  add_executable(veyra_capture_deband_gpu_tests tests/integration/CaptureDebandGpuTests.cpp)
+  target_compile_features(veyra_capture_deband_gpu_tests PRIVATE cxx_std_20)
+  target_compile_options(veyra_capture_deband_gpu_tests PRIVATE /utf-8)
+  target_compile_definitions(veyra_capture_deband_gpu_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_link_libraries(veyra_capture_deband_gpu_tests PRIVATE veyra_engine)
+  add_dependencies(veyra_capture_deband_gpu_tests veyra_shader_capture_deband)
+  add_test(NAME veyra_capture_deband_gpu COMMAND veyra_capture_deband_gpu_tests)
+  add_test(NAME veyra_capture_deband_missing_shader COMMAND ${CMAKE_COMMAND}
+    -DTEST_EXE=$<TARGET_FILE:veyra_capture_deband_gpu_tests>
+    -DSHADERS=${CMAKE_BINARY_DIR}/shaders
+    -DWORK_DIR=${CMAKE_BINARY_DIR}/tests/capture-deband-missing-shader
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/CaptureDebandMissingShader.cmake)
+  # The GPU test links the configured FFmpeg import libraries; put their
+  # matching runtime directory on these tests' PATH without altering the host.
+  if(IS_DIRECTORY "${VEYRA_FFMPEG_ROOT}/bin")
+    set_tests_properties(veyra_capture_deband_gpu veyra_capture_deband_missing_shader PROPERTIES
+      ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${VEYRA_FFMPEG_ROOT}/bin")
+  endif()
   add_executable(veyra_anti_alias_gpu_tests tests/integration/AntiAliasGpuTests.cpp)
   target_compile_features(veyra_anti_alias_gpu_tests PRIVATE cxx_std_20)
   target_compile_options(veyra_anti_alias_gpu_tests PRIVATE /utf-8)

@@ -1918,6 +1918,17 @@ VPage {
                         spacing: 6
                         visible: root.tab === "quality"
 
+                        VAccordion {
+                            objectName: "capture-deband"
+                            Layout.fillWidth: true
+                            glyph: "sparkles"
+                            hue: "#62CDB7"
+                            title: qsTr("Capture card debanding")
+                            summary: qsTr("Capture card SDR only; HDR sources are bypassed")
+                            on: !!veyra.preferences.captureDeband
+                            onToggled: checked => veyra.setPreference("captureDeband", checked)
+                        }
+
                         // The design builds the inspector from accordion cards, not
                         // flat rows: an icon, a title, a live summary line, a switch
                         // and a chevron, with nested groups inside.
