@@ -1,7 +1,7 @@
 // Spatial debanding in SDR code values. Input/output remain linear BT.709.
 Texture2D<float4> sourceTex : register(t0);
 RWTexture2D<float4> outputTex : register(u0);
-cbuffer Params : register(b0) { uint width; uint height; uint unused0; uint unused1; };
+cbuffer Params : register(b0) { uint width; uint height; float strength; uint unused1; };
 
 float3 encodeSrgb(float3 c) {
     c = max(c, 0.0);
@@ -20,6 +20,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (id.x >= width || id.y >= height) return;
     const int2 p = int2(id.xy);
     const float4 original = sourceTex.Load(int3(p, 0));
+    if (strength <= 0.0) { outputTex[id.xy] = original; return; }
     // Do not clip extended-range values produced by colour conversion/grading.
     if (any(original.rgb < 0.0) || any(original.rgb > 1.0)) {
         outputTex[id.xy] = original;
@@ -52,5 +53,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
     float noise = (float(h & 65535u) / 65535.0 - 0.5) / 255.0;
     float gate = saturate((weight - 1.0) / 4.0);
-    outputTex[id.xy] = float4(decodeSrgb(saturate(sum / weight + noise * gate)), original.a);
+    float3 filtered = saturate(sum / weight + noise * gate);
+    float3 result = saturate(center + (filtered - center) * clamp(strength, 0.0, 2.0));
+    outputTex[id.xy] = float4(decodeSrgb(result), original.a);
 }

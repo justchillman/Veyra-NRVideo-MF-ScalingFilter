@@ -69315,6 +69315,34 @@
    "pt-BR": "; ver o log para mais detalhes",
    "ru": "; см. журнал для деталей",
    "tr": "; ayrıntılar için günlüğe bakın"
+  },
+  {
+   "zh": "采集卡去色带",
+   "src": "qml/Veyra/ProPage.qml",
+   "zh-TW": "擷取卡去色帶",
+   "en": "Capture card debanding",
+   "ja": "キャプチャカードのバンディング軽減",
+   "ko": "캡처 카드 밴딩 감소",
+   "es": "Reducción de bandas de capturadora",
+   "fr": "Réduction des bandes de capture",
+   "de": "Banding-Reduzierung der Capture-Karte",
+   "pt-BR": "Redução de bandas da placa de captura",
+   "ru": "Уменьшение полос для карты захвата",
+   "tr": "Yakalama kartı bant azaltma"
+  },
+  {
+   "zh": "仅采集卡 SDR；HDR 源不生效",
+   "src": "qml/Veyra/ProPage.qml",
+   "zh-TW": "僅擷取卡 SDR；HDR 來源不生效",
+   "en": "Capture card SDR only; HDR sources are bypassed",
+   "ja": "キャプチャカードの SDR のみ。HDR ソースには適用されません",
+   "ko": "캡처 카드 SDR 전용; HDR 소스에는 적용되지 않음",
+   "es": "Solo SDR de capturadora; se omiten fuentes HDR",
+   "fr": "SDR de capture uniquement ; sources HDR ignorées",
+   "de": "Nur SDR-Capture; HDR-Quellen werden umgangen",
+   "pt-BR": "Somente SDR de captura; fontes HDR ignoradas",
+   "ru": "Только SDR карты захвата; HDR обходится",
+   "tr": "Yalnızca SDR yakalama; HDR kaynakları atlanır"
   }
  ]
 }

@@ -2,6 +2,7 @@
 #include "veyra/pipeline/FramePacket.h"
 #include "veyra/engine/PresentTearingDetector.h"
 #include <windows.h>
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -382,6 +383,7 @@ public:
     // G2b (deep-perf 2026-11-30): 处理尺寸跟随显示器. Read when a graph is described.
     void setDisplayProcessing(bool enabled){displayProcessing_=enabled;}
     void setCaptureDeband(bool enabled){captureDeband_.store(enabled);}
+    void setCaptureDebandStrength(int strength){captureDebandStrength_.store(std::clamp(strength, 0, 200));}
     void setFullscreenFrameStats(int corner){fullscreenFrameStatsCorner_=corner;}
     void observeHdrCoverage(bool on){hdrCoverageObserved_=on;}
     void previewView(PreviewView view){if(!std::isfinite(view.zoom)||!std::isfinite(view.centerX)||!std::isfinite(view.centerY)||!std::isfinite(view.displayAspect)||view.displayAspect<0||view.mode<0||view.mode>PreviewView::kAdaptiveWideMode)return;std::lock_guard lock(mutex_);view.zoom=std::clamp(view.zoom,.05f,64.0f);view.adaptivePreservation=std::clamp(view.adaptivePreservation,0,100);view.adaptiveZoom=std::clamp(view.adaptiveZoom,0,15);if(view.displayAspect==0)view.displayAspect=previewView_.displayAspect;view.rotationDegrees=previewView_.rotationDegrees;view.userQuarterTurns=previewView_.userQuarterTurns;previewView_=view;}
@@ -535,6 +537,7 @@ private:
     std::atomic<bool> fullscreenMemoryProtection_{false};
     std::atomic<bool> displayProcessing_{false};
     std::atomic<bool> captureDeband_{false};
+    std::atomic<int> captureDebandStrength_{35};
     std::atomic<int> fullscreenFrameStatsCorner_{-1};
 #ifdef VEYRA_ENABLE_REMOTEPLAY
     std::atomic<bool> remotePlayTouchpadPressOnly_{false};

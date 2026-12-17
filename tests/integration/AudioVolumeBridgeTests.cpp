@@ -74,6 +74,24 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 20; ++i) bridge->setVolume(std::min(3.0, bridge->volume() + 0.05));
         check(std::abs(bridge->volume() - 3.0) < 0.00001, "rapid keyboard-style increments use immediate accepted state");
     }
+    const QString deband = root + "/deband";
+    {
+        auto bridge = makeBridge(deband);
+        check(!bridge->preferences().contains("captureDebandStrength"), "fresh deband preference uses implicit UI/engine default");
+        check(bridge->setPreference("captureDeband", true), "deband toggle accepted");
+        check(bridge->setPreference("captureDebandStrength", 200), "deband maximum accepted");
+        check(!bridge->setPreference("captureDebandStrength", 201) && !bridge->setPreference("captureDebandStrength", -1)
+              && !bridge->setPreference("captureDebandStrength", "invalid"), "deband invalid values rejected");
+        check(bridge->preferences().value("captureDebandStrength").toInt()==200 && readPrefs(deband).value("captureDebandStrength").toInt()==200,
+              "invalid inputs preserve saved deband strength");
+    }
+    {
+        auto bridge = makeBridge(deband);
+        check(bridge->preferences().value("captureDeband").toBool() && bridge->preferences().value("captureDebandStrength").toInt()==200,
+              "deband toggle and strength survive bridge reconstruction");
+        check(bridge->setPreference("captureDebandStrength", 0) && bridge->setPreference("captureDebandStrength", 35)
+              && readPrefs(deband).value("captureDebandStrength").toInt()==35, "deband zero and reset default persist");
+    }
     const QString invalid = root + "/invalid";
     QDir().mkpath(invalid);
     {

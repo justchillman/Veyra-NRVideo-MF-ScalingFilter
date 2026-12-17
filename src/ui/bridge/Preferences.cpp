@@ -424,6 +424,7 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
         {"replaySeconds", {15, 600}},
         {"vfgFlowResolution", {540, 1080}},
         {"vfgHighFlowResolution", {384, 540}},
+        {"captureDebandStrength", {0, 200}},
         {"vsrStrength", {0, 100}},
         {"nisSharpness", {0, 100}}};
     static const QStringList flags{"gameSubEnabled", "recordHevc", "recordCfr", "recordAudio", "recordGameSubHud", "virtualCameraSubtitles", "recordMic", "recordMicTrack", "replayEnabled", "subtitleEnabled", "subtitleBackground", "subtitleFit",
@@ -587,6 +588,12 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
     return true;
 }
 void QmlPlayerBridge::applyPreference(const QString& key) {
+    if (key == QLatin1String("captureDebandStrength")) {
+        bool ok = false;
+        const int saved = impl_->prefs.value(QStringLiteral("captureDebandStrength")).toInt(&ok);
+        impl_->engine.setCaptureDebandStrength(ok ? std::clamp(saved, 0, 200) : 35);
+        return;
+    }
     if (key == QLatin1String("captureDeband")) {
         impl_->engine.setCaptureDeband(impl_->prefBool("captureDeband", false));
         return;

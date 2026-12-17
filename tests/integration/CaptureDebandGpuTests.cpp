@@ -18,7 +18,7 @@ constexpr unsigned W=32,H=16;
 using Pixel=std::array<float,4>;
 
 bool shaderCase(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRing& ring,
-                const std::vector<Pixel>& input,std::vector<float>& output){
+                const std::vector<Pixel>& input,std::vector<float>& output,float strength=1.0f){
     auto* d=ctx.device();
     auto src=makeTexture(d,W,H,DXGI_FORMAT_R16G16B16A16_FLOAT,true);
     auto dst=makeTexture(d,W,H,DXGI_FORMAT_R16G16B16A16_FLOAT,true);
@@ -40,10 +40,83 @@ bool shaderCase(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRing& ring,
     to.pResource=src.Get();to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;list->CopyTextureRegion(&to,0,0,0,&from,nullptr);
     tracker.transition(list,src.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     tracker.transition(list,dst.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    const float constants[4]={std::bit_cast<float>(W),std::bit_cast<float>(H),0,0};
+    const float constants[4]={std::bit_cast<float>(W),std::bit_cast<float>(H),strength,0};
     pass.bind(list,constants,gpuHandleOf(pass,0).ptr,gpuHandleOf(pass,1).ptr);list->Dispatch((W+7)/8,(H+7)/8,1);
     tracker.uavBarrier(list,dst.Get());tracker.transition(list,dst.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     return ring.submitAndSignal(slot)&&ring.waitIdle()&&captureReadFp16(ctx,ring,dst.Get(),output);
+}
+
+float srgbEncode(float v){return v<=0.0031308f?12.92f*v:1.055f*std::pow(v,1.0f/2.4f)-0.055f;}
+float srgbDecode(float v){return v<=0.04045f?v/12.92f:std::pow((v+0.055f)/1.055f,2.4f);}
+float halfRound(float v){return DirectX::PackedVector::XMConvertHalfToFloat(DirectX::PackedVector::XMConvertFloatToHalf(v));}
+
+bool numericReference(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRing& ring){
+    std::vector<Pixel> input(W*H);
+    for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
+        // Separate near-black, midtone and near-white bands, with 8-bit-like steps.
+        float code=(y<5?0.001f:y<10?0.48f:0.965f)+float(x/4)*0.002f;
+        input[y*W+x]={srgbDecode(code),srgbDecode(code*0.98f),srgbDecode(code*0.96f),0.37f};
+    }
+    const int dx[4]={4,-4,0,0},dy[4]={0,0,4,-4};
+    double worst=0;bool ok=true;
+    for(float strength:{0.0f,0.35f,1.0f,2.0f}){
+        std::vector<float> gpu;if(!shaderCase(ctx,ring,input,gpu,strength)||gpu.size()!=W*H*4)return false;
+        for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
+            float center[3],sum[3];
+            for(int c=0;c<3;++c)sum[c]=center[c]=srgbEncode(halfRound(input[y*W+x][c]));
+            float weights=1.0f;
+            for(int dir=0;dir<4;++dir){
+                float maxDelta=0,endpoint[3]{};
+                for(int step=1;step<=4;++step){
+                    int sx=std::clamp(int(x)+dx[dir]*step/4,0,int(W)-1);
+                    int sy=std::clamp(int(y)+dy[dir]*step/4,0,int(H)-1);
+                    for(int c=0;c<3;++c){endpoint[c]=srgbEncode(halfRound(input[sy*W+sx][c]));maxDelta=std::max(maxDelta,std::abs(endpoint[c]-center[c]));}
+                }
+                float t=std::clamp((maxDelta-2.0f/255.0f)/(4.0f/255.0f),0.0f,1.0f);
+                float w=1.0f-t*t*(3.0f-2.0f*t);weights+=w;
+                for(int c=0;c<3;++c)sum[c]+=endpoint[c]*w;
+            }
+            uint32_t h=x*1973u+y*9277u+26699u;h^=h>>16;h*=0x7feb352du;h^=h>>15;h*=0x846ca68bu;h^=h>>16;
+            float noise=(float(h&65535u)/65535.0f-0.5f)/255.0f;
+            for(int c=0;c<3;++c){
+                float filtered=std::clamp(sum[c]/weights+noise*std::clamp((weights-1.0f)/4.0f,0.0f,1.0f),0.0f,1.0f);
+                float code=std::clamp(center[c]+strength*(filtered-center[c]),0.0f,1.0f);
+                float expected=strength==0?halfRound(input[y*W+x][c]):halfRound(srgbDecode(code));
+                double error=std::abs(double(gpu[(y*W+x)*4+c])-expected);worst=std::max(worst,error);
+                ok &= error<=0.0010;
+            }
+            ok &= gpu[(y*W+x)*4+3]==halfRound(input[y*W+x][3]);
+        }
+    }
+    std::cout<<"SHADER CPU code-space reference 0/35/100/200 near-black/mid/near-white max_error="<<worst<<" tolerance=0.001 "<<(ok?"PASS":"FAIL")<<'\n';return ok;
+}
+
+bool strengthTransitions(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRing& ring){
+    AVFrame* f=av_frame_alloc(); if(!f)return false;
+    f->format=AV_PIX_FMT_RGBA; f->width=W; f->height=H;
+    f->color_range=AVCOL_RANGE_JPEG; f->color_trc=AVCOL_TRC_IEC61966_2_1; f->colorspace=AVCOL_SPC_RGB;
+    if(av_frame_get_buffer(f,32)<0){av_frame_free(&f);return false;}
+    for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){auto* p=f->data[0]+y*f->linesize[0]+4*x;p[0]=p[1]=p[2]=uint8_t(100+x/4);p[3]=255;}
+    EnhanceGraphDesc desc;desc.sourceWidth=desc.workWidth=W;desc.sourceHeight=desc.workHeight=H;
+    desc.rgbInput=true;desc.enableNr=desc.enableSr=desc.enableFg=false;desc.noFeatures=true;
+    EnhanceGraph graph(ctx,ring);bool ok=graph.initialize(desc)&&graph.createViews();
+    unsigned n=0;std::vector<float> original;
+    auto run=[&](int strength,SourceKind kind,bool resetExpected){
+        EnhanceGraph::FrameOutputs out;std::vector<float> source,base;
+        bool pass=graph.process(f,n*33.333,n==0,out,n+1,nullptr,nullptr,true,{},0,false,{},nullptr,nullptr,true,true,kind,strength);
+        pass=pass&&out.historyReset==resetExpected;
+        auto* a=graph.sourceReference(n%2);auto* b=graph.baseReference(n%2);
+        pass=pass&&a&&b&&captureReadFp16(ctx,ring,a,source,D3D12_RESOURCE_STATE_COMMON)&&captureReadFp16(ctx,ring,b,base,D3D12_RESOURCE_STATE_COMMON);
+        if(n==0)original=source;
+        pass=pass&&source==original&&((strength<=0||kind!=SourceKind::CaptureCard)?base==source:base!=source);
+        ++n;out={};return ring.drainQueue()&&pass;
+    };
+    ok=ok&&run(0,SourceKind::CaptureCard,true)&&run(0,SourceKind::CaptureCard,false)
+       &&run(35,SourceKind::CaptureCard,true)&&run(35,SourceKind::CaptureCard,false)
+       &&run(100,SourceKind::CaptureCard,true)&&run(200,SourceKind::CaptureCard,true)
+       &&run(0,SourceKind::CaptureCard,true)&&run(200,SourceKind::File,false);
+    ring.drainQueue();graph.shutdown();av_frame_free(&f);
+    std::cout<<"GRAPH strength transitions and gating "<<(ok?"PASS":"FAIL")<<'\n';return ok;
 }
 
 bool hdrBypass(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRing& ring){
@@ -191,6 +264,19 @@ int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--missing-shader") return graphCases(ctx,ring,false)?0:1;
     bool ok=true;std::vector<Pixel> fixture(W*H,Pixel{0.2f,0.2f,0.2f,0.37f});
     std::vector<float> a,b;
+    std::vector<float> zero, low, high, twice;
+    bool strengths=shaderCase(ctx,ring,fixture,zero,0.0f)&&shaderCase(ctx,ring,fixture,low,0.35f)
+        &&shaderCase(ctx,ring,fixture,high,1.0f)&&shaderCase(ctx,ring,fixture,twice,2.0f);
+    bool exact=strengths, bounded=strengths, responsive=false, strengthAlpha=strengths;
+    for(size_t i=0;strengths&&i<fixture.size();++i){
+        const float original=DirectX::PackedVector::XMConvertHalfToFloat(DirectX::PackedVector::XMConvertFloatToHalf(fixture[i][0]));
+        exact &= zero[i*4]==original;
+        bounded &= twice[i*4]>=0.0f&&twice[i*4]<=1.0f;
+        responsive |= low[i*4]!=high[i*4] && high[i*4]!=twice[i*4];
+        strengthAlpha &= zero[i*4+3]==low[i*4+3]&&low[i*4+3]==high[i*4+3]&&high[i*4+3]==twice[i*4+3];
+    }
+    std::cout<<"SHADER strength zero="<<exact<<" responsive="<<responsive<<" bounded="<<bounded<<" alpha="<<strengthAlpha<<'\n';
+    ok &= strengths&&exact&&bounded&&responsive&&strengthAlpha;
     bool ran=shaderCase(ctx,ring,fixture,a);ok&=ran;
     bool changed=false,alpha=true;for(size_t i=0;i<a.size();i+=4){changed|=std::abs(a[i]-0.2f)>0.0001f;alpha&=std::abs(a[i+3]-0.37f)<0.001f;}
     std::cout<<"SHADER flat dither="<<changed<<" alpha="<<alpha<<'\n';ok&=changed&&alpha;
@@ -215,6 +301,8 @@ int main(int argc,char** argv){
     ran=shaderCase(ctx,ring,fixture,b);ok&=ran;
     bool extended=a.size()==b.size()&&!a.empty();for(unsigned y=0;y<H&&extended;++y){for(unsigned c=0;c<4;++c)extended&=a[(y*W+10)*4+c]==b[(y*W+10)*4+c];extended&=a[(y*W+12)*4]<0;}
     std::cout<<"SHADER extended neighbour/center="<<extended<<'\n';ok&=extended;
+    ok=numericReference(ctx,ring)&&ok;
+    ok=strengthTransitions(ctx,ring)&&ok;
     ok=graphCases(ctx,ring)&&ok;
     ok=hdrBypass(ctx,ring)&&ok;
     ok=referenceAllocationFailure(ctx,ring)&&ok;

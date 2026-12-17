@@ -1923,10 +1923,23 @@ VPage {
                             Layout.fillWidth: true
                             glyph: "sparkles"
                             hue: "#62CDB7"
-                            title: qsTr("Capture card debanding")
-                            summary: qsTr("Capture card SDR only; HDR sources are bypassed")
+                            title: qsTr("采集卡去色带")
+                            summary: qsTr("仅采集卡 SDR；HDR 源不生效")
                             on: !!veyra.preferences.captureDeband
                             onToggled: checked => veyra.setPreference("captureDeband", checked)
+                            VRow {
+                                label: qsTr("强度")
+                                value: Math.round(debandStrength.displayedValue) + "%"
+                                VSlider {
+                                    id: debandStrength
+                                    objectName: "capture-deband-strength"
+                                    from: 0; to: 200; stepSize: 1
+                                    value: Math.max(0, Math.min(200, Number.isFinite(Number(veyra.preferences.captureDebandStrength)) && veyra.preferences.captureDebandStrength !== undefined ? Number(veyra.preferences.captureDebandStrength) : 35))
+                                    enabled: !!veyra.preferences.captureDeband
+                                    resettable: true; defaultValue: 35; live: false
+                                    onMoved: value => veyra.setPreference("captureDebandStrength", Math.round(value))
+                                }
+                            }
                         }
 
                         // The design builds the inspector from accordion cards, not

@@ -4358,7 +4358,7 @@ void EnhanceGraph::composeExclusion(ID3D12GraphicsCommandList* list,unsigned out
 }
 
 bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, FrameOutputs& out, uint64_t sourceFrameId, const ColorDescription* color, const HardwareSurfaceInput* hardwareSurface, bool retainReferences, const FgAdmission& admitFg, unsigned previewMultiplier, bool pausedResidualRefresh, const std::function<void()>& previewCheckpoint, const AVFrame* doviEl, const DoviP7Constants* doviP7,
-                           bool deferVfgBorderFlow, bool captureDeband, SourceKind sourceKind)
+                           bool deferVfgBorderFlow, bool captureDeband, SourceKind sourceKind, int captureDebandStrength)
 {
     doviElFrame_ = doviEl;   // Custom (P5): borrowed for this frame only
     p7Ready_ = doviP7 != nullptr && doviP7->ready;
@@ -4421,7 +4421,8 @@ bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, Frame
     }
     const auto resolved=captureWarmup?ColorDescription{}:resolveFrameColor(*frame,color?*color:ColorDescription{});
     lastSourceColor_=resolved;
-    const bool runCaptureDeband=!graphOff&&captureDebandEligible(captureDeband,sourceKind,resolved.isHdrPath(),desc_.hdrWorking());
+    captureDebandStrength=std::clamp(captureDebandStrength,0,200);
+    const bool runCaptureDeband=!graphOff&&captureDebandStrength>0&&captureDebandEligible(captureDeband,sourceKind,resolved.isHdrPath(),desc_.hdrWorking());
     if(runCaptureDeband&&!captureDebandAttempted_){
         captureDebandAttempted_=true;
         std::vector<uint8_t> shader;
@@ -4449,7 +4450,8 @@ bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, Frame
             return false;
         }
     }
-    const bool debandTransition=debandActive!=captureDebandActive_;
+    const int effectiveDebandStrength=debandActive?captureDebandStrength:0;
+    const bool debandTransition=effectiveDebandStrength!=captureDebandStrength_;
     if(debandTransition)reset=true;
     // Whole-chain duplicate reuse failed the unchanged-output experiment.
     // This narrower path only handles repeated edits of the SAME paused
@@ -4971,7 +4973,7 @@ bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, Frame
     if(debandActive){
         tracker_.transition(list,srcRgba_.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         tracker_.transition(list,captureDebandScratch_.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        const float constants[4]={uintBits(srcW_),uintBits(srcH_),0,0};
+        const float constants[4]={uintBits(srcW_),uintBits(srcH_),captureDebandStrength/100.0f,0};
         captureDebandPass_.bind(list,constants,gpuHandleOf(captureDebandPass_,0).ptr,gpuHandleOf(captureDebandPass_,1).ptr);
         list->Dispatch((srcW_+7)/8,(srcH_+7)/8,1);
         tracker_.uavBarrier(list,captureDebandScratch_.Get());
@@ -6822,7 +6824,7 @@ bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, Frame
     }
     // Commit only once the entire frame succeeds. A failed submission must
     // leave the transition pending so the retry resets temporal history again.
-    captureDebandActive_=debandActive;
+    captureDebandStrength_=effectiveDebandStrength;
     return true;
 }
 
@@ -7571,7 +7573,7 @@ void EnhanceGraph::shutdown()
     for(auto& r:hudDetectionSource_)r.Reset();
     for(auto& r:exclusionUi_)r.Reset();
     for(auto& r:sourceReferences_)r.Reset();for(auto& r:baseReferences_)r.Reset();workRgba_.Reset();
-    captureDebandPass_={};captureDebandScratch_.Reset();captureDebandAttempted_=false;captureDebandActive_=false;
+    captureDebandPass_={};captureDebandScratch_.Reset();captureDebandAttempted_=false;captureDebandStrength_=0;
     preGradeRgba_.Reset();srcRgba_.Reset();videoSrInput_.Reset();videoSrOutput_.Reset();srPrescaled_.Reset();smartSrMid_.Reset();
     smartSrProbeReduced_.Reset();smartSrProbeStats_.Reset();smartSrProbeReadback_.Reset();smartSrProbePending_=false;smartSrProbeCursor_=0;smartSrProbeFence_=0;
     elLumaTexture_.Reset();elLumaUpload_[0].Reset();elLumaUpload_[1].Reset();elLumaW_=elLumaH_=elLumaPitch_=0;

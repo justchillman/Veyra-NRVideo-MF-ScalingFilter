@@ -154,6 +154,38 @@ Item {
             wait(30)
         }
 
+        function test_capture_deband_strength() {
+            const card = findChild(page, "capture-deband")
+            const strength = findChild(page, "capture-deband-strength")
+            verify(card); verify(strength)
+            compare(strength.from, 0); compare(strength.to, 200)
+            compare(strength.value, 35); compare(strength.defaultValue, 35)
+            card.toggled(true)
+            compare(card.on, true)
+            strength.commitValue(200)
+            compare(backend.preferences.captureDebandStrength, 200)
+            compare(strength.value, 200)
+            const reset = findChild(strength, "vslider-reset")
+            verify(reset); reset.clicked()
+            compare(strength.value, 35)
+            strength.commitValue(-10)
+            compare(strength.value, 0)
+            strength.commitValue(250)
+            compare(strength.value, 200)
+            backend.setPreference("captureDebandStrength", 55)
+            compare(strength.value, 55)
+            backend.setPreference("captureDebandStrength", -20)
+            compare(strength.value, 0)
+            backend.setPreference("captureDebandStrength", 250)
+            compare(strength.value, 200)
+            backend.setPreference("captureDebandStrength", "invalid")
+            compare(strength.value, 35)
+            backend.setPreference("captureDebandStrength", 55)
+            card.toggled(false)
+            compare(card.on, false)
+            compare(strength.value, 55)
+        }
+
         function test_quality_scaling_selection_survives_toggle() {
             const card = findChild(page, "list-display-upscaling")
             const select = findChild(page, "list-display-upscaler")
