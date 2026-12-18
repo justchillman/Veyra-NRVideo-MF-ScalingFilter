@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace veyra::engine {
 
@@ -23,7 +24,21 @@ struct ScreenTextOptions {
     bool centeredOnly=true;      // subtitles: keep only the centred block of words
     std::wstring language=L"en"; // BCP-47 language of the text on screen
     uint32_t intervalMs=250;     // time between reads
+    bool blocks=false;           // also group the words into positioned blocks (Overlay on source)
+    uint32_t maxBlocks=12;       // blocks kept per read (the most worth translating first)
     bool operator==(const ScreenTextOptions&) const=default;
+};
+
+// A block of text on screen with its box as fractions of the picture the OCR read
+// (not of any window), so the caller can place it for any zoom, rotation or fullscreen.
+struct ScreenTextBlock {
+    uint64_t id=0;          // stable while the block is followed
+    std::wstring text;      // settled text
+    float u0=0,v0=0,u1=0,v1=0;
+    uint32_t lines=1;
+    float lineH=0;          // one line's height as a fraction of the picture's height
+    uint32_t missedReads=0; // consecutive reads that did not find it (0: seen in the latest read)
+    int64_t unseenMs=0;     // time since it was last seen (0 while seen)
 };
 
 struct ScreenTextStatus {
@@ -40,6 +55,9 @@ struct ScreenTextStatus {
     // after cleanup (before it settles; empty: none) and how many words the OCR returned.
     std::wstring reading;
     uint32_t words=0;
+    // options.blocks only: the settled text blocks and where they are, with `reads` telling
+    // which OCR read they come from.
+    std::vector<ScreenTextBlock> blocks;
 };
 // Diagnostics: with the environment variable VEYRA_SCREEN_TEXT_DEBUG set, every read's
 // words and a few images of the read area go to logs/screen-text (opt-in only; the

@@ -4,6 +4,7 @@
 #include "CaptionPresenter.h"
 #include "LiveAsr.h"
 #include "LiveSentences.h"
+#include "OverlayPresenter.h"
 #include <QCache>
 #include <QElapsedTimer>
 #include <QQueue>
@@ -102,6 +103,33 @@ public:
         QString draft;
     };
     DisplayCaption displayCaption() const;
+    // Overlay on source: the translations to draw over their source text on the picture.
+    struct OverlayCaption {
+        quint64 id = 0;
+        QString original;
+        QString translated;
+        QRectF box;          // fractions (u, v) of the picture the text was read from
+        unsigned lines = 1;  // lines of the source text
+        double lineHeight = 0; // one line's height, fraction of the picture's height
+    };
+    struct ScreenBlockInput {
+        quint64 id = 0;
+        QString text;
+        QRectF box;
+        unsigned lines = 1;
+        double lineHeight = 0;
+        unsigned missedReads = 0;
+        qint64 unseenMs = 0;
+    };
+    // The on-screen blocks are translated and drawn over their source only when the user chose
+    // that and the source is the screen text (inside whatever Area to read is set); otherwise the
+    // caption is the usual one (the preference is not changed).
+    bool overlayActive() const;
+    // maxBlocks: blocks translated at once (0: no limit)
+    void setOverlay(bool requested, int holdMs, int maxBlocks = 32);
+    int overlayMaxBlocks() const { return overlayMaxBlocks_; }
+    void acceptScreenBlocks(const std::vector<ScreenBlockInput>& blocks);
+    std::vector<OverlayCaption> overlayCaptions() const;
     QString caption() const { return displayCaption().original; }
     QString translated() const { return displayCaption().translated; }
     bool modelInstalled() const { return assets_.installed(); }
@@ -144,6 +172,7 @@ private:
         QStringList context;
         QString cacheKey;
         qint64 screenStart = -1;
+        bool overlay = false;
         int phrases = 1;
         std::vector<qint64> wordEnds;
     };
@@ -168,6 +197,8 @@ private:
     void acceptCaption(const QString& text);
     void acceptScreenLine(const QString& text);
     void stepScreenPresenter();
+    void tickOverlay(qint64 now);
+    bool resolveOverlayLocally();
     void tickScreen(qint64 now);
     void serverNotListening(qint64 now);
     bool usingGpu() const { return useGpu_ && !gpuFailed_ && assets_.vulkanInstalled(); }
@@ -207,6 +238,10 @@ private:
     quint64 screenLine_ = 0, screenSequence_ = 0, screenRequested_ = 0;
     qint64 screenStart_ = 0, screenRetryAt_ = 0;
     CaptionPresenter<DisplayCaption> screenPresenter_;
+    OverlayPresenter<QString> overlay_;
+    bool overlayRequested_ = false;
+    int overlayHoldMs_ = 800, overlayMaxBlocks_ = 32;
+    qint64 overlayRetryAt_ = 0, overlayFailureResetAt_ = 0;
     int provider_ = Local;
     int recognitionSource_ = VeyraAudio, recognitionModel_ = asr::Parakeet, recognitionThreads_ = 0;
     quint16 serverPort_ = 0;

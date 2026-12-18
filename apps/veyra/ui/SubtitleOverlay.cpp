@@ -1,6 +1,7 @@
 #include "SubtitleOverlay.h"
 
 #include "Theme.h"
+#include "veyra/ui/LiveOverlayLayout.h"
 #include "veyra/Log.h"
 
 #ifdef VEYRA_HAS_LIBASS
@@ -50,6 +51,7 @@ std::wstring signatureOf(const std::vector<SubtitleLine>& lines,const SubtitleVi
         signature+=std::format(L"{}:{}:{}:{}:{}:{}:{}|",reinterpret_cast<uintptr_t>(line.bitmap.get()),
             reinterpret_cast<uintptr_t>(line.ass.get()),line.posX,line.posY,line.maximumLines,
             line.scaleOverride.value_or(-1),line.shadowOffset.value_or(-1));
+        if(line.anchor)signature+=std::format(L"A{}:{}:{}:{}:{}:{}|",line.anchor->u0,line.anchor->v0,line.anchor->u1,line.anchor->v1,line.anchor->lines,line.anchor->lineHeight);
         signature+=line.liveCaption?L"L":L"T";
         if(line.gameSubSource!=GameSubSource::Unknown) signature+=std::format(L"S{}",static_cast<int>(line.gameSubSource));
         if(!line.gameSubSourceLabelOverride.empty()) signature+=std::format(L"P{}:{}",line.gameSubSourceLabelOverride.size(),line.gameSubSourceLabelOverride);
@@ -59,6 +61,10 @@ std::wstring signatureOf(const std::vector<SubtitleLine>& lines,const SubtitleVi
     signature+=std::format(L"#{}|{}:{}|{}|{}|{}|{}",view.scale,view.fontOverride.size(),view.fontOverride,view.outline?1:0,view.background?1:0,view.bottomMargin,view.blockGap);
     signature+=std::format(L"/{}x{}/{}/{}",rect.right,rect.bottom,view.targetLines,view.fitToLines);
     signature+=std::format(L"/{}/{}/{}/{}/{}",view.preview.zoom,view.preview.centerX,view.preview.centerY,view.videoWidth,view.videoHeight);
+    // Everything that moves the picture on the canvas: without these a cached overlay would stay where the old view put it.
+    signature+=std::format(L"/pv{}/{}/{}/{}/{}/{}/{}/{}",view.preview.mode,view.preview.displayAspect,view.preview.quarterTurns(),
+        view.preview.adaptivePreservation,view.preview.adaptiveZoom,static_cast<int>(view.preview.upscaler),view.preview.rotationDegrees,view.preview.userQuarterTurns);
+    signature+=std::format(L"/ov{}/{}/{}",view.overlayBackground,view.overlayOpacity,view.overlayFontMode);
     signature+=std::format(L"/live/{}/{}",view.liveX,view.liveY);
     return signature;
 }
@@ -81,6 +87,10 @@ struct Line {
     bool liveGroup=false;
     bool positioned=false;
     float positionX=0,positionY=0;
+    bool anchored=false;                 // over its source text: placed by the anchor pass
+    OverlayRect source;                  // the source text's box on the canvas
+    float anchorX=0,anchorY=0;           // top-left of the text
+    Gdiplus::RectF back;                 // the box behind the text (the text itself when there is none)
 };
 } // namespace
 
@@ -272,6 +282,15 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                 continue;
             }
             if (line.text.empty()) continue;
+            // Overlay on source: the box of the source text on the canvas now. Hidden when it is outside the picture.
+            OverlayRect anchorSource, anchorPicture;
+            const bool anchored = line.anchor.has_value() && view.videoWidth > 0 && view.videoHeight > 0;
+            if (anchored) {
+                anchorSource = overlayDisplayRect(view.preview, {float(line.anchor->u0), float(line.anchor->v0), float(line.anchor->u1), float(line.anchor->v1)},
+                                                  float(width), float(height), float(view.videoWidth), float(view.videoHeight));
+                anchorPicture = overlayPictureRect(view.preview, float(width), float(height), float(view.videoWidth), float(view.videoHeight));
+                if (!anchorSource.valid() || !anchorPicture.valid() || !overlayIntersect(anchorSource, anchorPicture).valid()) continue;
+            } else if (line.anchor) continue;
             Line entry;
             entry.gameSub = line.liveCaption && view.gameSub.has_value();
             if (entry.gameSub && (!gameBand.visible() || liveArea.Width < 1 || liveArea.Height < 1)) continue;
@@ -287,7 +306,7 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
             FontFamily* use = requested.IsAvailable() ? &requested : &fallbackFamily;
             if (!requested.IsAvailable()) entry.style.font = L"Microsoft YaHei UI";
             StringFormat format;
-            format.SetAlignment(entry.gameSub ? StringAlignmentCenter : entry.liveGroup ? StringAlignmentNear : horizontalOf(entry.style.alignment));
+            format.SetAlignment(entry.gameSub ? StringAlignmentCenter : anchored ? StringAlignmentNear : entry.liveGroup ? StringAlignmentNear : horizontalOf(entry.style.alignment));
             format.SetLineAlignment(StringAlignmentNear);
             format.SetFormatFlags(StringFormatFlagsNoClip | StringFormatFlagsMeasureTrailingSpaces);
             auto text = line.text;
@@ -296,13 +315,26 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                 ? std::wstring_view(line.gameSubSourceLabelOverride) : defaultSourceLabel;
             if (!sourceLabel.empty()) text.insert(0, sourceLabel);
             const bool positioned = line.posX >= 0 && line.posY >= 0;
-            const float availableWidth = entry.liveGroup ? liveArea.Width : positioned ? layoutWidth : std::max(1.0f, layoutWidth - float(dipForDpi(effectiveDpi, std::max(0.0, line.style.marginL) + std::max(0.0, line.style.marginR))));
+            float availableWidth = entry.liveGroup ? liveArea.Width : positioned ? layoutWidth : std::max(1.0f, layoutWidth - float(dipForDpi(effectiveDpi, std::max(0.0, line.style.marginL) + std::max(0.0, line.style.marginR))));
             // Scale regular subtitle size proportionally with viewport height (720p logical baseline)
             // so fullscreen 1080p/1440p/4K playback keeps readable subtitles without shrinking.
             const double refHeight = std::max(1.0, double(dipForDpi(effectiveDpi, 720)));
             const float heightScale = (!entry.liveGroup && !line.liveCaption) ? float(std::clamp(double(height) / refHeight, 0.72, 3.0)) : 1.0f;
             entry.heightScale = heightScale;
             float fontPixels = entry.gameSub ? (gameBand.fontPx * (line.secondary ? .82f : 1.f)) : (float(dipForDpi(effectiveDpi, logicalSize)) * heightScale);
+            if (anchored) {
+                // One source line's height on the canvas: from the measured word height when known (a block of several
+                // paragraphs is much taller than lines x one line), else the box split by its lines.
+                float sourceLinePx = anchorSource.h / float(std::max(1u, line.anchor->lines));
+                if (line.anchor->lineHeight > 0) {
+                    const float dv = float(line.anchor->lineHeight), du = dv * float(view.videoHeight) / float(view.videoWidth);
+                    const auto lineRect = overlayDisplayRect(view.preview, {float(line.anchor->u0), float(line.anchor->v0),
+                        float(line.anchor->u0) + du, float(line.anchor->v0) + dv}, float(width), float(height), float(view.videoWidth), float(view.videoHeight));
+                    if (lineRect.valid()) sourceLinePx = std::min(lineRect.w, lineRect.h);
+                }
+                fontPixels = overlayFontPixels(view.overlayFontMode, fontPixels, sourceLinePx, 1, anchorPicture.h);
+                availableWidth = std::max(1.0f, std::min(std::max(anchorSource.w, fontPixels * 6.0f), anchorPicture.w * .95f)); // pinned at the source's top-left: as wide as the source, growing downwards
+            }
             // Measure the complete cue without a height cap. A two-screen
             // rectangle can silently omit the end of a long cue before fitting.
             auto measure = [&](float size) {
@@ -311,13 +343,19 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                 graphics.MeasureString(text.c_str(), int(text.size()), &font, RectF(0, 0, availableWidth, 1e7f), &format, &bounds);
                 return bounds;
             };
-            if (!entry.gameSub && !line.maximumLines && !positioned && view.fitToLines && view.targetLines > 0) {
+            if (!entry.gameSub && !anchored && !line.maximumLines && !positioned && view.fitToLines && view.targetLines > 0) {
                 const float minimum = float(dipForDpi(effectiveDpi, 12));
                 for (int attempt = 0; attempt < 24 && fontPixels > minimum; ++attempt) {
                     Font font(use, fontPixels, toFontStyle(line.style.bold, line.style.italic), UnitPixel);
                     if (measure(fontPixels).Height <= font.GetHeight(&graphics) * view.targetLines + 1) break;
                     fontPixels = std::max(minimum, fontPixels * .9f);
                 }
+            }
+            if (anchored && view.overlayFontMode == 1) {
+                // Match source: the translation may not grow taller than its source box (a long translation is made smaller).
+                const float limit = std::max(anchorSource.h * 1.2f, kOverlayMinFontPx * 1.4f);
+                for (int attempt = 0; attempt < 24 && fontPixels > kOverlayMinFontPx && measure(fontPixels).Height > limit; ++attempt)
+                    fontPixels = std::max(kOverlayMinFontPx, fontPixels * .92f);
             }
             if (line.maximumLines > 0) {
                 // GDI+ measures with the actual font and width so a Japanese
@@ -359,12 +397,61 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                     !region->IsEmpty(&graphics) && !region->IsInfinite(&graphics)) entry.labelRegion = std::move(region);
             }
             entry.path->GetBounds(&entry.bounds);
-            if (line.posX >= 0 && line.posY >= 0) {
+            if (anchored) {
+                entry.anchored = true;
+                entry.positioned = true; // out of the stacking below
+                entry.source = anchorSource;
+            } else if (line.posX >= 0 && line.posY >= 0) {
                 entry.positioned = true;
                 entry.positionX = float(line.posX) * float(width);
                 entry.positionY = float(line.posY) * float(height);
             }
             laid.push_back(std::move(entry));
+        }
+        // Overlay on source: each translation is centred on its source box, with the box behind it
+        // when asked for (it also covers the source), then the blocks are kept off each other and
+        // inside the picture.
+        {
+            std::vector<size_t> anchoredAt;
+            std::vector<OverlayRect> backs;
+            std::vector<OverlayRect> texts;
+            OverlayRect pictureBounds;
+            const float pad = float(dipForDpi(effectiveDpi, 4));
+            for (size_t i = 0; i < laid.size(); ++i) {
+                auto& entry = laid[i];
+                if (!entry.anchored) continue;
+                if (anchoredAt.empty()) {
+                    pictureBounds = overlayPictureRect(view.preview, float(width), float(height), float(view.videoWidth), float(view.videoHeight));
+                    pictureBounds = {pictureBounds.x + 2, pictureBounds.y + 2, pictureBounds.w - 4, pictureBounds.h - 4}; // a box near the edge stays on its source instead of being pulled inwards
+                }
+                const OverlayRect text{entry.source.x, entry.source.y, entry.bounds.Width, entry.bounds.Height}; // pinned to the top-left corner of the source box
+                OverlayRect back = text;
+                if (view.overlayBackground != 0) {
+                    const float c = float(dipForDpi(effectiveDpi, 2));
+                    const float x0 = std::min(text.x - pad, entry.source.x - c), y0 = std::min(text.y - pad, entry.source.y - c);
+                    const float x1 = std::max(text.right() + pad, entry.source.right() + c), y1 = std::max(text.bottom() + pad, entry.source.bottom() + c);
+                    back = {x0, y0, x1 - x0, y1 - y0};
+                }
+                anchoredAt.push_back(i);
+                backs.push_back(back);
+                texts.push_back(text);
+            }
+            if (!anchoredAt.empty() && pictureBounds.valid()) {
+                const auto placed = overlaySeparate(backs, pictureBounds, float(dipForDpi(effectiveDpi, 2)));
+                for (size_t k = 0; k < anchoredAt.size(); ++k) {
+                    auto& entry = laid[anchoredAt[k]];
+                    entry.back = RectF(placed[k].x, placed[k].y, placed[k].w, placed[k].h);
+                    entry.anchorX = placed[k].x + (texts[k].x - backs[k].x);
+                    entry.anchorY = placed[k].y + (texts[k].y - backs[k].y);
+                }
+            } else {
+                for (size_t k = 0; k < anchoredAt.size(); ++k) {
+                    auto& entry = laid[anchoredAt[k]];
+                    entry.back = RectF(backs[k].x, backs[k].y, backs[k].w, backs[k].h);
+                    entry.anchorX = texts[k].x;
+                    entry.anchorY = texts[k].y;
+                }
+            }
         }
         // The caller passes secondary lines first, primary last: the loop below
         // lays them out bottom-up, so the primary cue ends up on the bottom.
@@ -402,7 +489,10 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
             const int alignment = (entry.style.alignment >= 1 && entry.style.alignment <= 9) ? entry.style.alignment : 2;
             const float blockWidth = entry.bounds.Width, blockHeight = entry.bounds.Height;
             float x = padding, y = cursor - blockHeight;
-            if (entry.liveGroup) {
+            if (entry.anchored) {
+                x = entry.anchorX;
+                y = entry.anchorY;
+            } else if (entry.liveGroup) {
                 x = liveArea.X + float(view.liveX) * std::max(0.f, liveArea.Width - blockWidth);
                 y = liveCursor - blockHeight;
                 liveCursor = y - liveGap;
@@ -436,7 +526,15 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
             if (entry.gameSub) { saved = graphics.Save(); graphics.SetClip(gameClip, CombineModeIntersect); }
             const Color primary(Color::MakeARGB(byte((style.primary >> 24) & 0xFF), byte((style.primary >> 16) & 0xFF), byte((style.primary >> 8) & 0xFF), byte(style.primary & 0xFF)));
             float bgInflate = 0.0f;
-            if (!entry.gameSub && (view.background || style.background)) {
+            if (entry.anchored) {
+                if (view.overlayBackground != 0) {
+                    // Blur is not drawn yet: a mostly opaque box keeps the source unreadable instead.
+                    const int percent = std::clamp(view.overlayBackground == 1 ? std::max(view.overlayOpacity, 90) : view.overlayOpacity, 0, 100);
+                    SolidBrush back(Color::MakeARGB(byte(percent * 255 / 100), 0, 0, 0));
+                    graphics.FillRectangle(&back, entry.back);
+                    bgInflate = std::max(0.0f, std::max(entry.bounds.Y - entry.back.Y, entry.back.GetBottom() - entry.bounds.GetBottom()));
+                }
+            } else if (!entry.gameSub && (view.background || style.background)) {
                 bgInflate = float(dipForDpi(effectiveDpi, 2));
                 RectF box(entry.bounds.X - bgInflate, entry.bounds.Y - bgInflate, entry.bounds.Width + 2 * bgInflate, entry.bounds.Height + 2 * bgInflate);
                 SolidBrush back(Color::MakeARGB(byte((style.back >> 24) & 0xFF), byte((style.back >> 16) & 0xFF), byte((style.back >> 8) & 0xFF), byte(style.back & 0xFF)));

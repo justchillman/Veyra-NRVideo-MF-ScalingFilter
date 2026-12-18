@@ -57,7 +57,21 @@ DialogLayer {
     readonly property int positionMode: veyra.preferences.liveSubtitlePosition ?? 0
     readonly property int positionX: veyra.preferences.liveSubtitleX ?? 50
     readonly property int positionY: veyra.preferences.liveSubtitleY ?? 20
-    readonly property var positionOptions: [{id:"0",label:qsTr("自动")},{id:"1",label:qsTr("自定义位置")}]
+    // "Overlay on source" needs the on-screen text source (it works inside any Area to read); it is never forced
+    // into the saved choice: when the source is another one the caption is drawn as Auto and the dialog says so.
+    readonly property bool overlayAvailable: screenSource
+    readonly property bool overlayChosen: positionMode === 2
+    readonly property bool overlayOn: overlayChosen && overlayAvailable
+    readonly property int overlayBackground: veyra.preferences.liveOverlayBackground ?? 0
+    readonly property int overlayOpacity: veyra.preferences.liveOverlayBackgroundOpacity ?? 85
+    readonly property int overlayFontMode: veyra.preferences.liveOverlayFontMode ?? 0
+    readonly property int overlayMaxBlocks: veyra.preferences.liveOverlayMaxBlocks ?? 32
+    readonly property real overlayHold: veyra.preferences.liveOverlayHoldSeconds ?? 0.8
+    readonly property var positionOptions: [{id:"0",label:qsTr("自动")},{id:"1",label:qsTr("自定义位置")},
+        {id:"2",label:qsTr("覆盖在原文上"),disabled:!overlayAvailable}]
+    readonly property var overlayBlockOptions: [{id:"6",label:"6"},{id:"16",label:"16"},{id:"32",label:"32"},{id:"0",label:qsTr("不限")}]
+    readonly property var overlayFontOptions: [{id:"0",label:qsTr("与字号设置相同")},{id:"1",label:qsTr("跟随原文大小")}]
+    readonly property var overlayBackgroundOptions: [{id:"0",label:qsTr("仅文字")},{id:"2",label:qsTr("黑色底框")}]
     function setChannel(channel, value) {
         const rgb = [subtitleColor.r, subtitleColor.g, subtitleColor.b]
         rgb[channel] = Math.round(value) / 255
@@ -253,7 +267,8 @@ DialogLayer {
             }
         }
         VRow {
-            visible: root.supported
+            objectName: "live-translation-show-original"
+            visible: root.supported && !root.overlayOn
             label: qsTr("同时显示原文")
             VSwitch {
                 checked: root.translation ? root.translation.showOriginal : true
@@ -567,11 +582,76 @@ DialogLayer {
         }
         VRow {
             label: qsTr("译文显示位置")
+            hintBelow: true
+            hint: root.overlayChosen && !root.overlayAvailable
+                ? qsTr("“覆盖在原文上”只适用于“画面文字”来源，目前按“自动”显示。")
+                : root.overlayOn ? qsTr("译文显示在画面上原文的位置（在所选识别区域内）；原文消失后会保留一小段时间。") : ""
             VSelect {
                 objectName: "live-subtitle-position"
                 options: root.positionOptions
-                value: options[root.positionMode].label
+                value: options[Math.max(0, Math.min(options.length - 1, root.positionMode))].label
                 onPicked: id => veyra.setPreference("liveSubtitlePosition", Number(id))
+            }
+        }
+        VRow {
+            objectName: "live-overlay-font-row"
+            visible: root.overlayChosen
+            label: qsTr("译文字号")
+            VSelect {
+                objectName: "live-overlay-font-mode"
+                options: root.overlayFontOptions
+                value: options[Math.max(0, Math.min(options.length - 1, root.overlayFontMode))].label
+                onPicked: id => veyra.setPreference("liveOverlayFontMode", Number(id))
+            }
+        }
+        VRow {
+            objectName: "live-overlay-blocks-row"
+            visible: root.overlayChosen
+            label: qsTr("同时翻译的文字块上限")
+            hintBelow: true
+            hint: qsTr("画面文字很多时调高可翻译更多处，但本地模型一次翻译一处，数量越多越慢。")
+            VSelect {
+                objectName: "live-overlay-blocks"
+                options: root.overlayBlockOptions
+                value: (options.find(o => Number(o.id) === root.overlayMaxBlocks) ?? options[0]).label
+                onPicked: id => veyra.setPreference("liveOverlayMaxBlocks", Number(id))
+            }
+        }
+        VRow {
+            objectName: "live-overlay-hold-row"
+            visible: root.overlayChosen
+            label: qsTr("原文消失后保留译文")
+            value: Number(root.overlayHold).toFixed(1) + " s"
+            VSlider {
+                objectName: "live-overlay-hold"
+                from: 0; to: 5; stepSize: 0.1
+                valueFromModel: true
+                value: root.overlayHold
+                onMoved: n => veyra.setPreference("liveOverlayHoldSeconds", Math.round(n * 10) / 10)
+            }
+        }
+        VRow {
+            objectName: "live-overlay-background-row"
+            visible: root.overlayChosen
+            label: qsTr("译文背景")
+            VSelect {
+                objectName: "live-overlay-background"
+                options: root.overlayBackgroundOptions
+                value: (options.find(o => Number(o.id) === root.overlayBackground) ?? options[0]).label
+                onPicked: id => veyra.setPreference("liveOverlayBackground", Number(id))
+            }
+        }
+        VRow {
+            objectName: "live-overlay-opacity-row"
+            visible: root.overlayChosen && root.overlayBackground === 2
+            label: qsTr("底框不透明度")
+            value: root.overlayOpacity + "%"
+            VSlider {
+                objectName: "live-overlay-opacity"
+                from: 0; to: 100; stepSize: 1
+                valueFromModel: true
+                value: root.overlayOpacity
+                onMoved: n => veyra.setPreference("liveOverlayBackgroundOpacity", Math.round(n))
             }
         }
         VRow {
@@ -610,6 +690,8 @@ DialogLayer {
             }
         }
         VRow {
+            objectName: "live-subtitle-lines-row"
+            visible: !root.overlayChosen
             label: qsTr("译文行数上限")
             VSelect {
                 options: root.subtitleLineOptions
@@ -630,6 +712,11 @@ DialogLayer {
                 veyra.setPreference("liveSubtitleColor", "#ffffff")
                 veyra.setPreference("liveSubtitleShadow", -1)
                 veyra.setPreference("liveSubtitleLines", 0)
+                veyra.setPreference("liveOverlayFontMode", 0)
+                veyra.setPreference("liveOverlayMaxBlocks", 32)
+                veyra.setPreference("liveOverlayHoldSeconds", 0.8)
+                veyra.setPreference("liveOverlayBackground", 0)
+                veyra.setPreference("liveOverlayBackgroundOpacity", 85)
             }
         }
     }

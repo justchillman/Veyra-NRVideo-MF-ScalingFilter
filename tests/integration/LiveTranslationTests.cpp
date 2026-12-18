@@ -564,6 +564,129 @@ void secondLineChecks(const QString& root) {
     translation.setEnabled(false);
 }
 
+// Overlay on source: the screen text reader hands over positioned blocks; each is translated
+// (one request at a time, at most six), shown over its box, kept after its source left for the
+// time the user set, and a translation that comes after its block left is dropped.
+void overlayChecks(const QString& root) {
+    using Block = LiveTranslation::ScreenBlockInput;
+    LiveTranslation translation(root);
+    translation.setRecognitionSource(LiveTranslation::ScreenText);
+    QTcpServer service;
+    if (!service.listen(QHostAddress::LocalHost)) { check(false, "loopback service listens"); return; }
+    QStringList order;
+    int slowMs = 0;
+    QObject::connect(&service, &QTcpServer::newConnection, &service, [&] {
+        auto* socket = service.nextPendingConnection();
+        QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket, data = QByteArray{}]() mutable {
+            data += socket->readAll();
+            const auto end = data.indexOf("\r\n\r\n");
+            if (end < 0) return;
+            int n = 0;
+            for (const auto& line : data.first(end).split('\n'))
+                if (line.toLower().startsWith("content-length:")) n = line.mid(15).trimmed().toInt();
+            if (data.size() < end + 4 + n) return;
+            const auto body = data.mid(end + 4, n);
+            const auto source = body.contains("Slow block") ? QStringLiteral("slow")
+                : body.contains("Block alpha") ? QStringLiteral("alpha")
+                : body.contains("Block beta") ? QStringLiteral("beta") : QStringLiteral("other");
+            order << source;
+            const QByteArray json = QByteArray(R"({"choices":[{"message":{"content":")") + source.toUtf8() + R"( translated"}}]})";
+            QTimer::singleShot(source == QStringLiteral("slow") ? slowMs : 0, socket, [socket, json] {
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                    + QByteArray::number(json.size()) + "\r\n\r\n" + json);
+                socket->disconnectFromHost();
+            });
+        });
+        QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+    });
+    translation.setProvider(LiveTranslation::OpenAi);
+    translation.setApiBase(QStringLiteral("http://localhost:%1/v1").arg(service.serverPort()));
+    translation.setApiModel(QStringLiteral("fixture-model"));
+    translation.setTargetLanguage(QStringLiteral("ar"));
+    translation.setEnabled(true);
+    translation.setPlayback(21, true, false);
+    translation.setScreenRegion(LiveTranslation::WholePicture);
+    check(!translation.overlayActive(), "overlay is off until the user chose it");
+    translation.setOverlay(true, 800, 6);
+    check(translation.overlayActive() && translation.screenTextWanted() && !translation.screenTextCentered(),
+          "overlay with the whole picture read is active");
+    translation.acceptScreenText(QString(), true, QString());
+    const QRectF alphaBox(0.2, 0.2, 0.3, 0.05), betaBox(0.4, 0.7, 0.3, 0.05);
+    auto blocks = [&](QRectF a, QRectF b, unsigned missed = 0, qint64 unseen = 0) {
+        return std::vector<Block>{{1, QStringLiteral("Block alpha text."), a, 1, 0.0, missed, unseen},
+                                  {2, QStringLiteral("Block beta text."), b, 2, 0.0, missed, unseen}};
+    };
+    translation.acceptScreenBlocks(blocks(alphaBox, betaBox));
+    check(QTest::qWaitFor([&] { return translation.overlayCaptions().size() == 2; }, 6000) && order.size() == 2,
+          "each block is translated with its own request");
+    auto captions = translation.overlayCaptions();
+    check(captions.size() == 2 && captions[0].translated == QStringLiteral("alpha translated") &&
+          captions[1].translated == QStringLiteral("beta translated") && captions[0].original == QStringLiteral("Block alpha text.") &&
+          captions[1].lines == 2, "translations are kept with their own block");
+    check(std::abs(captions[0].box.left() - 0.2) < 1e-5 && std::abs(captions[1].box.top() - 0.7) < 1e-5,
+          "the box is the one the source was read from (fractions of the picture)");
+    check(translation.displayCaption().translated.isEmpty() && translation.caption().isEmpty(),
+          "the bottom caption stays empty while the overlay is on");
+
+    // moved: same blocks, new place: no new request, the translation follows
+    translation.acceptScreenBlocks(blocks(QRectF(0.25, 0.3, 0.3, 0.05), betaBox));
+    captions = translation.overlayCaptions();
+    check(order.size() == 2 && captions.size() == 2 && std::abs(captions[0].box.left() - 0.25) < 1e-5 &&
+          captions[0].translated == QStringLiteral("alpha translated"), "a block that moved keeps its translation without a request");
+
+    // one missed read never hides; hold time; then gone
+    translation.acceptScreenBlocks(blocks(alphaBox, betaBox, 1, 600));
+    check(translation.overlayCaptions().size() == 2, "one missed OCR read does not hide a translation");
+    translation.acceptScreenBlocks(blocks(alphaBox, betaBox, 2, 700));
+    check(translation.overlayCaptions().size() == 2, "kept while the hold time has not passed");
+    translation.acceptScreenBlocks(blocks(alphaBox, betaBox, 2, 800));
+    check(translation.overlayCaptions().empty(), "hidden once the hold time has passed");
+    translation.setOverlay(true, 2000, 6);
+    translation.acceptScreenBlocks(blocks(alphaBox, betaBox, 2, 1500));
+    check(translation.overlayCaptions().size() == 2 && order.size() == 2,
+          "a longer hold time keeps them, and a block that comes back is not translated again");
+    translation.setOverlay(true, 800, 6);
+
+    // the same text elsewhere comes from the recent translations
+    translation.acceptScreenBlocks({{7, QStringLiteral("Block alpha text."), QRectF(0.1, 0.5, 0.3, 0.05), 1, 0.0, 0, 0}});
+    check(translation.overlayCaptions().size() == 1 && translation.overlayCaptions()[0].id == 7 && order.size() == 2,
+          "a block read before is translated from the recent translations");
+
+    // a translation that comes after its block is gone is dropped
+    slowMs = 700;
+    translation.acceptScreenBlocks({{9, QStringLiteral("Slow block text here."), QRectF(0.3, 0.3, 0.3, 0.05), 1, 0.0, 0, 0}});
+    QTest::qWaitFor([&] { return order.size() == 3; }, 3000);
+    translation.acceptScreenBlocks({{9, QStringLiteral("Slow block text here."), QRectF(0.3, 0.3, 0.3, 0.05), 1, 0.0, 2, 5000}});
+    QTest::qWait(1200);
+    check(order.size() == 3 && translation.overlayCaptions().empty(), "a translation that arrives after its block left is dropped");
+
+    // at most six blocks
+    std::vector<Block> many;
+    for (unsigned i = 0; i < 9; ++i)
+        many.push_back({100 + i, QStringLiteral("Block beta number %1.").arg(i), QRectF(0.1, 0.05 + 0.1 * i, 0.1 + 0.05 * i, 0.04), 1, 0.0, 0, 0});
+    translation.acceptScreenBlocks(many);
+    QTest::qWaitFor([&] { return translation.overlayCaptions().size() >= 6; }, 5000);
+    QTest::qWait(600);
+    check(translation.overlayCaptions().size() == 6, "at most six blocks are translated and shown");
+
+    // Overlay works in every area to read (the blocks are the ones found inside it)
+    for (const int area : {int(LiveTranslation::BottomSubtitles), int(LiveTranslation::BottomWide), int(LiveTranslation::TopSubtitles),
+                           int(LiveTranslation::CustomRegion), int(LiveTranslation::WholePicture)}) {
+        translation.setScreenRegion(area);
+        check(translation.overlayActive() && translation.screenTextWanted(), "overlay stays active in every area to read");
+    }
+    translation.setScreenRegion(LiveTranslation::BottomSubtitles);
+    check(translation.screenTextCentered() && translation.screenTextRect().top() > 0.5, "a subtitle area still reads only its own band");
+    translation.setScreenRegion(LiveTranslation::WholePicture);
+    check(translation.overlayMaxBlocks() == 6, "the block limit is the one given");
+    LiveTranslation fresh(root + QStringLiteral("-fresh"));
+    check(fresh.overlayMaxBlocks() == 32, "the default block limit is 32");
+    translation.setOverlay(false, 800);
+    check(!translation.overlayActive() && translation.overlayCaptions().empty(), "turned off by the user");
+    translation.setEnabled(false);
+    check(!translation.overlayActive(), "disabling stops the overlay");
+}
+
 void localChecks(const QString& root, bool download) {
     LiveTranslation translation(root);
     translation.setRecognitionSource(LiveTranslation::WindowsCaptions);
@@ -629,6 +752,7 @@ int main(int argc, char** argv) {
     const auto root = args.at(1);
     screenChecks(QDir(root).filePath(QStringLiteral("screen")));
     secondLineChecks(QDir(root).filePath(QStringLiteral("second-line")));
+    overlayChecks(QDir(root).filePath(QStringLiteral("overlay")));
     if (!LiveTranslation::windowsCaptionsSupported()) {
         std::puts("SKIP Live Captions unavailable on this Windows build");
         return failures ? 1 : 0;

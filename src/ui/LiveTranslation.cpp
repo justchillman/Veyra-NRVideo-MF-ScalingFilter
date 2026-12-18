@@ -343,7 +343,33 @@ QString LiveTranslation::status() const {
     return status_;
 }
 
+bool LiveTranslation::overlayActive() const {
+    return overlayRequested_ && enabled_ && recognitionSource_ == ScreenText;
+}
+
+void LiveTranslation::setOverlay(bool requested, int holdMs, int maxBlocks) {
+    holdMs = std::clamp(holdMs, 0, 5000);
+    overlayMaxBlocks_ = std::clamp(maxBlocks, 0, 256);
+    const bool before = overlayActive();
+    overlayRequested_ = requested;
+    overlayHoldMs_ = holdMs;
+    if (before != overlayActive()) {
+        resetCaption();
+        emit captionChanged();
+    }
+}
+
+std::vector<LiveTranslation::OverlayCaption> LiveTranslation::overlayCaptions() const {
+    std::vector<OverlayCaption> out;
+    if (!overlayActive() || !active_ || !captionsOpen_ || !screenError_.isEmpty()) return out;
+    for (const auto& item : overlay_.visible())
+        out.push_back({item.id, item.source, item.translation,
+                       QRectF(item.box.u0, item.box.v0, item.box.u1 - item.box.u0, item.box.v1 - item.box.v0), item.lines, double(item.lineH)});
+    return out;
+}
+
 LiveTranslation::DisplayCaption LiveTranslation::displayCaption() const {
+    if (overlayActive()) return {};
     if (recognitionSource_ == ScreenText)
         return screenPresenter_.shown() ? *screenPresenter_.shown() : DisplayCaption{};
     const auto now = clock_.elapsed();
@@ -483,7 +509,47 @@ void LiveTranslation::acceptScreenText(const QString& text, bool ready, const QS
         if (!ready) resetCaption();
         else if (!screenPresenter_.shown()) setStatus(tr("正在等待画面字幕…"));
     }
-    if (active_ && ready) acceptScreenLine(text.left(500));
+    if (active_ && ready && !overlayActive()) acceptScreenLine(text.left(500));
+}
+
+void LiveTranslation::acceptScreenBlocks(const std::vector<ScreenBlockInput>& blocks) {
+    if (!overlayActive() || !active_ || !captionsOpen_ || !screenError_.isEmpty()) return;
+    std::vector<OverlayPresenter<QString>::Source> sources;
+    sources.reserve(blocks.size());
+    for (const auto& b : blocks) {
+        OverlayPresenter<QString>::Source s;
+        s.id = b.id;
+        s.text = b.text.left(500);
+        s.box = {float(b.box.left()), float(b.box.top()), float(b.box.right()), float(b.box.bottom())};
+        s.lines = b.lines;
+        s.lineH = float(b.lineHeight);
+        s.missedReads = b.missedReads;
+        s.unseenMs = b.unseenMs;
+        sources.push_back(std::move(s));
+    }
+    bool changed = overlay_.sync(sources, overlayHoldMs_, size_t(overlayMaxBlocks_));
+    changed = resolveOverlayLocally() || changed;
+    if (changed) emit captionChanged();
+}
+
+// Blocks whose translation needs no request: already in the language asked for, or translated before.
+bool LiveTranslation::resolveOverlayLocally() {
+    bool shown = false;
+    const auto now = clock_.elapsed();
+    for (const auto& item : overlay_.pending()) {
+        const QString language = screenTextLanguage();
+        QString translation = sameLanguageCaption(item.source, language, targetLanguage_);
+        if (translation.isEmpty()) {
+            if (const auto* cached = cache_.object(cacheKey(language, item.source))) translation = *cached;
+        }
+        if (translation.isEmpty()) continue;
+        if (overlay_.ready(item.id, item.source, std::move(translation))) {
+            shown = true;
+            if (displayDelays_.size() < 256) displayDelays_.push_back(clock_.elapsed() - now);
+        }
+    }
+    if (shown) setStatus(tr("实时翻译运行中"));
+    return shown;
 }
 
 void LiveTranslation::setUseGpu(bool value) {
@@ -894,7 +960,10 @@ void LiveTranslation::resetCaption() {
     screenSequence_ = screenRequested_ = 0;
     screenRetries_ = 0;
     screenRetryAt_ = 0;
-    const bool screenWasShown = screenPresenter_.clear(screenLine_);
+    overlayRetryAt_ = overlayFailureResetAt_ = 0;
+    const bool overlayWasShown = !overlay_.visible().empty();
+    overlay_.clear();
+    const bool screenWasShown = screenPresenter_.clear(screenLine_) || overlayWasShown;
     const bool wasShown = !rows_.empty() || screenWasShown || speechShown_ || !speechDraft_.isEmpty();
     rows_.clear();
     speechReady_.clear();
@@ -961,7 +1030,8 @@ void LiveTranslation::tick() {
         if (!serverJob_ || server_.state() != QProcess::Running) return;
     }
     if (recognitionSource_ == ScreenText) {
-        tickScreen(now);
+        if (overlayActive()) tickOverlay(now);
+        else tickScreen(now);
         return;
     }
     if (queue_.isEmpty() || request_) return;
@@ -988,6 +1058,33 @@ void LiveTranslation::tickScreen(qint64 now) {
     const auto language = screenTextLanguage();
     requestTranslation(Work{screenSequence_, {screenCurrent_, language, sink::recordingClockUs()},
                             {}, cacheKey(language, screenCurrent_), screenStart_});
+}
+
+// One request at a time (a local model translates one text at once): the block most worth
+// translating first. Blocks that left the screen or changed are not asked for.
+void LiveTranslation::tickOverlay(qint64 now) {
+    if (now >= overlayFailureResetAt_) {
+        // a request that failed (a network blip, a server busy) is tried again now and then while its block is on screen
+        overlay_.retryFailed();
+        overlayFailureResetAt_ = now + 5000;
+    }
+    const auto todo = overlay_.pending();
+    if (todo.empty()) {
+        if (overlay_.empty() && provider_ == Local && status_ == tr("正在加载本地翻译模型…") && serverPort_ &&
+            loopbackListenerIsOwned(serverPort_, DWORD(server_.processId())))
+            setStatus(tr("正在等待画面字幕…"));
+        return;
+    }
+    if (request_ || now < overlayRetryAt_) return;
+    if (provider_ == Local && !loopbackListenerIsOwned(serverPort_, DWORD(server_.processId()))) {
+        serverNotListening(now);
+        return;
+    }
+    const auto& item = todo.front();
+    const auto language = screenTextLanguage();
+    Work work{item.id, {item.source, language, sink::recordingClockUs()}, {}, cacheKey(language, item.source), now};
+    work.overlay = true;
+    requestTranslation(std::move(work));
 }
 
 void LiveTranslation::serverNotListening(qint64 now) {
@@ -1058,6 +1155,7 @@ void LiveTranslation::requestTranslation(Work work) {
             ++failures_;
             if (speech) skipSpeech(work, false);
             else ++skippedSentences_;
+            if (work.overlay) overlay_.failed(work.id, work.sentence.text);
             setStatus(tr("MyMemory 需要选择原文语言"));
             return;
         }
@@ -1119,7 +1217,8 @@ void LiveTranslation::receiveTranslation(QNetworkReply* reply, const Work& work)
     }
     const auto now = clock_.elapsed();
     if (provider_ == Local && code == 503 && now - serverStartedAt_ < (usingGpu() ? 45000 : 20000)) {
-        if (!screen) queue_.prepend(work);
+        if (work.overlay) overlayRetryAt_ = now + 350;
+        else if (!screen) queue_.prepend(work);
         else if (work.id == screenSequence_) {
             screenRequested_ = 0;
             screenRetryAt_ = now + 350;
@@ -1128,7 +1227,10 @@ void LiveTranslation::receiveTranslation(QNetworkReply* reply, const Work& work)
         return;
     }
     const auto retryScreen = [&] {
-        if (screen && work.id == screenSequence_ && screenRetries_ < maxScreenRetries) {
+        if (work.overlay) {
+            overlay_.failed(work.id, work.sentence.text);
+            overlayRetryAt_ = now + screenRetryDelayMs;
+        } else if (screen && work.id == screenSequence_ && screenRetries_ < maxScreenRetries) {
             ++screenRetries_;
             screenRequested_ = 0;
             screenRetryAt_ = now + screenRetryDelayMs;
@@ -1177,6 +1279,15 @@ void LiveTranslation::receiveTranslation(QNetworkReply* reply, const Work& work)
         return;
     }
     cache_.insert(work.cacheKey, new QString(translation));
+    if (work.overlay) {
+        // Dropped when its block left the screen or changed while the request was out.
+        if (overlay_.ready(work.id, work.sentence.text, std::move(translation))) {
+            if (displayDelays_.size() < 256) displayDelays_.push_back(std::max<qint64>(0, clock_.elapsed() - requestedAt_));
+            setStatus(tr("实时翻译运行中"));
+            emit captionChanged();
+        }
+        return;
+    }
     displayTranslation(work, std::move(translation));
 }
 

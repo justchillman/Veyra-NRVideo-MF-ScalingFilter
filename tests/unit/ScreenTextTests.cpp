@@ -152,6 +152,148 @@ void tracker() {
     t.reset();
     check(t.shown().empty(), "reset clears");
 }
+Word wh(const wchar_t* text, uint32_t x, uint32_t y, uint32_t width, uint32_t line, uint32_t h) {
+    return {text, {x, y, width, h}, line};
+}
+bool near(double a, double b, double eps = 1e-4) { return a - b < eps && b - a < eps; }
+
+void blocks() {
+    const FrameMap full{0, 0, 1, 1920, 1080};
+    // two centred lines of one subtitle are one block
+    auto subtitle = groupBlocks({w(L"Get in the", 800, 900, 200, 0), w(L"car now.", 840, 930, 120, 1)}, full);
+    check(subtitle.size() == 1 && subtitle[0].lines == 2 && subtitle[0].text == L"Get in the car now.", "two stacked lines form one block");
+    check(subtitle.size() == 1 && near(subtitle[0].u0, 800.0 / 1920) && near(subtitle[0].u1, 1000.0 / 1920) &&
+          near(subtitle[0].v0, 900.0 / 1080) && near(subtitle[0].v1, 954.0 / 1080), "block box as fractions of the frame");
+    // a menu entry far away is a block of its own
+    auto two = groupBlocks({w(L"Go to the guard.", 700, 100, 300, 0), w(L"Press the button now.", 700, 700, 340, 1)}, full);
+    check(two.size() == 2, "blocks far apart stay apart");
+    // two columns the OCR put on one line
+    auto columns = groupBlocks({w(L"Left panel text", 100, 300, 200, 0), w(L"right panel words", 1200, 300, 220, 0)}, full);
+    check(columns.size() == 2, "a wide gap inside one OCR line splits the columns");
+    // HUD numbers, scores and lone short labels are not translated
+    check(groupBlocks({w(L"1250", 10, 10, 60, 0), w(L"HP", 10, 40, 30, 1)}, full).empty(), "numbers and tiny labels dropped");
+    check(groupBlocks({w(L"MENU", 10, 10, 60, 0)}, full).empty(), "lone short word dropped");
+    check(groupBlocks({w(L"Continue", 10, 10, 120, 0)}, full).size() == 1, "a longer single word is kept");
+    // very different line heights are not one paragraph
+    auto sizes = groupBlocks({wh(L"CHAPTER ONE TITLE", 100, 100, 600, 0, 80), w(L"small print follows here", 120, 185, 300, 1)}, full);
+    check(sizes.size() == 2, "a headline and small print are two blocks");
+    // mapping: crop offset and averaging scale
+    const FrameMap sub{400, 540, 2, 1920, 1080};
+    auto mapped = groupBlocks({w(L"Behind the door", 100, 50, 200, 0)}, sub);
+    check(mapped.size() == 1 && near(mapped[0].u0, (400.0 + 200) / 1920) && near(mapped[0].u1, (400.0 + 600) / 1920) &&
+          near(mapped[0].v0, (540.0 + 100) / 1080) && near(mapped[0].v1, (540.0 + 148) / 1080), "crop offset and scale map to the frame");
+    // a menu: short labels one under the other are separate blocks, not one paragraph
+    auto menu = groupBlocks({::w(L"Attack", 400, 100, 90, 0), ::w(L"Crit Rate", 380, 150, 140, 1), ::w(L"Wyvernfell", 380, 200, 150, 2),
+                             ::w(L"Ab. Stat.", 390, 250, 120, 3), ::w(L"Defense", 395, 300, 110, 4)}, full);
+    check(menu.size() >= 3 && menu[0].lines == 1, "a list of short labels is not one paragraph");
+    auto paragraph = groupBlocks({::w(L"I look after the flowers all around town", 200, 800, 700, 0), ::w(L"beauties.", 200, 850, 150, 1)}, full);
+    check(paragraph.size() == 1 && paragraph[0].lines == 2, "a paragraph with a short last line stays one block");
+    // limit and priority: big and central first
+    std::vector<Word> many;
+    for (uint32_t i = 0; i < 8; ++i) many.push_back(w(L"Some text here", 100, 100 + i * 120, i == 3 ? 900 : 150, i));
+    auto limited = groupBlocks(many, full, true, 3);
+    check(limited.size() == 3 && limited[0].u1 > 0.4f, "limited to the blocks most worth translating");
+    check(groupBlocks({}, full).empty() && groupBlocks({w(L"Some text here", 0, 0, 100, 0)}, FrameMap{}).empty(), "no frame, no blocks");
+}
+
+Block blk(const wchar_t* text, float u0, float v0, float u1, float v1) {
+    Block b; b.text = text; b.u0 = u0; b.v0 = v0; b.u1 = u1; b.v1 = v1; return b;
+}
+
+void blockTracker() {
+    BlockTracker t;
+    check(!t.feed({blk(L"Go to the guard.", .2f, .2f, .5f, .25f)}, true, 0) && t.shown().empty(), "first sight is not shown yet");
+    check(t.feed({blk(L"Go to the guard", .2f, .2f, .5f, .25f)}, true, 600) && t.shown().size() == 1, "settled block shown");
+    const auto id = t.shown()[0].id;
+    check(!t.feed({blk(L"Go to the guard.", .205f, .205f, .505f, .255f)}, true, 1200) && t.shown().size() == 1 &&
+          t.shown()[0].id == id && near(t.shown()[0].u0, .20) && t.shown()[0].text == L"Go to the guard.", "a block that moved a little keeps its id, its box and its text");
+    check(t.shown()[0].missedReads == 0, "seen in the latest read");
+    check(!t.feed({}, true, 1800) && t.shown().size() == 1 && t.shown()[0].missedReads == 1 && t.shown()[0].lastSeenMs == 1200,
+          "a missed read is counted, the block is kept");
+    check(!t.feed({}, true, 2400) && t.shown()[0].missedReads == 2, "two missed reads");
+    check(!t.feed({blk(L"Go to the guard.", .205f, .205f, .505f, .255f)}, true, 3000) && t.shown()[0].missedReads == 0 && t.shown()[0].id == id,
+          "it comes back as the same block");
+    // new text at the same place replaces the text after it settles
+    check(!t.feed({blk(L"Get in the car.", .205f, .205f, .505f, .255f)}, true, 3600) && t.shown()[0].text == L"Go to the guard.", "new text waits to settle");
+    check(t.feed({blk(L"Get in the car.", .205f, .205f, .505f, .255f)}, true, 4200) && t.shown()[0].text == L"Get in the car." && t.shown()[0].id == id,
+          "new text at the same place keeps the id");
+    // a second block elsewhere
+    t.feed({blk(L"Get in the car.", .205f, .205f, .505f, .255f), blk(L"Press the button.", .4f, .7f, .7f, .75f)}, true, 4800);
+    check(t.feed({blk(L"Get in the car.", .205f, .205f, .505f, .255f), blk(L"Press the button.", .4f, .7f, .7f, .75f)}, true, 5400) &&
+          t.shown().size() == 2 && t.shown()[1].id != id, "a second block is tracked on its own");
+    // gone for good
+    for (int64_t now = 6000; now < 12600; now += 600) t.feed({blk(L"Press the button.", .4f, .7f, .7f, .75f)}, true, now);
+    check(t.shown().size() == 1 && t.shown()[0].text == L"Press the button.", "a block unseen for long is dropped");
+    BlockTracker u;
+    u.feed({blk(L"Flicker text here", .1f, .1f, .4f, .15f)}, true, 0);
+    u.feed({}, true, 600);
+    u.feed({}, true, 1200);
+    check(u.shown().empty() && !u.feed({}, true, 1800), "a block that was never settled is forgotten");
+    // a scene change: the blocks that left give their places to the new ones
+    BlockTracker w;
+    w.maxBlocks = 2;
+    w.feed({blk(L"First block here", .1f, .1f, .3f, .15f), blk(L"Second block here", .1f, .3f, .3f, .35f)}, true, 0);
+    w.feed({blk(L"First block here", .1f, .1f, .3f, .15f), blk(L"Second block here", .1f, .3f, .3f, .35f)}, true, 600);
+    check(w.shown().size() == 2, "two blocks settled");
+    const Block first = blk(L"First block here", .1f, .1f, .3f, .15f), fresh = blk(L"Brand new words", .5f, .5f, .8f, .55f),
+                third = blk(L"Another new line", .5f, .7f, .8f, .75f);
+    w.feed({first, fresh}, true, 1200);   // the second block left: its place goes to the new one
+    w.feed({first, fresh}, true, 1800);
+    bool freshShown = false, secondShown = false;
+    for (const auto& b : w.shown()) { freshShown |= b.text == L"Brand new words"; secondShown |= b.text == L"Second block here"; }
+    check(freshShown && !secondShown && w.shown().size() == 2, "a block that left the picture gives its place to a new one");
+    w.feed({first, fresh, third}, true, 2400);
+    w.feed({first, fresh, third}, true, 3000);
+    bool thirdShown = false;
+    for (const auto& b : w.shown()) thirdShown |= b.text == L"Another new line";
+    check(!thirdShown && w.shown().size() == 2, "blocks still on screen are never pushed out");
+    // a still picture gives a still box: jitter of a few pixels (a word more or less at an end) does not move it
+    BlockTracker j;
+    Block still = blk(L"Kindly old man here", .10f, .40f, .40f, .44f);
+    still.lineH = 0.01f;
+    j.feed({still}, true, 0);
+    j.feed({still}, true, 600);
+    Block jitter = still;
+    jitter.u1 = .41f; jitter.v0 = .395f; jitter.v1 = .445f;
+    j.feed({jitter}, true, 1200);
+    check(j.shown().size() == 1 && near(j.shown()[0].u1, .40) && near(j.shown()[0].v0, .40), "small jitter leaves the box where it was");
+    // two boxes alternating read after read (the OCR sees a word at one end every other time) never move it
+    Block wide = still;
+    wide.u0 = .06f; wide.v1 = .46f;
+    for (int i = 0; i < 6; ++i) j.feed({i % 2 ? still : wide}, true, 1800 + 600 * i);
+    check(near(j.shown()[0].u0, .10) && near(j.shown()[0].v1, .44), "alternating boxes leave the box where it was");
+    // a small change that two reads agree on is taken
+    j.feed({wide}, true, 6000);
+    j.feed({wide}, true, 6600);
+    check(near(j.shown()[0].u0, .06), "a change seen twice in a row is taken");
+    jitter.v0 = .60f; jitter.v1 = .64f;
+    j.feed({jitter}, true, 7200);
+    check(j.shown().size() == 1 && near(j.shown()[0].v0, .60), "a big move moves the box at once");
+    // button icons read as letters are not part of a block
+    auto icon = groupBlocks({::w(L"A", 10, 100, 20, 0), ::w(L"Open the door", 40, 100, 200, 0)}, FrameMap{0, 0, 1, 1920, 1080});
+    check(icon.size() == 1 && icon[0].u0 > 30.0 / 1920 && icon[0].words == 1, "a lone letter (a button icon) does not stretch the block");
+    // outlined HUD text the OCR reads differently every time is still one text, shown once and not replaced by its variants
+    BlockTracker n;
+    const wchar_t* reads[] = {L"Switch AL to F.layoac", L"Switot AL to Playoac", L"Switch AL to Flayoac", L"Switch to AL to Playbac", L"Switch AL to F.layoac", L"S.witct AL to F.layoac"};
+    int64_t at = 0;
+    for (const auto* r : reads) { n.feed({blk(r, .69f, .76f, .81f, .78f)}, true, at); at += 600; }
+    check(n.shown().size() == 1 && n.shown()[0].missedReads == 0, "noisy reads of one HUD text settle as one block");
+    const auto noisyId = n.shown().empty() ? 0 : n.shown()[0].id;
+    const auto noisyText = n.shown().empty() ? std::wstring() : n.shown()[0].text;
+    for (const auto* r : reads) { n.feed({blk(r, .69f, .76f, .81f, .78f)}, true, at); at += 600; }
+    check(n.shown().size() == 1 && n.shown()[0].id == noisyId && n.shown()[0].text == noisyText, "and later variants neither replace the text nor the block");
+    check(textScore(L"Switch AL to Playbac") > textScore(L"Switch AL to F.layoac") && textScore(L"Playbac") > textScore(L"Play\u00F6ac"), "cleaner readings score higher");
+    // words read with a foreign letter in them are not sent to the translator
+    auto garbled = groupBlocks({::w(L"Switch", 10, 100, 90, 0), ::w(L"to", 110, 100, 30, 0), ::w(L"Play\u00F6ac", 150, 100, 110, 0)}, FrameMap{0, 0, 1, 1920, 1080});
+    check(garbled.size() == 1 && garbled[0].text == L"Switch to", "a word with a stray foreign letter is left out of the block");
+    check(groupBlocks({::w(L"Play\u00F6ac", 10, 100, 110, 0), ::w(L"T\u00E4st", 130, 100, 90, 0)}, FrameMap{0, 0, 1, 1920, 1080}).empty(), "a block of only such words is dropped");
+    BlockTracker v;
+    v.feed({blk(L"Unsure words here", .1f, .1f, .4f, .15f)}, false, 0);
+    check(!v.feed({blk(L"Unsure words here", .1f, .1f, .4f, .15f)}, false, 600) && v.shown().empty(), "an unsure block waits longer");
+    check(v.feed({blk(L"Unsure words here", .1f, .1f, .4f, .15f)}, false, 1200) && v.shown().size() == 1, "an unsure block is shown after three times the wait");
+    v.reset();
+    check(v.shown().empty(), "reset clears");
+}
 } // namespace
 
 int main() {
@@ -163,5 +305,7 @@ int main() {
     quality_and_order();
     passes();
     tracker();
+    blocks();
+    blockTracker();
     return failures ? 1 : 0;
 }

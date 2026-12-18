@@ -20,6 +20,13 @@
 
 namespace veyra::ui {
 class AssSubtitleRenderer;
+// Overlay on source: the line is drawn over the box (fractions of the picture) its source text
+// was read from, wherever that is on the canvas (SubtitleView.preview maps it).
+struct SubtitleAnchor {
+    double u0=0,v0=0,u1=0,v1=0;
+    unsigned lines=1;                  // lines of the source text
+    double lineHeight=0;               // one line, fraction of the picture height (0: unknown)
+};
 struct SubtitleLine {
     std::wstring text;                 // '\n' separated
     engine::SubtitleStyle style;
@@ -37,6 +44,7 @@ struct SubtitleLine {
     int maximumLines=0;                // Live captions may ellipsize to this many lines.
     std::optional<double> scaleOverride;
     std::optional<double> shadowOffset; // logical pixels. 0 explicitly disables the shadow.
+    std::optional<SubtitleAnchor> anchor; // live translation over its source text
 };
 struct SubtitleView {
     double liveX=-1,liveY=-1;          // Normalized position of the entire live-caption block.
@@ -52,6 +60,10 @@ struct SubtitleView {
     double videoWidth=0,videoHeight=0;
     std::optional<GameSubAppearance> gameSub; // Only applies to liveCaption lines, never to authored subtitles.
     int controlsInset=0;                      // Logical pixels covered by Veyra's playback controls.
+    // Lines with an anchor: 0 text only, 1 blur (not drawn yet: a dark box stands in), 2 black box.
+    int overlayBackground=0;
+    int overlayOpacity=85;                    // percent, of the black box
+    int overlayFontMode=0;                    // 0 the live Font size, 1 follows the source text height
 };
 class SubtitleRasterizer {
 public:
