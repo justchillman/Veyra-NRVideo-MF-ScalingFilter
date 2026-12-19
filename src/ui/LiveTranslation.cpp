@@ -140,6 +140,15 @@ QByteArray chatRequest(const QString& text, const QStringList& context, const QS
         if (!context.isEmpty())
             instruction += QStringView(translationPrompt::previousChinese).toString().arg(input.toString(), context.join(u'\n'));
     } else {
+        // KNOWN ISSUE (2026-12-20, not fixed yet): a chat model that is a translation fine-tune (typhoon-translate-4b, English -> Thai) sometimes
+        // answers this instruction instead of translating. A line that talks to the listener, such as "Regulars like you are always much
+        // appreciated! Any other purchases I can help you with?", shows "ขออภัยค่ะ ฉันไม่สามารถช่วยแปลข้อความนี้ได้ เนื่องจากคุณได้ระบุว่า
+        // ต้องการให้ฉันรักษาชื่อ สถานที่ ตัวเลข…" on screen (it repeats the "Preserve names, places, numbers" sentence below), every time
+        // (temperature 0). Measured with a separate llama-server of the same model: this prompt refused 1 of 12 ordinary game lines and a line
+        // like "Preserve the original meaning, please."; the short "Translate the user's text into Thai." translated all of them; adding the
+        // previous subtitles as context made it much worse (5 of 10 wrong), which is why local models get none (see addSpeech). Options not
+        // taken yet: a shorter prompt for user-chosen local models, and/or detecting such a reply (an apology, "ข้อความจากผู้ใช้:") and asking
+        // again with the short prompt. Notes: plan/LIVE_OVERLAY_TRACKING_2026-12-19.md, section 22.
         instruction = QStringLiteral(
             "Translate the user message into %1. Preserve names, places, numbers and the original meaning. "
             "Return only the translation in %1.").arg(languageName(target));
