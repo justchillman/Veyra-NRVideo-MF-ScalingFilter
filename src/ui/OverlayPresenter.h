@@ -63,6 +63,7 @@ public:
         const uint32_t needMissed = seenNow > 0 ? blinkReads : debounceReads;
         for (const auto& s : sources) {
             auto at = std::ranges::find(entries_, s.id, &Entry::id);
+            const bool wasGone = at != entries_.end() && at->gone;
             Entry e = at != entries_.end() ? std::move(*at) : Entry{};
             e.id = s.id;
             if (!(e.source == s.text)) {
@@ -73,7 +74,9 @@ public:
             e.box = s.box;
             e.lines = s.lines;
             e.lineH = s.lineH;
-            e.gone = s.missedReads >= needMissed && s.unseenMs >= holdMs;
+            // Once a block was taken down it stays down until it is seen again: new blocks appearing (a new scene after a
+            // dialogue closed) must not lift the longer wait for blocks that are missing and bring the old translation back.
+            e.gone = s.missedReads != 0 && (wasGone || (s.missedReads >= needMissed && s.unseenMs >= holdMs));
             e.missed = s.missedReads;
             next.push_back(std::move(e));
         }

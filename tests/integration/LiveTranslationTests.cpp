@@ -641,6 +641,11 @@ void overlayChecks(const QString& root) {
     check(translation.overlayCaptions().size() == 2, "kept while the hold time has not passed");
     translation.acceptScreenBlocks(blocks(alphaBox, betaBox, 2, 800));
     check(translation.overlayCaptions().empty(), "hidden once the hold time has passed");
+    // a block that was taken down stays down while it is missing, even when new blocks are read (a new scene)
+    translation.acceptScreenBlocks({{1, QStringLiteral("Block alpha text."), alphaBox, 1, 0.0, 3, 1900}, {2, QStringLiteral("Block beta text."), betaBox, 2, 0.0, 3, 1900},
+                                    {50, QStringLiteral("Brand new scene text."), QRectF(0.3, 0.3, 0.3, 0.05), 1, 0.0, 0, 0}});
+    check(translation.overlayCaptions().empty() || translation.overlayCaptions()[0].id == 50, "new blocks being read do not bring the old translations back");
+    translation.acceptScreenBlocks(blocks(alphaBox, betaBox));   // they are read again
     translation.setOverlay(true, 2000, 6);
     translation.acceptScreenBlocks(blocks(alphaBox, betaBox, 2, 1500));
     check(translation.overlayCaptions().size() == 2 && order.size() == 2,

@@ -63,6 +63,24 @@ void blinks() {
           "when nothing is seen any more the translation goes after two reads");
 }
 
+void staysGone() {
+    // a dialogue closes (nothing is read for a moment, so its blocks go), then a new scene is read: the old translations must not come back
+    Presenter p;
+    p.sync({src(1, "Smithy"), src(2, "Your patronage is always appreciated!", .2f, .86f, .5f, .89f)}, 200);
+    p.ready(1, "Smithy", "Name");
+    p.ready(2, "Your patronage is always appreciated!", "Dialogue");
+    check(p.visible().size() == 2, "the dialogue is shown");
+    check(p.sync({src(1, "Smithy", .2f, .2f, .5f, .25f, 2, 600), src(2, "Your patronage is always appreciated!", .2f, .86f, .5f, .89f, 2, 600)}, 200) && p.visible().empty(),
+          "nothing is read any more: the translations go");
+    for (uint32_t missed = 2; missed <= 7; ++missed)
+        check(!p.sync({src(1, "Smithy", .2f, .2f, .5f, .25f, missed, 600 * missed), src(2, "Your patronage is always appreciated!", .2f, .86f, .5f, .89f, missed, 600 * missed),
+                       src(3, "What to choose, what to choose", .02f, .5f, .3f, .53f)}, 200),
+              "(a new scene is read)");
+    check(p.visible().empty(), "the old translations do not come back while the new blocks are seen");
+    check(p.sync({src(1, "Smithy", .2f, .2f, .5f, .25f), src(2, "Your patronage is always appreciated!", .2f, .86f, .5f, .89f)}, 200) && p.visible().size() == 2,
+          "they come back when their blocks are seen again");
+}
+
 void movingAndChanging() {
     Presenter p;
     p.sync({src(1, "Hello")}, 800);
@@ -151,6 +169,7 @@ void choosing() {
 int main() {
     showAndHide();
     blinks();
+    staysGone();
     movingAndChanging();
     overlapping();
     partlyOverlapping();
