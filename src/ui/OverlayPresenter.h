@@ -50,6 +50,11 @@ public:
         // It moved a moment ago: the first OCR read that does not find it takes it down (no debounce, no hold, nothing waits for
         // other blocks to be seen). A block that stood still keeps the debounce and the hold.
         bool recentlyMoving = false;
+        // Evidence that a block the OCR missed is really gone, not a read that blinked (small text drops out of the OCR for a few
+        // reads while it is still there): the picture where it was changed a lot, or the follower no longer finds it.
+        // One missed read with such evidence takes it down after holdMs, without the debounce.
+        bool pictureChanged = false;
+        int64_t followLostMs = -1;
     };
     struct Item {
         uint64_t id = 0;
@@ -85,7 +90,7 @@ public:
             // Once a block was taken down it stays down until it is seen again: new blocks appearing (a new scene after a
             // dialogue closed) must not lift the longer wait for blocks that are missing and bring the old translation back.
             const bool movingGone = (s.movingLostMs >= 0 && s.movingLostMs >= movingHoldMs) || (s.recentlyMoving && s.missedReads >= 1);
-            e.gone = movingGone || (s.missedReads != 0 && (wasGone || (s.missedReads >= needMissed && s.unseenMs >= holdMs)));
+            e.gone = movingGone || (s.missedReads != 0 && (wasGone || ((s.missedReads >= needMissed || (s.pictureChanged || s.followLostMs >= 0)) && s.unseenMs >= holdMs)));
             e.missed = s.missedReads;
             next.push_back(std::move(e));
         }

@@ -45,6 +45,10 @@ struct ScreenTextBlock {
     // Overlay on source: a block that was moving and is no longer found where it went (the character walked off, the camera turned,
     // the bubble closed): how long it has been missing (ms); -1 when it is found, or was standing still.
     int64_t movingLostMs=-1;
+    // Evidence that a block the OCR missed is really gone (not just a read that blinked): the picture where it was read changed a lot,
+    // or the follower no longer finds it (ms missing; -1 while it is found).
+    bool pictureChanged=false;
+    int64_t followLostMs=-1;
     bool recentlyMoving=false; // it moved within the last couple of seconds (found or not): a bubble over a character, not a box standing still
     bool followed=false;    // the box is where the block was found in the latest pictures, not where the last read put it
 };

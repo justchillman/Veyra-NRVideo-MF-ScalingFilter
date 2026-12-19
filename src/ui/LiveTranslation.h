@@ -124,6 +124,8 @@ public:
         qint64 unseenMs = 0;
         qint64 movingLostMs = -1; // a block that was moving and is not found now: ms missing; -1 otherwise
         bool recentlyMoving = false;
+        bool pictureChanged = false;
+        qint64 followLostMs = -1;
     };
     // The on-screen blocks are translated and drawn over their source only when the user chose
     // that and the source is the screen text (inside whatever Area to read is set); otherwise the

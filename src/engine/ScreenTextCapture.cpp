@@ -403,6 +403,7 @@ struct ScreenTextCapture::State {
     Region region;
     ScreenTextStatus published;
     std::vector<screentext::TrackedBlock> publishedBlocks; // with `published.blocks` (unseenMs is worked out in status())
+    std::unordered_set<uint64_t> publishedChanged;          // blocks missed by the latest read whose picture changed a lot
     std::thread worker;
     // The follower (options.follow): its own thread, because a read of the OCR takes longer than a frame.
     std::atomic<bool> followOn{false};
@@ -416,6 +417,7 @@ struct ScreenTextCapture::State {
     std::unordered_map<uint64_t,std::array<float,4>> followBoxes; // under `mutex`: where each followed block is now (u0,v0,u1,v1)
     std::unordered_map<uint64_t,int64_t> followMovingLost;        // under `mutex`: blocks that were moving and are not found now -> ms missing
     std::unordered_set<uint64_t> followMoved;                      // under `mutex`: blocks that moved recently
+    std::unordered_map<uint64_t,int64_t> followLostAny;            // under `mutex`: any followed block that is not found now -> ms missing
     std::thread followWorker;
     // Engine thread only.
     int followPending=-1;
@@ -442,6 +444,7 @@ void ScreenTextCapture::State::run(){
     // What the picture under each followed block looked like when the OCR last read it (a coarse grid of brightness):
     // a block the OCR misses once while its picture is unchanged is still there; nothing is read or translated again.
     std::unordered_map<uint64_t,std::vector<uint8_t>> blockLooks;
+    std::unordered_set<uint64_t> changedIds;
     uint64_t trackerEpoch=0;
     std::wstring openedLanguage,lastOpenError;
     bool opened=false;
@@ -568,7 +571,9 @@ void ScreenTextCapture::State::run(){
                 if(now.size()!=saved->second.size())return false;
                 unsigned diff=0;
                 for(size_t i=0;i<now.size();++i)diff+=unsigned(std::abs(int(now[i])-int(saved->second[i])));
-                return double(diff)/double(now.size())<5.0; // text that went away changes the brightness of its box far more
+                const double change=double(diff)/double(now.size());
+                if(change>=10.0)changedIds.insert(b.id); // a window closed, a page turned: not an OCR blink
+                return change<5.0; // text that went away changes the brightness of its box far more
             };
             if(o.follow){
                 // blocks that were followed are matched where they are now, not where they were last read
@@ -576,6 +581,7 @@ void ScreenTextCapture::State::run(){
                 {std::lock_guard lock(mutex);now=followBoxes;}
                 for(const auto& [id,box]:now)blockTracker.relocate(id,box[0],box[1],box[2],box[3]);
             }
+            changedIds.clear();
             blockTracker.feed(blocks,reading.sure,readAt,stillThere);
             // remember the look of every block that was read now, forget the ones no longer followed
             const auto followed=blockTracker.shown();
@@ -653,7 +659,7 @@ void ScreenTextCapture::State::run(){
             ++published.reads;published.readMs=ms;published.reading=text;published.words=rawWords;
             // stop() or a new source in the meantime: that line is not this picture's
             if(changed&&epoch.load()==generation){published.text=tracker.shown();++published.sequence;}
-            if(epoch.load()==generation)publishedBlocks=blockTracker.shown();
+            if(epoch.load()==generation){publishedBlocks=blockTracker.shown();publishedChanged=changedIds;}
         }
         busy.store(false);
         ++summaryReads;summaryMs+=ms;
@@ -690,7 +696,7 @@ void ScreenTextCapture::State::runFollow(){
                 if(pendingSeeds.epoch!=generation)pendingSeeds=SeedBatch{};
                 plan=FollowPlan{};
             }
-            {std::lock_guard lock(mutex);followBoxes.clear();followMovingLost.clear();followMoved.clear();}
+            {std::lock_guard lock(mutex);followBoxes.clear();followMovingLost.clear();followMoved.clear();followLostAny.clear();}
         }
         // copies that landed: oldest first (frames in order); with the follower off they are only let go
         std::array<int,kFollowSlots> landed{};
@@ -738,10 +744,11 @@ void ScreenTextCapture::State::runFollow(){
         const auto placed=follower.placed(nowMs());
         {
             std::lock_guard lock(mutex);
-            followBoxes.clear();followMovingLost.clear();followMoved.clear();
+            followBoxes.clear();followMovingLost.clear();followMoved.clear();followLostAny.clear();
             const double fw=std::max(1,follower.frameWidth()),fh=std::max(1,follower.frameHeight());
             if(epoch.load()==generation)
                 for(const auto& p:placed){
+                    if(p.lostForMs>0)followLostAny[p.id]=p.lostForMs;
                     if(p.recentlyMoving)followMoved.insert(p.id);
                     if(p.lostForMs>0&&p.recentlyMoving)followMovingLost[p.id]=p.lostForMs;
                 }
@@ -909,8 +916,8 @@ void ScreenTextCapture::start(const ScreenTextOptions& requested){
     if(!wasArmed||changed){
         ++s.epoch;
         if(!s.published.text.empty()){s.published.text.clear();++s.published.sequence;}
-        s.publishedBlocks.clear();
-        s.followBoxes.clear();s.followMovingLost.clear();s.followMoved.clear();
+        s.publishedBlocks.clear();s.publishedChanged.clear();
+        s.followBoxes.clear();s.followMovingLost.clear();s.followMoved.clear();s.followLostAny.clear();
         if(s.followWake)SetEvent(s.followWake);
     }
     if(!wasArmed){
@@ -932,8 +939,8 @@ void ScreenTextCapture::stop(){
     ++s.epoch;
     if(s.followWake)SetEvent(s.followWake);
     s.published.active=false;
-    s.publishedBlocks.clear();
-    s.followBoxes.clear();s.followMovingLost.clear();s.followMoved.clear();
+    s.publishedBlocks.clear();s.publishedChanged.clear();
+    s.followBoxes.clear();s.followMovingLost.clear();s.followMoved.clear();s.followLostAny.clear();
     if(!s.published.text.empty()){s.published.text.clear();++s.published.sequence;}
     log::info("screen-text",std::format("disabled reads={}",s.published.reads));
     if(s.wake)SetEvent(s.wake);
@@ -943,8 +950,8 @@ void ScreenTextCapture::sessionEnded(){
     auto& s=*state_;
     std::lock_guard lock(s.mutex);
     ++s.epoch;
-    s.publishedBlocks.clear();
-    s.followBoxes.clear();s.followMovingLost.clear();s.followMoved.clear();
+    s.publishedBlocks.clear();s.publishedChanged.clear();
+    s.followBoxes.clear();s.followMovingLost.clear();s.followMoved.clear();s.followLostAny.clear();
     if(!s.published.text.empty()){s.published.text.clear();++s.published.sequence;}
     if(s.wake)SetEvent(s.wake);
     if(s.followWake)SetEvent(s.followWake);
@@ -962,6 +969,8 @@ ScreenTextStatus ScreenTextCapture::status()const{
         block.id=b.id;block.text=b.text;block.u0=b.u0;block.v0=b.v0;block.u1=b.u1;block.v1=b.v1;
         block.lines=b.lines;block.lineH=b.lineH;block.missedReads=b.missedReads;
         block.recentlyMoving=s.followMoved.count(b.id)>0;
+        block.pictureChanged=s.publishedChanged.count(b.id)>0;
+        if(const auto any=s.followLostAny.find(b.id);any!=s.followLostAny.end())block.followLostMs=any->second;
         if(const auto lost=s.followMovingLost.find(b.id);lost!=s.followMovingLost.end())block.movingLostMs=lost->second;
         if(const auto at=s.followBoxes.find(b.id);at!=s.followBoxes.end()){
             block.u0=at->second[0];block.v0=at->second[1];block.u1=at->second[2];block.v1=at->second[3];

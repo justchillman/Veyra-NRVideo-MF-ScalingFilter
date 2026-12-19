@@ -65,6 +65,38 @@ void movingBlocksGoAtOnce() {
     check(!r.sync({lost(1, -1, 1)}, 800, 32, 200) && r.visible().size() == 1, "a standing block is kept by the debounce");
 }
 
+// A window that closed (a menu panel) while other blocks stay: the OCR misses its blocks once and the picture under them changed.
+// With a hold of 0 they go at that read, not after five misses (about three seconds); small text that merely blinks stays.
+void closedWindowGoesAtOnce() {
+    auto blk = [](uint64_t id, uint32_t missed, bool changed, int64_t lostMs = -1) {
+        Source s = src(id, "Details", .1f, .1f + .1f * float(id), .2f, .15f + .1f * float(id), missed, missed ? 600 : 0);
+        s.pictureChanged = changed;
+        s.followLostMs = lostMs;
+        return s;
+    };
+    auto setup = [&](Presenter& p) {
+        p.sync({blk(1, 0, false), blk(2, 0, false), blk(3, 0, false)}, 0);
+        for (uint64_t id = 1; id <= 3; ++id) p.ready(id, "Details", "Translated");
+    };
+    Presenter p;
+    setup(p);
+    check(p.visible().size() == 3, "three translations shown");
+    check(p.sync({blk(1, 0, false), blk(2, 1, true), blk(3, 1, true)}, 0) && p.visible().size() == 1, "missed once and the picture changed: gone at once with a hold of 0");
+    Presenter q;
+    setup(q);
+    check(!q.sync({blk(1, 0, false), blk(2, 1, false), blk(3, 1, false)}, 0) && q.visible().size() == 3, "missed once with nothing else to show it: an OCR blink, kept");
+    Presenter r;
+    setup(r);
+    check(r.sync({blk(1, 0, false), blk(2, 1, false, 300), blk(3, 1, false)}, 0) && r.visible().size() == 2, "missed once and the follower lost it: gone");
+    Presenter h;
+    setup(h);
+    check(!h.sync({blk(1, 0, false), blk(2, 1, true), blk(3, 1, true)}, 5000) && h.visible().size() == 3, "the hold time still applies to a block that stood still");
+    check(h.sync({blk(1, 0, false), blk(2, 3, true), blk(3, 3, true)}, 5000) == false && h.visible().size() == 3, "...until it has passed");
+    Presenter b;
+    setup(b);
+    check(!b.sync({blk(1, 0, true), blk(2, 0, false), blk(3, 0, false)}, 0) && b.visible().size() == 3, "a changed picture alone (block still read) hides nothing");
+}
+
 void showAndHide() {
     Presenter p;
     check(!p.sync({src(1, "Hello")}, 800) && p.visible().empty(), "nothing is shown before its translation is there");
@@ -215,6 +247,7 @@ int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     showAndHide();
     movingBlocksGoAtOnce();
+    closedWindowGoesAtOnce();
     blinks();
     staysGone();
     movingAndChanging();
