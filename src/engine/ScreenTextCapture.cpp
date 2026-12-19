@@ -213,6 +213,7 @@ follow::Gray cellsFromCrop(const screentext::Crop& crop,uint32_t left,uint32_t t
     for(int cy=0;cy<gh;++cy)for(int cx=0;cx<gw;++cx){
         const int64_t fx=int64_t(gx0+cx)*cell-left,fy=int64_t(gy0+cy)*cell-top;
         if(fx<0||fy<0)return {};
+        if(fx%int64_t(cropFactor)||fy%int64_t(cropFactor))return {}; // a template cut from a misaligned crop would be a pixel off: none rather than wrong
         const int64_t x0=fx/int64_t(cropFactor),y0=fy/int64_t(cropFactor);
         if(x0+k>int64_t(crop.w)||y0+k>int64_t(crop.h))return {};
         unsigned sum=0;
@@ -1032,7 +1033,9 @@ bool ScreenTextCapture::recordRead(ID3D12GraphicsCommandList* list,const Frame& 
     }
     const uint64_t generation=s.epoch.load();
     auto edge=[](float f,uint32_t size){return uint32_t(std::lround(std::clamp(f,0.0f,1.0f)*float(size)));};
-    const uint32_t x0=edge(r.x,frame.width),y0=edge(r.y,frame.height);
+    // The read area starts on a multiple of 8 pixels (the OCR crop is averaged down by a whole factor and the follower cuts its templates on a
+    // grid of cells of up to 8 pixels): from an odd start the templates were cut one pixel off and the boxes crept sideways with every read.
+    const uint32_t x0=edge(r.x,frame.width)&~7u,y0=edge(r.y,frame.height)&~7u;
     const uint32_t x1=std::min(frame.width,edge(r.x+r.w,frame.width)),y1=std::min(frame.height,edge(r.y+r.h,frame.height));
     if(x1<x0+16||y1<y0+8)return false;
     const uint32_t width=x1-x0,height=y1-y0;

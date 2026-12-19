@@ -141,12 +141,15 @@ struct Result {
     bool followedSeen = false;
     int colourBright = -1; // brightness of the letters' colour the capture reported for the bubble (white letters on a dark box)
     double evidenceAfter = -1; // seconds from the bubble leaving to a missed read with proof that it is gone (picture changed / follower lost)
-    double goneAfter = -1; // seconds from the bubble leaving the picture to the capture reporting it as missing
+    double goneAfter = -1;
+    double offsetStill = 0, offsetEnd = 0; // the box's x minus the bubble's, while it stood still and at the end of the run // seconds from the bubble leaving the picture to the capture reporting it as missing
 };
 
 // Presents the scene at ~60 Hz for kStillSeconds + kRunSeconds with the capture armed; returns how far the reported box was
 // from the bubble, relative to where it stood while still.
-Result run(Gpu& gpu, const Scene& scene, bool follow, double speed = kSpeed) {
+// region: the part of the picture the capture reads (Area to read), as fractions; {0,0,1,1} is the whole picture
+struct Region { float x = 0, y = 0, w = 1, h = 1; };
+Result run(Gpu& gpu, const Scene& scene, bool follow, double speed = kSpeed, Region region = {}, uint32_t maxOcrWidth = 1920) {
     Result result;
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -163,12 +166,13 @@ Result run(Gpu& gpu, const Scene& scene, bool follow, double speed = kSpeed) {
 
     ScreenTextCapture capture;
     ScreenTextOptions options;
-    options.x = 0; options.y = 0; options.w = 1; options.h = 1;
+    options.x = region.x; options.y = region.y; options.w = region.w; options.h = region.h;
     options.centeredOnly = false;
     options.language = L"en";
     options.intervalMs = 300;
     options.blocks = true;
     options.follow = follow;
+    options.maxOcrWidth = maxOcrWidth;
     capture.start(options);
 
     const int startX = 1150, y = 420;
@@ -214,6 +218,7 @@ Result run(Gpu& gpu, const Scene& scene, bool follow, double speed = kSpeed) {
             if (t > total && result.goneAfter < 0 && b.movingLostMs >= 0) result.goneAfter = t - total;
             if (t > total && result.evidenceAfter < 0 && b.missedReads >= 1 && (b.pictureChanged || b.followLostMs >= 0)) result.evidenceAfter = t - total;
             if (t > kStillSeconds - 0.3 && t <= kStillSeconds && b.missedReads == 0) { offset = x0 - bx; haveOffset = true; }
+            if (t > total - 0.3 && t <= total) result.offsetEnd = x0 - bx;
             if (haveOffset && t > kStillSeconds + 0.6 && t <= total) deviations.push_back(std::fabs((x0 - bx) - offset));
         }
         // 60 Hz
@@ -224,6 +229,7 @@ Result run(Gpu& gpu, const Scene& scene, bool follow, double speed = kSpeed) {
     capture.stop();
     upload->Unmap(0, nullptr);
     result.settled = haveOffset;
+    result.offsetStill = offset;
     result.samples = int(deviations.size());
     if (!deviations.empty()) {
         std::sort(deviations.begin(), deviations.end());
@@ -261,6 +267,15 @@ int main() {
     const Result standing = run(gpu, scene, true, 0.0);
     std::printf("  standing bubble gone -> missed read with proof after %.2f s\n", standing.evidenceAfter);
     check(standing.evidenceAfter >= 0 && standing.evidenceAfter < 1.4, "a standing bubble that closes is reported missing with proof by the next OCR read");
+    // A bubble that stands still while only part of the picture is read (Area to read: bottom subtitles, custom ...), at 1920 wide so the read
+    // is a whole factor smaller than the frame is not needed; at a crop that starts at an odd pixel: the box must stay on the text, not drift.
+    {
+        const Region bottom{0.0807f, 0.3004f, 0.84f, 0.45f}; // the crop starts at an odd pixel (155, 324) while the read is at half size
+        const Result part = run(gpu, scene, true, 0.0, bottom, 960); // 960: the 1920 picture is read at half size, like a 4K picture at 1920
+        std::printf("  part of the picture read, bubble still: box - text %.1f px at first, %.1f px at the end (%d samples, worst %.0f px)\n", part.offsetStill, part.offsetEnd, part.samples, part.worstMoving);
+        std::printf("  (whole picture, bubble still: box - text %.1f px at first, %.1f px at the end)\n", standing.offsetStill, standing.offsetEnd);
+        check(part.settled && std::fabs(part.offsetEnd - part.offsetStill) < 6.0 && std::fabs(part.offsetStill - standing.offsetStill) < 8.0, "reading only part of the picture: a still bubble's box is where it is when the whole picture is read, and does not drift");
+    }
     check(still.samples > 20 && followed.samples > 20, "boxes were reported all along the run");
     check(followed.worstMoving < 60.0, "following: the box stays within 60 px of a bubble running at 420 px/s");
     check(followed.medianMoving * 3.0 < still.medianMoving, "following keeps up at least three times better than the OCR alone");

@@ -32,6 +32,7 @@ struct Scene {
     bool bubble=true;
     uint32_t seed=0;
     int noise=0;
+    int shade=0;     // a one-sided shadow beside the bubble: neighbouring positions fit unequally well (the sub-cell estimate gets a bias)
     uint8_t pixel(int x,int y)const{
         int v=60+int(hash(uint32_t(x/6),uint32_t(y/6))%120); // scenery
         if(bubble&&x>=int(bx)&&x<int(bx)+200&&y>=int(by)&&y<int(by)+30){
@@ -39,6 +40,7 @@ struct Scene {
             const bool stroke=(hash(uint32_t(gx),uint32_t(gy),7)%100)<45;
             v=stroke?235:(v/4+10); // dark see-through bubble, white strokes
         }
+        if(shade&&x<int(bx)&&x>=int(bx)-14)v=std::clamp(v-shade*(14-(int(bx)-x))/14,0,255);
         if(noise)v+=int(hash(uint32_t(x),uint32_t(y),seed)%uint32_t(2*noise+1))-noise;
         return uint8_t(std::clamp(v,0,255));
     }
@@ -289,6 +291,28 @@ void cameraFlick(){
     check(!p[0].pinned&&p[0].box.x0>a.bx-140&&p[1].box.x0>b.bx-140,"a block that is not found is not moved by a guess: it stays where its text was last seen");
 }
 
+// A block that stands still, with a bias in the sub-cell estimate (one-sided shading next to it): every new template (a refresh while found,
+// a re-seed with every OCR read) used to add the bias again, and the box crept sideways (a real test: 0.6 px/s at 4K, a block box 20 px off
+// after 100 s while the OCR said the text had not moved).
+void stillBlockDoesNotCreep(){
+    Follower f;f.setFrame(W,H);
+    Scene s;s.bx=700.0;s.by=800;s.shade=90;s.noise=3;
+    f.seed(0,{seedFor(1,s,f.factor())},{});
+    int64_t t=16;
+    double first=-1;
+    for(int i=0;i<900;++i,t+=16){   // 14 seconds
+        s.seed=uint32_t(i);
+        if(i>0&&i%38==0)f.seed(t-16,{seedFor(1,s,f.factor())},{}); // an OCR read every 600 ms
+        step(f,s,t);f.endFrame(t);
+        const auto p=f.placed(t);
+        if(i==60)first=p[0].box.x0;
+        if(i==899){
+            std::printf("  still block: box x %.2f after 1 s, %.2f after 14 s (the text is at %.0f)\n",first,p[0].box.x0,s.bx);
+            check(std::fabs(p[0].box.x0-first)<1.5&&std::fabs(p[0].box.x0-s.bx)<4.0,"a still block does not creep sideways over 14 s of refreshes and re-seeds");
+        }
+    }
+}
+
 void limitsAndReset(){
     Follower f;f.setFrame(W,H);
     Scene s;s.bx=800;s.by=500;
@@ -317,6 +341,7 @@ int main(){
     readsMovingBlockKeepsFollowing();
     lostAndGone();
     movingThenMissing();
+    stillBlockDoesNotCreep();
     cameraFlick();
     limitsAndReset();
     std::printf("%s\n",failures?"FAILED":"OK");
