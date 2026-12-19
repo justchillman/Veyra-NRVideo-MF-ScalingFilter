@@ -163,9 +163,18 @@ Rectangle {
     readonly property bool videoCover: true
     property real coverRadius: 16
 
+    // A dialog that opts in (movable: true) can be dragged by its title bar and stays where it was put (until the program closes), so the
+    // picture behind it can be looked at while its settings are changed. It always keeps part of its title bar inside the window.
+    property bool movable: false
+    property real dragX: 0
+    property real dragY: 0
+    readonly property real centreX: (dialogHost.width - width) / 2
+    readonly property real centreY: (dialogHost.height - height) / 2
+    function clampedX(v) { return Math.max(80 - width, Math.min(dialogHost.width - 80, v)) }
+    function clampedY(v) { return Math.max(0, Math.min(dialogHost.height - 56, v)) }
     // Centred by position, not anchors: the parent is null while closed.
-    x: Math.round((dialogHost.width - width) / 2)
-    y: Math.round((dialogHost.height - height) / 2)
+    x: Math.round(movable ? clampedX(centreX + dragX) : centreX)
+    y: Math.round(movable ? clampedY(centreY + dragY) : centreY)
     width: Math.max(1, Math.min(dialogWidth, dialogHost.width - 24))
     // Never taller than the window: the body scrolls instead of the panel
     // being cut off at the top and bottom of a small window.
@@ -223,6 +232,20 @@ Rectangle {
                 }
             }
             VButton { icon: true; iconName: "x"; ghost: true; tip: qsTr("关闭"); onClicked: dialogHost.close() }
+            // The title bar moves a movable dialog.
+            DragHandler {
+                id: mover
+                enabled: dlg.movable
+                target: null
+                cursorShape: active ? Qt.ClosedHandCursor : Qt.ArrowCursor
+                property real startX: 0
+                property real startY: 0
+                onActiveChanged: if (active) { startX = dlg.x - dlg.centreX; startY = dlg.y - dlg.centreY }
+                onTranslationChanged: if (active) {
+                    dlg.dragX = dlg.clampedX(dlg.centreX + startX + translation.x) - dlg.centreX
+                    dlg.dragY = dlg.clampedY(dlg.centreY + startY + translation.y) - dlg.centreY
+                }
+            }
         }
 
         DialogNote {

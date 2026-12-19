@@ -427,6 +427,8 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
         append(i.subPrimary, false);
     }
     SubtitleView view;
+    if (QRectF frame; liveTranslation_->regionFrame(frame))
+        view.regionFrame = std::array<double, 4>{frame.left(), frame.top(), frame.right(), frame.bottom()};
     view.scale = double(i.prefInt("subtitleSize", 22)) / 22.0;
     const int font = i.prefInt("subtitleFont", 0);
     view.fontOverride = font > 0 ? std::wstring(kSubtitleFonts[std::clamp(font, 0, 5)]) : std::wstring{};
@@ -577,6 +579,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
             SubtitleView capView = view;
             capView.bottomMargin = i.prefInt("subtitleMargin", 0);
             capView.preview = engine::PreviewView{};
+            capView.regionFrame.reset(); // the outline of the read area is for the person setting it up, never in a recording
             capView.overlayBlurAvailable = false; // recordings and the virtual camera get a box, not the on-screen blur
             std::shared_ptr<const engine::GpuOverlayImage> capImg;
             bool capUnchanged = true;

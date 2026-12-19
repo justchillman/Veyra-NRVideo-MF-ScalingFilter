@@ -288,6 +288,28 @@ Item {
             dialog.translation.enabled = false
         }
 
+        // The area to read is outlined on the picture while the dialog is open, and the dialog can be dragged by its title bar.
+        function test_liveTranslationRegionPreviewAndDrag() {
+            const host = createTemporaryObject(liveTranslationFixture, root)
+            verify(host !== null)
+            const dialog = findChild(host, "live-translation-dialog")
+            tryCompare(dialog, "shown", true)
+            tryCompare(dialog.translation, "regionPreview", true)
+            const x0 = dialog.x, y0 = dialog.y
+            compare(dialog.movable, true)
+            mousePress(host, x0 + 200, y0 + 30)
+            mouseMove(host, x0 + 260, y0 + 60)
+            mouseMove(host, x0 + 320, y0 + 90)
+            mouseRelease(host, x0 + 320, y0 + 90)
+            verify(Math.abs(dialog.x - (x0 + 120)) <= 4 || dialog.x > x0 + 20, "the dialog follows the drag on its title bar (x " + x0 + " -> " + dialog.x + ")")
+            verify(dialog.y > y0 + 20, "and down (y " + y0 + " -> " + dialog.y + ")")
+            // dragged far outside the window: part of the title bar stays inside
+            dialog.dragX = 100000; dialog.dragY = 100000
+            verify(dialog.x <= host.width - 79 && dialog.y <= host.height - 55, "the dialog cannot be dragged out of the window")
+            dialog.dragX = -100000; dialog.dragY = -100000
+            verify(dialog.x + dialog.width >= 79 && dialog.y >= 0, "nor out of the other side")
+        }
+
         // Translation position "Overlay on source": offered with the on-screen text source (any Area to read);
         // the saved choice is never overwritten, and an unusable choice says so and is drawn as Auto.
         function test_liveOverlayPositionNeedsScreenTextSource() {

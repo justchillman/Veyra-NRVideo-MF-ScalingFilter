@@ -27,6 +27,8 @@ class LiveTranslation final : public QObject {
     Q_PROPERTY(bool useGpu READ useGpu WRITE setUseGpu NOTIFY changed)
     Q_PROPERTY(bool windowsCaptionsSupported READ windowsCaptionsSupported CONSTANT)
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY changed)
+    // While the settings dialog is open, the part of the picture that is read (Area to read) is outlined on the video. Never saved.
+    Q_PROPERTY(bool regionPreview READ regionPreview WRITE setRegionPreview NOTIFY changed)
     // While on, the translated captions are not drawn on the picture (the source text is all there is to see). Toggled by the S key
     // (the "liveSubtitleHide" shortcut) or the switch in the Live translation settings; never saved: a restart shows them, and so does turning the live translation off.
     Q_PROPERTY(bool captionsHidden READ captionsHidden NOTIFY hiddenChanged)
@@ -72,6 +74,14 @@ public:
     int screenRegion() const { return screenRegion_; }
     QRectF customRegion() const { return customRegion_; }
     QRectF screenTextRect() const;
+    bool regionPreview() const { return regionPreview_; }
+    void setRegionPreview(bool value) { if (regionPreview_ == value) return; regionPreview_ = value; emit changed(); }
+    // The outline to draw on the picture: valid only while the preview is on, the source is the screen text and a part of the picture is read.
+    bool regionFrame(QRectF& out) const {
+        if (!regionPreview_ || recognitionSource_ != ScreenText || screenRegion_ == WholePicture) return false;
+        out = screenTextRect();
+        return true;
+    }
     bool screenTextCentered() const;
     QString screenTextLanguage() const;
     int screenTextIntervalMs() const;
@@ -267,6 +277,7 @@ private:
     CaptionPresenter<DisplayCaption> screenPresenter_;
     OverlayPresenter<QString> overlay_;
     bool overlayRequested_ = false;
+    bool regionPreview_ = false;
     bool captionsHeldHidden_ = false, restoring_ = false;
     int overlayHoldMs_ = 800, overlayMaxBlocks_ = 32;
     qint64 overlayRetryAt_ = 0, overlayFailureResetAt_ = 0;

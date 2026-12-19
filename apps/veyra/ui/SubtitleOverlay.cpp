@@ -132,10 +132,11 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                                      const std::vector<SubtitleLine>& lines, const SubtitleView& view,
                                      bool& unchanged) {
     unchanged = false;
-    if (lines.empty() || width < 1 || height < 1) return false;
+    if ((lines.empty() && !view.regionFrame) || width < 1 || height < 1) return false;
     const UINT effectiveDpi = dpi ? dpi : 96u;
     const RECT rect{0, 0, width, height};
     auto signature = signatureOf(lines, view, rect) + std::format(L"/dpi{}", effectiveDpi);
+    if (view.regionFrame) signature += std::format(L"/frame{}:{}:{}:{}", (*view.regionFrame)[0], (*view.regionFrame)[1], (*view.regionFrame)[2], (*view.regionFrame)[3]);
     struct FilmArea { double width, height, left, top; };
     const auto filmArea = [&](double vw, double vh) -> FilmArea {
         const auto& preview=view.preview;
@@ -620,6 +621,26 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
             expandDirty(int(std::floor(entry.bounds.Y - padTop)),
                         int(std::ceil(entry.bounds.Y + entry.bounds.Height + padBottom)));
         }
+        if (view.regionFrame && view.videoWidth > 0 && view.videoHeight > 0) {
+            // The area that is read: a translucent tint inside a thin dark line with a white dashed one over it (visible on light and dark pictures)
+            const auto f = *view.regionFrame;
+            auto box = overlayDisplayRect(view.preview, {float(f[0]), float(f[1]), float(f[2]), float(f[3])}, float(width), float(height),
+                                          float(view.videoWidth), float(view.videoHeight));
+            const auto picture = overlayPictureRect(view.preview, float(width), float(height), float(view.videoWidth), float(view.videoHeight));
+            const auto shown = overlayIntersect(box, picture);
+            if (shown.valid()) {
+                const RectF r(shown.x, shown.y, shown.w, shown.h);
+                SolidBrush tint(Color(36, 80, 170, 255));
+                graphics.FillRectangle(&tint, r);
+                const float w = std::max(1.5f, float(dipForDpi(effectiveDpi, 2)));
+                Pen dark(Color(230, 0, 0, 0), w + 2.0f);
+                graphics.DrawRectangle(&dark, r);
+                Pen white(Color(255, 255, 255, 255), w);
+                white.SetDashStyle(DashStyleDash);
+                graphics.DrawRectangle(&white, r);
+                expandDirty(int(std::floor(r.Y - w - 2)), int(std::ceil(r.Y + r.Height + w + 2)));
+            }
+        }
         graphics.Flush(FlushIntentionSync);
         lastSignature_ = std::move(signature);
         hadContent_ = true;
@@ -648,7 +669,7 @@ void SubtitleRasterizer::rasterize(int width, int height, UINT dpi,
                                    const std::vector<SubtitleLine>& lines, const SubtitleView& view,
                                    std::shared_ptr<const engine::GpuOverlayImage>& outImage,
                                    bool& unchanged) {
-    if (lines.empty() || width < 1 || height < 1) {
+    if ((lines.empty() && !view.regionFrame) || width < 1 || height < 1) {
         if (hadContent_) {
             resetSignature();
             outImage.reset();

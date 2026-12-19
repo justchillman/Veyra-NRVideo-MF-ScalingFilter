@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 DialogLayer {
+    movable: true // dragged by its title bar: the picture can be looked at while the area to read is set
     id: root
     objectName: "live-translation-dialog"
     key: "translation"
@@ -27,6 +28,8 @@ DialogLayer {
     readonly property int source: translation ? translation.recognitionSource : 0
     readonly property bool screenSource: source === 2
     readonly property int region: translation ? translation.screenRegion : 0
+    // The area to read is outlined on the picture while this dialog is open (Area to read other than Whole picture).
+    Binding { target: root.translation; property: "regionPreview"; value: root.shown; when: root.translation !== null }
     readonly property rect customRegion: translation ? translation.customRegion : Qt.rect(0.08, 0.70, 0.84, 0.27)
 
     readonly property bool useVeyraAudio: translation !== null && translation.recognitionSource === 0

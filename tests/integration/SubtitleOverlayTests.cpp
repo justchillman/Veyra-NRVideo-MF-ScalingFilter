@@ -445,6 +445,31 @@ int wmain(int argc,wchar_t** argv){
             check(bottomSame,"overlay: an ordinary bottom caption is placed as before");
         }
     }
+    {
+        // The outline of the area that is read, shown while the settings are open: drawn with no subtitle at all, on the right place for any
+        // picture shape, and gone again when switched off.
+        SubtitleView fv;fv.videoWidth=1920;fv.videoHeight=1080;
+        SetWindowPos(overlay,nullptr,0,0,640,480,SWP_NOZORDER|SWP_NOACTIVATE);
+        fv.regionFrame=std::array<double,4>{0.25,0.5,0.75,0.75};
+        updateSubtitleOverlay(overlay,{},fv);
+        // updateSubtitleOverlay hides the layered window when there are no lines: use the rasterizer path through a caption line that is empty
+        SubtitleLine none;none.text=L"";none.liveCaption=true;
+        updateSubtitleOverlay(overlay,{none},fv);
+        RECT ink{imageWidth,imageHeight,-1,-1};size_t white=0;
+        for(int y=0;y<imageHeight;++y)for(int x=0;x<imageWidth;++x){
+            const auto px=pixels[size_t(y)*imageWidth+x];
+            if((px>>24)>0){ink.left=std::min<LONG>(ink.left,x);ink.right=std::max<LONG>(ink.right,x);ink.top=std::min<LONG>(ink.top,y);ink.bottom=std::max<LONG>(ink.bottom,y);}
+            if((px>>24)>=250&&(px&0xffffffu)==0xffffffu)++white;
+        }
+        // 16:9 picture in 640x480: y 60..419 (360 high), x 0..639: the area is x 160..480, y 60+180..60+270
+        const bool placed=ink.right>=ink.left&&std::abs(ink.left-160)<=4&&std::abs(ink.right-480)<=4&&std::abs(ink.top-240)<=4&&std::abs(ink.bottom-330)<=4;
+        std::cout<<"read-area outline: ink "<<ink.left<<','<<ink.top<<" - "<<ink.right<<','<<ink.bottom<<" white pixels "<<white<<'\n';
+        check(placed,"read-area outline: drawn on the area's place with no subtitle");
+        check(white>200,"read-area outline: has a white dashed line");
+        fv.regionFrame.reset();
+        updateSubtitleOverlay(overlay,{none},fv);
+        check(std::ranges::none_of(pixels,[](auto px){return (px>>24)>0;}),"read-area outline: gone when switched off");
+    }
     DestroyWindow(overlay);DestroyWindow(parent);Gdiplus::GdiplusShutdown(token);
     return failures?1:0;
 }

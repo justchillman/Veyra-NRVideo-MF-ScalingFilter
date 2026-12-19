@@ -69,6 +69,8 @@ struct SubtitleView {
     int overlayOpacity=85;                    // percent, of the black box
     int overlayFontMode=0;                    // 0 the live Font size, 1 follows the source text height
     int overlayBlurStrength=50;               // percent: how far the blur reaches (about a line of the source text at 50)
+    // The part of the picture that is read for the on-screen text (fractions u0,v0,u1,v1), outlined while the settings are open; unset: none.
+    std::optional<std::array<double,4>> regionFrame;
     bool overlayBlurAvailable=true;           // the compositor can blur; false: a dark box takes its place
 };
 class SubtitleRasterizer {
