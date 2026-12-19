@@ -151,16 +151,14 @@ DialogLayer {
         VRow {
             objectName: "live-translation-hide-row"
             visible: root.supported && root.translation !== null && root.translation.enabled
-            label: qsTr("按住隐藏译文")
+            label: qsTr("隐藏译文")
             hintBelow: true
-            hint: qsTr("按住键盘上的 %1 键（或按住右侧按钮），译文暂时从画面上隐藏，只看原文；松开后恢复。录制和虚拟摄像头不受影响。可在「设置 → 快捷键」里改键。")
+            hint: qsTr("按一下键盘上的 %1 键（或用右侧开关）隐藏画面上的译文，只看原文；再按一下恢复。录制和虚拟摄像头不受影响；重新打开程序或关闭实时翻译后会恢复显示。可在「设置 → 快捷键」里改键。")
                 .arg(((veyra.shortcuts && veyra.shortcuts.liveSubtitleHide) || "S").toUpperCase())
-            VButton {
-                id: holdHideButton
+            VSwitch {
                 objectName: "live-translation-hide"
-                text: qsTr("按住隐藏")
-                onHeldChanged: if (root.translation) root.translation.holdHidden(held)
-                Component.onDestruction: if (root.translation && held) root.translation.holdHidden(false)
+                checked: root.translation ? root.translation.captionsHidden : false
+                onToggled: value => { if (root.translation) root.translation.setCaptionsHidden(value) }
             }
         }
         VRow {

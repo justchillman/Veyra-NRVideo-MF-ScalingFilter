@@ -1791,7 +1791,7 @@ VPage {
                                 { id: "openFile", a: qsTr("打开本地文件") },
                                 { id: "openUrl", a: qsTr("打开网络地址") },
                                 { id: "exportPage", a: qsTr("进入导出页") },
-                                { id: "liveSubtitleHide", a: qsTr("按住隐藏实时翻译"), note: qsTr("按住时只看原文，松开后译文恢复") },
+                                { id: "liveSubtitleHide", a: qsTr("隐藏 / 显示实时翻译"), note: qsTr("按一下隐藏译文只看原文，再按一下恢复") },
                                 { id: "subtitleToggle", a: qsTr("字幕开关") },
                                 { id: "toggleGameSub", a: qsTr("电台/播客字幕") },
                                 { id: "subtitleCyclePrimary", a: qsTr("切换主字幕轨") },

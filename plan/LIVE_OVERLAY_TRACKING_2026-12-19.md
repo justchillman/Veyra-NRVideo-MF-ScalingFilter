@@ -158,3 +158,6 @@ OCR thread (เดิม)                       Follower thread (ใหม่)  
 
 ### 18b. ปรับตามผู้ใช้: สีซับจาก source = ขาวหรือดำเท่านั้น
 สีอื่นอ่านยาก → สวิตช์ `liveSubtitleSourceColor` (ป้าย "Black or white text by the source's brightness") เลือกซับเป็น **ขาวหรือดำ** ตามความสว่างของตัวอักษร source (≥128 → ขาว, มืดกว่า → ดำ) ไม่ใช้สีจริงของ source; ประเมินสีไม่ได้ → ใช้สีที่ตั้งไว้. ใช้คู่กับ Outline colour = Auto (ซับขาว → ขอบดำ, ซับดำ → ขอบขาว). `sourceLetterRgb` ใน LiveOverlayLayout.h + unit test
+
+## 19. ปุ่ม S: จากกดค้าง → กดครั้งเดียว toggle ซ่อน/แสดงซับ
+`liveSubtitleHide` (S) สลับสถานะซ่อนทุกครั้งที่กด (ปล่อยปุ่ม/auto-repeat ไม่มีผล; เสียโฟกัสแล้วสถานะคงอยู่). หน้า Live translation: ปุ่มกดค้างเปลี่ยนเป็นสวิตช์ "Hide translation" (สะท้อนสถานะเดียวกับปุ่ม S). ไม่บันทึกสถานะ: เปิดโปรแกรมใหม่หรือปิด Live translation = แสดงซับ. Recording/Virtual camera ไม่กระทบ

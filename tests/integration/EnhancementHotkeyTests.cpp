@@ -61,8 +61,8 @@ struct EnhancementHotkeyBridgeTest {
         check(parsed, "every default round-trips through PortableText unchanged");
     }
 
-    // Hold S: the live translation is hidden while the key is down (only with the live translation on), shown again on release or
-    // when the program loses focus; auto-repeat of the held key changes nothing.
+    // S toggles the live translation's visibility (only with the live translation on); the key's release and auto-repeat change nothing,
+    // and losing focus keeps the state.
     static void holdHide(QmlPlayerBridge& bridge) {
         QWindow window;
         auto* live = bridge.liveTranslation();
@@ -74,16 +74,16 @@ struct EnhancementHotkeyBridgeTest {
         check(!press(QEvent::KeyPress) && !live->property("captionsHidden").toBool(), "hold hide: S does nothing while the live translation is off");
         live->setProperty("enabled", true);
         check(live->property("enabled").toBool(), "hold hide: the live translation is on");
-        check(press(QEvent::KeyPress) && live->property("captionsHidden").toBool(), "hold hide: S down hides the translation");
+        check(press(QEvent::KeyPress) && live->property("captionsHidden").toBool(), "hold hide: S press hides the translation");
+        check(press(QEvent::KeyRelease) && live->property("captionsHidden").toBool(), "hold hide: the release keeps it hidden");
         press(QEvent::KeyPress, true);
-        check(live->property("captionsHidden").toBool(), "hold hide: auto-repeat keeps it hidden");
-        check(press(QEvent::KeyRelease) && !live->property("captionsHidden").toBool(), "hold hide: S up shows it again");
-        press(QEvent::KeyPress);
+        check(live->property("captionsHidden").toBool(), "hold hide: auto-repeat changes nothing");
         QEvent deactivate(QEvent::ApplicationDeactivate);
         bridge.eventFilter(&window, &deactivate);
-        check(!live->property("captionsHidden").toBool(), "hold hide: losing focus while held shows it again");
+        check(live->property("captionsHidden").toBool(), "hold hide: losing focus keeps it hidden");
+        check(press(QEvent::KeyPress) && !live->property("captionsHidden").toBool(), "hold hide: S pressed again shows it");
         press(QEvent::KeyRelease);
-        check(!live->property("captionsHidden").toBool(), "hold hide: the release after that changes nothing");
+        check(!live->property("captionsHidden").toBool(), "hold hide: the release changes nothing");
         live->setProperty("enabled", false);
     }
 

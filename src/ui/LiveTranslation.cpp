@@ -462,6 +462,7 @@ void LiveTranslation::setEnabled(bool value) {
         return;
     }
     enabled_ = value;
+    if (!value) setCaptionsHidden(false); // turning the live translation off leaves nothing hidden for the next time
     // Remembered: the switch is as the user left it when the program is opened again (a restart used to turn it off).
     if (!restoring_) settings_.setValue(QStringLiteral("enabled"), value);
     raw_.clear();
@@ -503,9 +504,9 @@ void LiveTranslation::setEnabled(bool value) {
     emit changed();
 }
 
-void LiveTranslation::holdHidden(bool held) {
-    if (captionsHeldHidden_ == held) return;
-    captionsHeldHidden_ = held;
+void LiveTranslation::setCaptionsHidden(bool hidden) {
+    if (captionsHeldHidden_ == hidden) return;
+    captionsHeldHidden_ = hidden;
     emit hiddenChanged();
     emit captionChanged();
 }

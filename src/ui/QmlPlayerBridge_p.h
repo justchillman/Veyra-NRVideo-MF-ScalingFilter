@@ -461,7 +461,6 @@ struct QmlPlayerBridge::Impl {
     QString pendingScreenshot;
     qint64 pendingScreenshotDeadline=0;
     bool holdKeyDown = false;
-    bool liveHideKeyDown = false;
     // The last key the shortcut map was offered (ShortcutOverride), named in the
     // record trigger log: field report 2026-11-08 of recording that toggled on
     // and off with nothing in the log saying which key or button did it.

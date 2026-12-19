@@ -260,8 +260,8 @@ Item {
             dialog.translation.supported = true
         }
 
-        // Hold S (or the button) hides the translated captions; choosing "Overlay on source" turns the live translation on.
-        function test_liveTranslationHoldHideAndOverlayTurnsItOn() {
+        // The S key (or the switch) hides the translated captions; choosing "Overlay on source" turns the live translation on.
+        function test_liveTranslationHideSwitchAndOverlayTurnsItOn() {
             const host = createTemporaryObject(liveTranslationFixture, root)
             verify(host !== null)
             const dialog = findChild(host, "live-translation-dialog")
@@ -277,13 +277,13 @@ Item {
             position.picked("2")
             compare(dialog.translation.enabled, true)
             compare(row.visible, true)
-            // the button hides while it is held, and shows again on release
+            // the switch hides the translation, and shows it again when switched back
             compare(dialog.translation.captionsHidden, false)
             dialog.bodyViewport.contentY = Math.max(0, button.mapToItem(dialog.bodyViewport.contentItem, 0, 0).y - 40)
             wait(50)
-            mousePress(button, button.width / 2, button.height / 2)
+            mouseClick(button)
             compare(dialog.translation.captionsHidden, true)
-            mouseRelease(button, button.width / 2, button.height / 2)
+            mouseClick(button)
             compare(dialog.translation.captionsHidden, false)
             dialog.translation.enabled = false
         }

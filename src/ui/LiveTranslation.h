@@ -27,8 +27,8 @@ class LiveTranslation final : public QObject {
     Q_PROPERTY(bool useGpu READ useGpu WRITE setUseGpu NOTIFY changed)
     Q_PROPERTY(bool windowsCaptionsSupported READ windowsCaptionsSupported CONSTANT)
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY changed)
-    // While held, the translated captions are not drawn on the picture (the source text is all there is to see). Held by the S key
-    // (the "liveSubtitleHide" shortcut) or the button in the Live translation settings; never saved: a restart or a lost focus shows them.
+    // While on, the translated captions are not drawn on the picture (the source text is all there is to see). Toggled by the S key
+    // (the "liveSubtitleHide" shortcut) or the switch in the Live translation settings; never saved: a restart shows them, and so does turning the live translation off.
     Q_PROPERTY(bool captionsHidden READ captionsHidden NOTIFY hiddenChanged)
     Q_PROPERTY(int provider READ provider WRITE setProvider NOTIFY changed)
     Q_PROPERTY(int recognitionSource READ recognitionSource WRITE setRecognitionSource NOTIFY changed)
@@ -139,7 +139,8 @@ public:
     // that and the source is the screen text (inside whatever Area to read is set); otherwise the
     // caption is the usual one (the preference is not changed).
     bool captionsHidden() const { return captionsHeldHidden_; }
-    Q_INVOKABLE void holdHidden(bool held);
+    Q_INVOKABLE void setCaptionsHidden(bool hidden);
+    Q_INVOKABLE void toggleCaptionsHidden() { setCaptionsHidden(!captionsHeldHidden_); }
     bool overlayActive() const;
     // maxBlocks: blocks translated at once (0: no limit)
     // A moving block (a bubble over a running character) that is no longer found goes at once; holdMs only applies to blocks that stood still.

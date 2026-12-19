@@ -579,20 +579,24 @@ void enabledAndHideChecks(const QString& root) {
         int hiddenSignals = 0;
         QObject::connect(&first, &LiveTranslation::hiddenChanged, [&] { ++hiddenSignals; });
         check(!first.captionsHidden(), "captions are shown");
-        first.holdHidden(true);
-        check(first.captionsHidden() && hiddenSignals == 1, "held: the captions are hidden");
-        first.holdHidden(true);
-        check(hiddenSignals == 1, "holding again changes nothing");
-        first.holdHidden(false);
-        check(!first.captionsHidden() && hiddenSignals == 2, "released: the captions come back");
-        first.holdHidden(true); // left held when the program closes
+        first.toggleCaptionsHidden();
+        check(first.captionsHidden() && hiddenSignals == 1, "toggled: the captions are hidden");
+        first.setCaptionsHidden(true);
+        check(hiddenSignals == 1, "setting the same state changes nothing");
+        first.toggleCaptionsHidden();
+        check(!first.captionsHidden() && hiddenSignals == 2, "toggled again: the captions come back");
+        first.setCaptionsHidden(true);
+        first.setEnabled(false);
+        check(!first.captionsHidden(), "turning the live translation off leaves nothing hidden");
+        first.setEnabled(true);
+        first.setCaptionsHidden(true); // left hidden when the program closes
     }
     {
         LiveTranslation second(root);
         QCoreApplication::processEvents();
         QTest::qWait(20);
         check(second.enabled(), "opened again: the switch is on as it was left");
-        check(!second.captionsHidden(), "...and the captions are shown (holding is never saved)");
+        check(!second.captionsHidden(), "...and the captions are shown (hiding is never saved)");
         second.setEnabled(false);
     }
     {

@@ -111,7 +111,7 @@ QtObject {
     function openXboxDialog() { homeOpenAction = "xbox" }
     property QtObject liveTranslation: QtObject {
         property bool captionsHidden: false
-        function holdHidden(held) { captionsHidden = held }
+        function setCaptionsHidden(hidden) { captionsHidden = hidden }
         property bool supported: true
         property bool screenTextSupported: true
         property int screenRegion: 0
