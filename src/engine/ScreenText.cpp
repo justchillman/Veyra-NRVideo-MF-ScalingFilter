@@ -860,6 +860,35 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         e.candidate=blocks[b].text;e.candidateSince=now;
         entries_.push_back(std::move(e));
     }
+    // A piece of a line that was read (and settled) before the whole line was, kept as a block of its own beside it: the whole line has
+    // it inside its box and its words, so only the whole stays (two blocks on one line cover it half each and pile up their translations).
+    std::vector<bool> piece(entries_.size(),false);
+    for(size_t i=0;i<entries_.size();++i){
+        if(!entries_[i].settled)continue;
+        const auto& whole=entries_[i].block;
+        for(size_t j=0;j<entries_.size();++j){
+            if(i==j||piece[i]||piece[j])continue;
+            const auto& part=entries_[j].block;
+            const std::wstring& partText=entries_[j].settled?part.text:entries_[j].candidate;
+            if(partText.size()*5>=whole.text.size()*4)continue;
+            Block pb;pb.text=partText;pb.u0=part.u0;pb.v0=part.v0;pb.u1=part.u1;pb.v1=part.v1;
+            if(!fragmentOf(pb,whole.text,whole.u0,whole.v0,whole.u1,whole.v1))continue;
+            // really on that line: most of the piece lies inside the whole's box
+            const double ix=std::min(part.u1,whole.u1)-std::max(part.u0,whole.u0),iy=std::min(part.v1,whole.v1)-std::max(part.v0,whole.v0);
+            const double area=double(std::max(0.0f,part.u1-part.u0))*std::max(0.0f,part.v1-part.v0);
+            if(ix<=0||iy<=0||area<=0||ix*iy<0.8*area)continue;
+            piece[j]=true;
+        }
+    }
+    {
+        size_t k=0;
+        for(size_t j=0;j<entries_.size();++j){
+            if(piece[j]){if(entries_[j].settled)changed=true;continue;}
+            if(k!=j)entries_[k]=std::move(entries_[j]);
+            ++k;
+        }
+        entries_.resize(k);
+    }
     return changed;
 }
 

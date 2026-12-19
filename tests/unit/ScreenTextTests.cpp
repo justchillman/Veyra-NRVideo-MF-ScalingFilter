@@ -247,6 +247,20 @@ void partialReads() {
     split.feed({garbled, left}, true, 2400);
     check(split.shown().size() == 1 && split.shown()[0].id == sid && std::fabs(split.shown()[0].u0 - .40) < 1e-4 && std::fabs(split.shown()[0].u1 - .575) < 1e-4,
           "the pieces of a split, misread line neither move the box nor make blocks of their own");
+    // a piece that settled before the whole line was read goes when the whole line settles
+    BlockTracker late;
+    Block piece = blk(L"Th way for al your", .78f, .30f, .852f, .32f); piece.lineH = .0153f;
+    late.feed({piece}, true, 0);
+    late.feed({piece}, true, 600);
+    check(late.shown().size() == 1, "a piece alone settles (nothing else is known)");
+    Block all = blk(full, .758f, .30f, .932f, .32f); all.lineH = .0167f;
+    late.feed({all, piece}, true, 1200);
+    late.feed({all, piece}, true, 1800);
+    check(late.shown().size() == 1 && late.shown()[0].text == full, "...and goes when the whole line has settled beside it");
+    Block far = blk(L"Th way for al your", .10f, .60f, .172f, .62f); far.lineH = .0153f;
+    BlockTracker two;
+    two.feed({all, far}, true, 0); two.feed({all, far}, true, 600);
+    check(two.shown().size() == 2, "the same words elsewhere on the screen are another block");
     // ...but new text inside the old box is not a fragment
     Block fresh = blk(L"Come back soon!", .45f, .30f, .55f, .32f); fresh.lineH = .0167f;
     check(!fragmentOf(fresh, full, .40f, .30f, .575f, .32f), "new text in the same place is not a fragment");

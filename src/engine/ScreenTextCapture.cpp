@@ -39,7 +39,6 @@ namespace veyra::engine {
 namespace {
 using Microsoft::WRL::ComPtr;
 constexpr unsigned kSlots=2;
-constexpr uint32_t kMaxOcrWidth=1920; // wider crops (4K, SR output) are averaged down before OCR
 constexpr float kWhiteNits=250.0f;    // HDR pictures: this brightness and above reads as white
 
 int64_t nowMs(){
@@ -115,7 +114,7 @@ struct Tables {
 };
 const Tables& tables(){static const Tables t;return t;}
 
-// The copied region as an RGBA8 crop, averaged down by an integer factor when wider than kMaxOcrWidth.
+// The copied region as an RGBA8 crop, averaged down by an integer factor when wider than maxWidth.
 screentext::Crop toCropAt(const uint8_t* data,uint32_t pitch,DXGI_FORMAT format,uint32_t hdrMode,
                           uint32_t width,uint32_t height,uint32_t factor){
     screentext::Crop crop;
@@ -183,8 +182,8 @@ screentext::Crop toCropAt(const uint8_t* data,uint32_t pitch,DXGI_FORMAT format,
 }
 
 screentext::Crop toCrop(const uint8_t* data,uint32_t pitch,DXGI_FORMAT format,uint32_t hdrMode,
-                        uint32_t width,uint32_t height,uint32_t& factor){
-    factor=std::max(1u,(width+kMaxOcrWidth-1)/kMaxOcrWidth);
+                        uint32_t width,uint32_t height,uint32_t& factor,uint32_t maxWidth){
+    factor=std::max(1u,(width+maxWidth-1)/maxWidth);
     return toCropAt(data,pitch,format,hdrMode,width,height,factor);
 }
 
@@ -488,7 +487,7 @@ void ScreenTextCapture::State::run(){
             const D3D12_RANGE readRange{0,size_t(slot.pitch)*slot.height};
             const HRESULT hr=slot.buffer->Map(0,&readRange,&mapped);
             if(SUCCEEDED(hr)&&mapped){
-                crop=toCrop(static_cast<const uint8_t*>(mapped),slot.pitch,slot.format,slot.hdrMode,slot.width,slot.height,factor);
+                crop=toCrop(static_cast<const uint8_t*>(mapped),slot.pitch,slot.format,slot.hdrMode,slot.width,slot.height,factor,std::clamp(o.maxOcrWidth,1280u,3840u));
                 const D3D12_RANGE none{0,0};
                 slot.buffer->Unmap(0,&none);
             }else log::warn("screen-text",std::format("readback Map hr=0x{:08X}",unsigned(hr)));
@@ -894,6 +893,7 @@ void ScreenTextCapture::start(const ScreenTextOptions& requested){
     o.h=std::clamp(std::isfinite(o.h)?o.h:1.0f,0.05f,1.0f-o.y);
     o.intervalMs=std::clamp(o.intervalMs,100u,2000u);
     o.maxBlocks=std::clamp(o.maxBlocks,1u,256u);
+    o.maxOcrWidth=std::clamp(o.maxOcrWidth,1280u,3840u);
     if(o.language.size()>35||o.language.empty()||!std::all_of(o.language.begin(),o.language.end(),[](wchar_t c){
         return (c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||c==L'-';}))o.language=L"en";
     std::lock_guard lock(s.mutex);

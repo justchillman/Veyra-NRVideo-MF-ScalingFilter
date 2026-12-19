@@ -28,6 +28,9 @@ struct ScreenTextOptions {
     uint32_t intervalMs=250;     // time between reads
     bool blocks=false;           // also group the words into positioned blocks (Overlay on source)
     uint32_t maxBlocks=12;       // blocks kept per read (the most worth translating first)
+    // The widest picture the OCR reads as it is: wider crops (4K, SR output) are averaged down by a whole factor first. 1920 keeps the
+    // read cheap; 2560 reads a 1440p picture as it is (small text is 12 px high after the halving a 2560 picture got at 1920: far more misreads).
+    uint32_t maxOcrWidth=1920;
     bool follow=false;           // with blocks: between two reads, follow each block as it moves (BlockFollow.h)
     bool operator==(const ScreenTextOptions&) const=default;
 };

@@ -72,6 +72,7 @@ DialogLayer {
     readonly property var localModelOptions: [{id: "", label: qsTr("Qwen2.5 1.5B（内置）")}].concat(
         (translation && translation.localModels ? translation.localModels : []).map(name => ({id: name, label: name.replace(/\.gguf$/i, "")})))
     readonly property var overlayBlockOptions: [{id:"6",label:"6"},{id:"16",label:"16"},{id:"32",label:"32"},{id:"0",label:qsTr("不限")}]
+    readonly property var overlayOcrOptions: [{id:"0",label:qsTr("快速")},{id:"1",label:qsTr("均衡")},{id:"2",label:qsTr("高精度")}]
     readonly property var overlayFontOptions: [{id:"0",label:qsTr("与字号设置相同")},{id:"1",label:qsTr("跟随原文大小")}]
     readonly property int overlayBlurStrength: veyra.preferences.liveOverlayBlurStrength ?? 50
     readonly property var overlayBackgroundOptions: [{id:"0",label:qsTr("仅文字")},{id:"1",label:qsTr("模糊")},{id:"3",label:qsTr("涂抹")},{id:"2",label:qsTr("黑色底框")}]
@@ -650,6 +651,19 @@ DialogLayer {
             }
         }
         VRow {
+            objectName: "live-overlay-ocr-row"
+            visible: root.overlayChosen
+            label: qsTr("文字识别精度")
+            hintBelow: true
+            hint: qsTr("越高越能读清小字、减少读错，但每次识别更慢、占用更多 CPU。均衡：2560 宽画面按原样识别；高精度：4K 画面按原样识别。")
+            VSelect {
+                objectName: "live-overlay-ocr"
+                options: root.overlayOcrOptions
+                value: (options.find(o => Number(o.id) === (veyra.preferences.liveOverlayOcrDetail ?? 1)) ?? options[1]).label
+                onPicked: id => veyra.setPreference("liveOverlayOcrDetail", Number(id))
+            }
+        }
+        VRow {
             objectName: "live-overlay-hold-row"
             visible: root.overlayChosen
             label: qsTr("原文消失后保留译文")
@@ -773,6 +787,7 @@ DialogLayer {
                 veyra.setPreference("liveOverlayMaxBlocks", 32)
                 veyra.setPreference("liveOverlayHoldSeconds", 0.8)
                 veyra.setPreference("liveOverlayFollow", true)
+                veyra.setPreference("liveOverlayOcrDetail", 1)
                 veyra.setPreference("liveOverlayBackground", 0)
                 veyra.setPreference("liveOverlayBlurStrength", 50)
                 veyra.setPreference("liveOverlayBackgroundOpacity", 85)

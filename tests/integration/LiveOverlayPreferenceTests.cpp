@@ -58,6 +58,9 @@ int main(int argc, char** argv) {
         check(bridge->setPreference(key("liveOverlayBlurStrength"), 10) && bridge->setPreference(key("liveOverlayBlurStrength"), 100) &&
               bridge->setPreference(key("liveOverlayBlurStrength"), 50) && !bridge->setPreference(key("liveOverlayBlurStrength"), 9) &&
               !bridge->setPreference(key("liveOverlayBlurStrength"), 101), "blur strength 10..100");
+        check(bridge->setPreference(key("liveOverlayOcrDetail"), 0) && bridge->setPreference(key("liveOverlayOcrDetail"), 2) &&
+              bridge->setPreference(key("liveOverlayOcrDetail"), 1) && !bridge->setPreference(key("liveOverlayOcrDetail"), 3) &&
+              !bridge->setPreference(key("liveOverlayOcrDetail"), -1), "OCR detail 0, 1 or 2");
         check(bridge->setPreference(key("liveOverlayFollow"), false) && bridge->preferences().value(key("liveOverlayFollow")).toBool() == false &&
               bridge->setPreference(key("liveOverlayFollow"), true) && bridge->preferences().value(key("liveOverlayFollow")).toBool(), "follow moving text is a switch");
         check(bridge->setPreference(key("liveOverlayFontMode"), 0) && bridge->setPreference(key("liveOverlayFontMode"), 1) &&

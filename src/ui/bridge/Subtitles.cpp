@@ -176,6 +176,11 @@ void QmlPlayerBridge::tickSubtitles() {
         screenOptions.intervalMs = uint32_t(liveTranslation_->screenTextIntervalMs());
         screenOptions.blocks = liveTranslation_->overlayActive();
         screenOptions.follow = screenOptions.blocks && i.prefBool("liveOverlayFollow", true);
+        // OCR detail (Overlay on source only): 0 fast (1920 px wide), 1 balanced (2560, default), 2 high (3840: a 4K picture is read as it is)
+        if (screenOptions.blocks) {
+            const int detail = std::clamp(i.prefInt("liveOverlayOcrDetail", 1), 0, 2);
+            screenOptions.maxOcrWidth = detail == 0 ? 1920u : detail == 1 ? 2560u : 3840u;
+        }
         screenOptions.maxBlocks = liveTranslation_->overlayMaxBlocks() == 0 ? 256u : uint32_t(liveTranslation_->overlayMaxBlocks());
     }
     if (screenText != i.screenTextOn || (screenText && !(screenOptions == i.screenTextOptions))) {
