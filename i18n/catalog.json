@@ -57179,6 +57179,34 @@
    "tr": "En fazla çevrilen satır"
   },
   {
+   "zh": "模糊",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "模糊",
+   "en": "Blur",
+   "ja": "ぼかし",
+   "ko": "흐림",
+   "es": "Desenfoque",
+   "fr": "Flou",
+   "de": "Weichzeichnen",
+   "pt-BR": "Desfoque",
+   "ru": "Размытие",
+   "tr": "Bulanıklık"
+  },
+  {
+   "zh": "模糊强度",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "模糊強度",
+   "en": "Blur strength",
+   "ja": "ぼかしの強さ",
+   "ko": "흐림 강도",
+   "es": "Intensidad del desenfoque",
+   "fr": "Intensité du flou",
+   "de": "Stärke der Unschärfe",
+   "pt-BR": "Intensidade do desfoque",
+   "ru": "Сила размытия",
+   "tr": "Bulanıklık gücü"
+  },
+  {
    "zh": "同时翻译的文字块上限",
    "src": "qml/LiveTranslationDialog.qml",
    "zh-TW": "同時翻譯的文字塊上限",

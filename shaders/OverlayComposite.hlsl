@@ -14,6 +14,7 @@ cbuffer OverlayConstants : register(b0)
     float2 bgOrigin;  // pixel offset of bgTex origin = floor(dstRect.xy) for mode == 2
     uint mode;        // 0=SDR, 1=scRGB, 2=HDR10 PQ linear blend over bgTex, 3=HDR10 PQ standalone UI
     uint3 reserved;
+    float4 innerRect; // blur second pass: x, y, width, height of the rectangle that is blurred fully
 };
 
 struct VSOut
@@ -42,6 +43,40 @@ float3 srgbToLinear(float3 c)
     return select(c <= 0.04045, c / 12.92, pow(max((c + 0.055) / 1.055, 0.0), 2.4));
 }
 
+#ifdef VEYRA_OVERLAY_BLUR
+// Separable Gaussian over overlayTex (a copy of the picture under the overlay), one direction per pass:
+// mode 4 = horizontal (opaque), 5 = vertical (faded out toward the edge of the rectangle: alpha for a blend). reserved.x = radius in pixels (float bits). bgOrigin: where overlayTex's
+// first pixel is on this render target. 
+float4 psMain(VSOut input) : SV_Target
+{
+    uint w = 0, h = 0;
+    overlayTex.GetDimensions(w, h);
+    const int2 maxCoord = int2(max(int(w) - 1, 0), max(int(h) - 1, 0));
+    const int2 base = int2(floor(input.pos.xy - bgOrigin));
+    const float radius = max(asfloat(reserved.x), 0.5);
+    const int stride = max(1, int(ceil(radius / 16.0)));
+    const int taps = int(ceil(radius / float(stride)));
+    const float sigma = max(radius * 0.5, 0.5);
+    const int2 axis = (mode == 5u) ? int2(0, 1) : int2(1, 0);
+    float4 sum = 0.0;
+    float total = 0.0;
+    for (int k = -taps; k <= taps; ++k) {
+        const float d = float(k * stride);
+        const float weight = exp(-(d * d) / (2.0 * sigma * sigma));
+        sum += overlayTex.Load(int3(clamp(base + axis * (k * stride), int2(0, 0), maxCoord), 0)) * weight;
+        total += weight;
+    }
+    float alpha = 1.0;
+    if (mode == 5u) {
+        // second pass: fully blurred inside innerRect, fading out over the feather (reserved.y pixels) outside it
+        const float feather = max(asfloat(reserved.y), 0.5);
+        const float2 halfSize = innerRect.zw * 0.5;
+        const float2 outside = max(abs(input.pos.xy - (innerRect.xy + halfSize)) - halfSize, 0.0);
+        alpha = 1.0 - smoothstep(0.0, feather, length(outside));
+    }
+    return float4((sum / total).rgb, alpha);
+}
+#else
 float4 psMain(VSOut input) : SV_Target
 {
     const float4 over = overlayTex.Sample(linearClamp, input.uv);
@@ -71,3 +106,4 @@ float4 psMain(VSOut input) : SV_Target
     // mode == 3u: HDR10 PQ standalone premultiplied UI for XeSS exclusionUiTarget_
     return float4(HdrEncodePq(hudLin) * over.a, over.a);
 }
+#endif

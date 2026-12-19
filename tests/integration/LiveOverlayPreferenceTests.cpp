@@ -55,6 +55,9 @@ int main(int argc, char** argv) {
         check(bridge->setPreference(key("liveOverlayBackgroundOpacity"), 0) && bridge->setPreference(key("liveOverlayBackgroundOpacity"), 100) &&
               bridge->setPreference(key("liveOverlayBackgroundOpacity"), 85) && !bridge->setPreference(key("liveOverlayBackgroundOpacity"), 101) &&
               !bridge->setPreference(key("liveOverlayBackgroundOpacity"), -5), "opacity 0..100");
+        check(bridge->setPreference(key("liveOverlayBlurStrength"), 10) && bridge->setPreference(key("liveOverlayBlurStrength"), 100) &&
+              bridge->setPreference(key("liveOverlayBlurStrength"), 50) && !bridge->setPreference(key("liveOverlayBlurStrength"), 9) &&
+              !bridge->setPreference(key("liveOverlayBlurStrength"), 101), "blur strength 10..100");
         check(bridge->setPreference(key("liveOverlayFontMode"), 0) && bridge->setPreference(key("liveOverlayFontMode"), 1) &&
               !bridge->setPreference(key("liveOverlayFontMode"), 2), "font mode 0 or 1");
         check(bridge->setPreference(key("liveOverlayMaxBlocks"), 6) && bridge->setPreference(key("liveOverlayMaxBlocks"), 16) &&

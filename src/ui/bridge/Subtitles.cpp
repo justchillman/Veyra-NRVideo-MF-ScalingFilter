@@ -466,6 +466,9 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
         view.overlayBackground = std::clamp(i.prefInt("liveOverlayBackground", 0), 0, 2);
         view.overlayOpacity = std::clamp(i.prefInt("liveOverlayBackgroundOpacity", 85), 0, 100);
         view.overlayFontMode = std::clamp(i.prefInt("liveOverlayFontMode", 0), 0, 1);
+        view.overlayBlurStrength = std::clamp(i.prefInt("liveOverlayBlurStrength", 50), 10, 100);
+        // The compositor says when it cannot blur (no shader, a target it cannot copy from): a dark box takes its place.
+        view.overlayBlurAvailable = !i.engine.displayOverlays().subtitles.blurUnavailable.load(std::memory_order_relaxed);
         for (const auto& c : liveTranslation_->overlayCaptions()) {
             SubtitleLine line;
             line.text = c.translated.toStdWString();
@@ -544,6 +547,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
             SubtitleView capView = view;
             capView.bottomMargin = i.prefInt("subtitleMargin", 0);
             capView.preview = engine::PreviewView{};
+            capView.overlayBlurAvailable = false; // recordings and the virtual camera get a box, not the on-screen blur
             std::shared_ptr<const engine::GpuOverlayImage> capImg;
             bool capUnchanged = true;
             i.captureSubtitleRasterizer.rasterize(capW, capH, 96u, draw, capView, capImg, capUnchanged);

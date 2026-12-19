@@ -10,14 +10,19 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
+constexpr float kBlurMaxRadiusPx = 96.0f;
+// How far outside its rectangle the blur fades out (pixels): the edge melts into the picture instead of being cut.
+float blurFeatherPx(float radius) { return std::clamp(radius * 0.75f, 3.0f, 24.0f); }
+
 struct OverlayRootConstants {
     float dstRect[4];
     float rtSize[2];
     float bgOrigin[2];
     uint32_t mode;
     uint32_t reserved[3];
+    float inner[4]; // blur second pass: the rectangle that is blurred fully (the quad drawn is this plus the feather)
 };
-static_assert(sizeof(OverlayRootConstants) == 12 * sizeof(uint32_t));
+static_assert(sizeof(OverlayRootConstants) == 16 * sizeof(uint32_t));
 
 DXGI_FORMAT overlayDxgiFormat(OverlayPixelFormat fmt) noexcept {
     return fmt == OverlayPixelFormat::Bgra8Premultiplied
@@ -70,6 +75,13 @@ void GpuOverlayCompositor::reset() {
     rootSig_.Reset();
     blendPso_.Reset();
     pqOpaquePso_.Reset();
+    blurPso_.Reset();
+    blurFeatherPso_.Reset();
+    blurRtvHeap_.Reset();
+    blurCopy_.Reset();
+    blurPass_.Reset();
+    blurW_ = blurH_ = 0;
+    blurFailed_ = false;
     visibleHeap_.Reset();
     descriptorIncrement_ = 0;
     stager_ = {};
@@ -113,7 +125,7 @@ bool GpuOverlayCompositor::ensurePipeline(ID3D12Device* device, DXGI_FORMAT outp
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     params[0].Constants.ShaderRegister = 0;
-    params[0].Constants.Num32BitValues = 12;
+    params[0].Constants.Num32BitValues = 16;
 
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -211,6 +223,223 @@ bool GpuOverlayCompositor::ensurePipeline(ID3D12Device* device, DXGI_FORMAT outp
         return false;
     }
     descriptorIncrement_ = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+
+    // The blur under the overlay is optional: without it the overlay still works and its owner draws a box instead.
+    {
+        std::vector<uint8_t> blurPs;
+        D3D12_DESCRIPTOR_HEAP_DESC rtvDesc{};
+        rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        rtvDesc.NumDescriptors = 1;
+        if (!pipeline::loadShaderBytes("OverlayBlur_ps.dxil", blurPs)) {
+            blurFailed_ = true;
+            log::warn("gpu-overlay", "OverlayBlur shader bytecode unavailable; no blur under overlays");
+        } else if (FAILED(device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&blurRtvHeap_)))) {
+            blurFailed_ = true;
+        } else {
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC blurDesc = psoDesc;
+            blurDesc.PS = { blurPs.data(), blurPs.size() };
+            blurDesc.BlendState.RenderTarget[0].BlendEnable = FALSE;
+            HRESULT blurHr = device->CreateGraphicsPipelineState(&blurDesc, IID_PPV_ARGS(&blurPso_));
+            if (SUCCEEDED(blurHr)) {
+                // the second pass fades the blurred picture in over the original at the rectangle's edge
+                auto& fade = blurDesc.BlendState.RenderTarget[0];
+                fade.BlendEnable = TRUE;
+                fade.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+                fade.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+                fade.BlendOp = D3D12_BLEND_OP_ADD;
+                fade.SrcBlendAlpha = D3D12_BLEND_ZERO;
+                fade.DestBlendAlpha = D3D12_BLEND_ONE;
+                fade.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+                fade.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
+                blurHr = device->CreateGraphicsPipelineState(&blurDesc, IID_PPV_ARGS(&blurFeatherPso_));
+            }
+            if (FAILED(blurHr)) {
+                blurPso_.Reset();
+                log::warn("gpu-overlay", std::format("blur PSO creation failed fmt={} hr=0x{:08X}", unsigned(outputFormat), unsigned(blurHr)));
+                blurRtvHeap_.Reset();
+                blurFailed_ = true;
+            }
+        }
+    }
+    return true;
+}
+
+bool GpuOverlayCompositor::ensureBlurTargets(uint32_t width, uint32_t height) {
+    if (blurCopy_ && blurPass_ && blurW_ >= width && blurH_ >= height) return true;
+    const uint32_t newW = std::max(width, blurW_), newH = std::max(height, blurH_);
+    auto make = [&](bool renderTarget) -> Microsoft::WRL::ComPtr<ID3D12Resource> {
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width = newW;
+        desc.Height = newH;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.Format = outputFormat_;
+        desc.SampleDesc.Count = 1;
+        desc.Flags = renderTarget ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE;
+        Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+        if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&resource))))
+            return nullptr;
+        return resource;
+    };
+    auto copy = make(false);
+    auto pass = make(true);
+    if (!copy || !pass) return false;
+    if (blurCopy_ && activeCommandSlot_ < slotStates_.size()) slotStates_[activeCommandSlot_].retired.push_back(std::move(blurCopy_));
+    if (blurPass_ && activeCommandSlot_ < slotStates_.size()) slotStates_[activeCommandSlot_].retired.push_back(std::move(blurPass_));
+    blurCopy_ = std::move(copy);
+    blurPass_ = std::move(pass);
+    blurW_ = newW;
+    blurH_ = newH;
+    device_->CreateRenderTargetView(blurPass_.Get(), nullptr, blurRtvHeap_->GetCPUDescriptorHandleForHeapStart());
+    return true;
+}
+
+bool GpuOverlayCompositor::drawBlur(ID3D12GraphicsCommandList* list, ID3D12Resource* targetResource,
+                                    D3D12_CPU_DESCRIPTOR_HANDLE rtv, unsigned bufferWidth, unsigned bufferHeight,
+                                    const std::vector<BlurJob>& jobs) {
+    if (jobs.empty()) return true;
+    if (!blurPso_ || !blurFeatherPso_ || blurFailed_ || !targetResource || !hasActiveSlot_) return false;
+    {
+        // The copy needs the same format family as the picture it is taken from.
+        const auto targetDesc = targetResource->GetDesc();
+        if (targetDesc.Format != outputFormat_ || targetDesc.SampleDesc.Count != 1 ||
+            targetDesc.Width < bufferWidth || targetDesc.Height < bufferHeight) {
+            log::warn("gpu-overlay", std::format("blur needs a plain {} target (got format {}); blur off",
+                                                 unsigned(outputFormat_), unsigned(targetDesc.Format)));
+            return false;
+        }
+    }
+    // The area copied is the union of the rectangles and the reach of the blur around it.
+    LONG left = LONG(bufferWidth), top = LONG(bufferHeight), right = 0, bottom = 0;
+    LONG margin = 0;
+    for (const auto& job : jobs) {
+        left = std::min(left, job.left);
+        top = std::min(top, job.top);
+        right = std::max(right, job.right);
+        bottom = std::max(bottom, job.bottom);
+        margin = std::max(margin, LONG(std::ceil(job.radius + blurFeatherPx(job.radius))) + 2);
+    }
+    left = std::max<LONG>(0, left - margin);
+    top = std::max<LONG>(0, top - margin);
+    right = std::min<LONG>(LONG(bufferWidth), right + margin);
+    bottom = std::min<LONG>(LONG(bufferHeight), bottom + margin);
+    if (right <= left || bottom <= top) return true;
+    const uint32_t width = uint32_t(right - left), height = uint32_t(bottom - top);
+    // (the target must be big enough: a smaller buffer than the overlay's canvas is clamped by the caller)
+    if (!ensureBlurTargets(width, height)) {
+        blurFailed_ = true;
+        log::warn("gpu-overlay", "blur scratch texture allocation failed; blur off");
+        return false;
+    }
+
+    const UINT slotBase = (activeCommandSlot_ % kDescriptorRingSlots) * kDescriptorsPerSlot;
+    const auto srvDesc = makeTexture2DSrvDesc(outputFormat_);
+    stager_.stageSrv(blurCopy_.Get(), &srvDesc, visibleHeap_.Get(), slotBase + 8u);
+    stager_.stageSrv(nullptr, &srvDesc, visibleHeap_.Get(), slotBase + 9u);
+    stager_.stageSrv(blurPass_.Get(), &srvDesc, visibleHeap_.Get(), slotBase + 10u);
+    stager_.stageSrv(nullptr, &srvDesc, visibleHeap_.Get(), slotBase + 11u);
+
+    // 1. a copy of the picture under the overlay
+    {
+        const D3D12_RESOURCE_BARRIER pre[2]{
+            makeTransition(targetResource, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE),
+            makeTransition(blurCopy_.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
+        };
+        list->ResourceBarrier(2, pre);
+        D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
+        src.pResource = targetResource;
+        src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        dst.pResource = blurCopy_.Get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        const D3D12_BOX box{ UINT(left), UINT(top), 0u, UINT(right), UINT(bottom), 1u };
+        list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
+        const D3D12_RESOURCE_BARRIER post[3]{
+            makeTransition(targetResource, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+            makeTransition(blurCopy_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+            makeTransition(blurPass_.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET),
+        };
+        list->ResourceBarrier(3, post);
+    }
+
+    ID3D12DescriptorHeap* heaps[] = { visibleHeap_.Get() };
+    list->SetDescriptorHeaps(1, heaps);
+    list->SetGraphicsRootSignature(rootSig_.Get());
+    list->SetPipelineState(blurPso_.Get());
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    auto table = [&](UINT slot) {
+        const D3D12_GPU_DESCRIPTOR_HANDLE handle{
+            visibleHeap_->GetGPUDescriptorHandleForHeapStart().ptr + size_t(slot) * descriptorIncrement_ };
+        list->SetGraphicsRootDescriptorTable(1, handle);
+    };
+    auto drawQuad = [&](float x, float y, float w, float h, float rtW, float rtH, float originX, float originY, uint32_t pass, float radius,
+                        float feather, const float* inner) {
+        OverlayRootConstants constants{};
+        constants.dstRect[0] = x; constants.dstRect[1] = y; constants.dstRect[2] = w; constants.dstRect[3] = h;
+        constants.rtSize[0] = rtW; constants.rtSize[1] = rtH;
+        constants.bgOrigin[0] = originX; constants.bgOrigin[1] = originY;
+        constants.mode = pass;
+        std::memcpy(&constants.reserved[0], &radius, sizeof(radius));
+        std::memcpy(&constants.reserved[1], &feather, sizeof(feather));
+        if (inner) std::memcpy(constants.inner, inner, sizeof(constants.inner));
+        list->SetGraphicsRoot32BitConstants(0, 16, &constants, 0);
+        list->DrawInstanced(6, 1, 0, 0);
+    };
+
+    // 2. horizontal pass into the second texture, over each rectangle and the rows the vertical pass will read
+    {
+        const auto passRtv = blurRtvHeap_->GetCPUDescriptorHandleForHeapStart();
+        list->OMSetRenderTargets(1, &passRtv, FALSE, nullptr);
+        const D3D12_VIEWPORT viewport{ 0.0f, 0.0f, float(blurW_), float(blurH_), 0.0f, 1.0f };
+        const D3D12_RECT scissor{ 0, 0, LONG(blurW_), LONG(blurH_) };
+        list->RSSetViewports(1, &viewport);
+        list->RSSetScissorRects(1, &scissor);
+        table(slotBase + 8u);
+        for (const auto& job : jobs) {
+            const LONG feather = LONG(std::ceil(blurFeatherPx(job.radius)));
+            const LONG reach = LONG(std::ceil(job.radius)) + 2 + feather;
+            const LONG x0 = std::max<LONG>(left, job.left - feather), x1 = std::min<LONG>(right, job.right + feather);
+            const LONG y0 = std::max<LONG>(top, job.top - reach), y1 = std::min<LONG>(bottom, job.bottom + reach);
+            if (x1 <= x0 || y1 <= y0) continue;
+            drawQuad(float(x0 - left), float(y0 - top), float(x1 - x0), float(y1 - y0),
+                     float(blurW_), float(blurH_), 0.0f, 0.0f, 4u, job.radius, 0.0f, nullptr);
+        }
+    }
+    {
+        const D3D12_RESOURCE_BARRIER between[1]{
+            makeTransition(blurPass_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+        };
+        list->ResourceBarrier(1, between);
+    }
+
+    // 3. vertical pass back onto the picture, replacing what is under each rectangle
+    {
+        list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+        const D3D12_VIEWPORT viewport{ 0.0f, 0.0f, float(bufferWidth), float(bufferHeight), 0.0f, 1.0f };
+        const D3D12_RECT scissor{ 0, 0, LONG(bufferWidth), LONG(bufferHeight) };
+        list->RSSetViewports(1, &viewport);
+        list->RSSetScissorRects(1, &scissor);
+        table(slotBase + 10u);
+        list->SetPipelineState(blurFeatherPso_.Get());
+        for (const auto& job : jobs) {
+            if (job.right <= job.left || job.bottom <= job.top) continue;
+            const float feather = blurFeatherPx(job.radius);
+            // the quad is the rectangle plus the feather (kept inside what was copied); the shader fades the blur out over the feather
+            const float x0 = std::max(float(left), float(job.left) - feather), x1 = std::min(float(right), float(job.right) + feather);
+            const float y0 = std::max(float(top), float(job.top) - feather), y1 = std::min(float(bottom), float(job.bottom) + feather);
+            const float inner[4]{ float(job.left), float(job.top), float(job.right - job.left), float(job.bottom - job.top) };
+            drawQuad(x0, y0, x1 - x0, y1 - y0, float(bufferWidth), float(bufferHeight), float(left), float(top), 5u, job.radius, feather, inner);
+        }
+    }
+    {
+        const D3D12_RESOURCE_BARRIER done[2]{
+            makeTransition(blurCopy_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
+            makeTransition(blurPass_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
+        };
+        list->ResourceBarrier(2, done);
+    }
     return true;
 }
 
@@ -407,6 +636,27 @@ void GpuOverlayCompositor::draw(ID3D12GraphicsCommandList* list, ID3D12Resource*
     }
     if (!anyActive) return;
 
+    // Blur under the overlay (live translation over its source): before the overlay is drawn, on the picture itself.
+    // Not on the XeSS UI-only surface (there is no picture under it).
+    if (!uiTarget && targetResource && !blurFailed_) {
+        std::vector<BlurJob> jobs;
+        for (UINT i = 0; i < kLayerCount; ++i) {
+            const GpuOverlayImage* img = inputs[i];
+            if (!draws[i].active || !img || img->blurRects.empty()) continue;
+            const float scaleX = float(bufferWidth) / float(img->canvasWidth);
+            const float scaleY = float(bufferHeight) / float(img->canvasHeight);
+            for (const auto& r : img->blurRects) {
+                if (!(r.w > 0 && r.h > 0 && r.radius > 0)) continue;
+                const LONG l = std::clamp<LONG>(LONG(std::floor(r.x * scaleX)), 0, LONG(bufferWidth));
+                const LONG t = std::clamp<LONG>(LONG(std::floor(r.y * scaleY)), 0, LONG(bufferHeight));
+                const LONG rr = std::clamp<LONG>(LONG(std::ceil((r.x + r.w) * scaleX)), l, LONG(bufferWidth));
+                const LONG b = std::clamp<LONG>(LONG(std::ceil((r.y + r.h) * scaleY)), t, LONG(bufferHeight));
+                if (rr > l && b > t) jobs.push_back({ l, t, rr, b, std::clamp(r.radius * 0.5f * (scaleX + scaleY), 1.0f, kBlurMaxRadiusPx) });
+            }
+        }
+        if (!jobs.empty() && !drawBlur(list, targetResource, rtv, bufferWidth, bufferHeight, jobs)) blurFailed_ = true;
+    }
+
     bool pqBgMode = (outputFormat == DXGI_FORMAT_R10G10B10A2_UNORM) &&
                     !uiTarget && (targetResource != nullptr) && (pqOpaquePso_ != nullptr);
     if (pqBgMode) {
@@ -509,7 +759,7 @@ void GpuOverlayCompositor::draw(ID3D12GraphicsCommandList* list, ID3D12Resource*
         constants.bgOrigin[0] = float(d.scLeft);
         constants.bgOrigin[1] = float(d.scTop);
         constants.mode = mode;
-        list->SetGraphicsRoot32BitConstants(0, 12, &constants, 0);
+        list->SetGraphicsRoot32BitConstants(0, 16, &constants, 0);
 
         const UINT tableSlot = slotBase + (uiTarget ? 4u : 0u) + i * 2u;
         const D3D12_GPU_DESCRIPTOR_HANDLE gpuHandle{

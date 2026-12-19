@@ -64,7 +64,7 @@ std::wstring signatureOf(const std::vector<SubtitleLine>& lines,const SubtitleVi
     // Everything that moves the picture on the canvas: without these a cached overlay would stay where the old view put it.
     signature+=std::format(L"/pv{}/{}/{}/{}/{}/{}/{}/{}",view.preview.mode,view.preview.displayAspect,view.preview.quarterTurns(),
         view.preview.adaptivePreservation,view.preview.adaptiveZoom,static_cast<int>(view.preview.upscaler),view.preview.rotationDegrees,view.preview.userQuarterTurns);
-    signature+=std::format(L"/ov{}/{}/{}",view.overlayBackground,view.overlayOpacity,view.overlayFontMode);
+    signature+=std::format(L"/ov{}/{}/{}/{}/{}",view.overlayBackground,view.overlayOpacity,view.overlayFontMode,view.overlayBlurStrength,view.overlayBlurAvailable?1:0);
     signature+=std::format(L"/live/{}/{}",view.liveX,view.liveY);
     return signature;
 }
@@ -91,6 +91,7 @@ struct Line {
     OverlayRect source;                  // the source text's box on the canvas
     float anchorX=0,anchorY=0;           // top-left of the text
     Gdiplus::RectF back;                 // the box behind the text (the text itself when there is none)
+    float blurRadius=0;                  // canvas pixels, for the blur under the box
 };
 } // namespace
 
@@ -179,6 +180,7 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
         unchanged = true;
         return true;
     }
+    blurRects_.clear();
     // The DIB is reused while the overlay size is unchanged; zoom/drag only
     // re-renders into it (a 4K DIB is ~33 MB, re-allocating or full-zeroing it
     // per subtitle tick stalls the GUI thread).
@@ -333,6 +335,7 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                     if (lineRect.valid()) sourceLinePx = std::min(lineRect.w, lineRect.h);
                 }
                 fontPixels = overlayFontPixels(view.overlayFontMode, fontPixels, sourceLinePx, 1, anchorPicture.h);
+                entry.blurRadius = std::max(2.0f, sourceLinePx * (0.3f + 0.012f * float(std::clamp(view.overlayBlurStrength, 0, 100))));
                 availableWidth = std::max(1.0f, std::min(std::max(anchorSource.w, fontPixels * 6.0f), anchorPicture.w * .95f)); // pinned at the source's top-left: as wide as the source, growing downwards
             }
             // Measure the complete cue without a height cap. A two-screen
@@ -528,11 +531,30 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
             float bgInflate = 0.0f;
             if (entry.anchored) {
                 if (view.overlayBackground != 0) {
-                    // Blur is not drawn yet: a mostly opaque box keeps the source unreadable instead.
-                    const int percent = std::clamp(view.overlayBackground == 1 ? std::max(view.overlayOpacity, 90) : view.overlayOpacity, 0, 100);
-                    SolidBrush back(Color::MakeARGB(byte(percent * 255 / 100), 0, 0, 0));
-                    graphics.FillRectangle(&back, entry.back);
+                    // Blur: the compositor blurs the picture under the box (a faint tint here keeps the text readable);
+                    // when it cannot, or for the black box, a box is drawn here (blur falls back to a mostly opaque one).
+                    const bool blur = view.overlayBackground == 1 && view.overlayBlurAvailable;
+                    const int percent = blur ? 0 : std::clamp(view.overlayBackground == 1 ? std::max(view.overlayOpacity, 90) : view.overlayOpacity, 0, 100);
+                    float feather = 0.0f;
+                    if (blur) {
+                        // the tint fades out over the same feather as the blur (compositor: blurFeatherPx), as nested layers
+                        feather = std::clamp(entry.blurRadius * 0.75f, 3.0f, 24.0f);
+                        // no hard-edged box at all: many very faint layers, so the darkening builds up smoothly from the
+                        // outside in (about 11% in the middle) and no edge can be seen
+                        constexpr int rings = 10;
+                        SolidBrush ring(Color::MakeARGB(3, 0, 0, 0));
+                        for (int k = rings; k >= 1; --k) {
+                            const float grow = feather * float(k) / float(rings);
+                            graphics.FillRectangle(&ring, RectF(entry.back.X - grow, entry.back.Y - grow, entry.back.Width + 2 * grow, entry.back.Height + 2 * grow));
+                        }
+                    }
+                    if (!blur) {
+                        SolidBrush back(Color::MakeARGB(byte(percent * 255 / 100), 0, 0, 0));
+                        graphics.FillRectangle(&back, entry.back);
+                    }
+                    if (blur) blurRects_.push_back({ entry.back.X, entry.back.Y, entry.back.Width, entry.back.Height, entry.blurRadius });
                     bgInflate = std::max(0.0f, std::max(entry.bounds.Y - entry.back.Y, entry.back.GetBottom() - entry.bounds.GetBottom()));
+                    if (blur) bgInflate += feather;
                 }
             } else if (!entry.gameSub && (view.background || style.background)) {
                 bgInflate = float(dipForDpi(effectiveDpi, 2));
@@ -621,6 +643,8 @@ void SubtitleRasterizer::rasterize(int width, int height, UINT dpi,
     outImage = engine::GpuOverlayMailbox::cropPremultiplied(
         cachedBits_, width, height, size_t(width) * 4u,
         engine::OverlayPixelFormat::Bgra8Premultiplied, false);
+    // The image was just made here and is not shared yet: the blur rectangles go with it.
+    if (outImage && !blurRects_.empty()) std::const_pointer_cast<engine::GpuOverlayImage>(outImage)->blurRects = blurRects_;
     // Tighten dirty rows to the exact non-transparent pixel band (also tightens libass frames).
     if (outImage) {
         lastDirtyTop_ = int(outImage->rectY);

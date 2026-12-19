@@ -819,6 +819,8 @@ bool VideoPresenter::presentImpl(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRi
         const bool failed=!overlayCompositorReady;
         if(frameOverlays.subtitles)overlays_->subtitles.failed.store(failed,std::memory_order_relaxed);
         if(frameOverlays.gameSubHud)overlays_->gameSubHud.failed.store(failed,std::memory_order_relaxed);
+        // Blur under an overlay (live translation): when it cannot be drawn the overlay's owner draws a box instead.
+        overlays_->subtitles.blurUnavailable.store(!overlayCompositor_.blurAvailable(),std::memory_order_relaxed);
     }
     const bool hasGpuOverlays=!frameOverlays.empty()&&overlayCompositorReady;
     const auto [renderW,renderH]=view.renderedSize(float(rc.right),float(rc.bottom),float(graph.workWidth()),float(graph.workHeight()));

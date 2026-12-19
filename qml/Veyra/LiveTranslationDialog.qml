@@ -71,7 +71,8 @@ DialogLayer {
         {id:"2",label:qsTr("覆盖在原文上"),disabled:!overlayAvailable}]
     readonly property var overlayBlockOptions: [{id:"6",label:"6"},{id:"16",label:"16"},{id:"32",label:"32"},{id:"0",label:qsTr("不限")}]
     readonly property var overlayFontOptions: [{id:"0",label:qsTr("与字号设置相同")},{id:"1",label:qsTr("跟随原文大小")}]
-    readonly property var overlayBackgroundOptions: [{id:"0",label:qsTr("仅文字")},{id:"2",label:qsTr("黑色底框")}]
+    readonly property int overlayBlurStrength: veyra.preferences.liveOverlayBlurStrength ?? 50
+    readonly property var overlayBackgroundOptions: [{id:"0",label:qsTr("仅文字")},{id:"1",label:qsTr("模糊")},{id:"2",label:qsTr("黑色底框")}]
     function setChannel(channel, value) {
         const rgb = [subtitleColor.r, subtitleColor.g, subtitleColor.b]
         rgb[channel] = Math.round(value) / 255
@@ -642,6 +643,19 @@ DialogLayer {
             }
         }
         VRow {
+            objectName: "live-overlay-blur-row"
+            visible: root.overlayChosen && root.overlayBackground === 1
+            label: qsTr("模糊强度")
+            value: root.overlayBlurStrength + "%"
+            VSlider {
+                objectName: "live-overlay-blur"
+                from: 10; to: 100; stepSize: 1
+                valueFromModel: true
+                value: root.overlayBlurStrength
+                onMoved: n => veyra.setPreference("liveOverlayBlurStrength", Math.round(n))
+            }
+        }
+        VRow {
             objectName: "live-overlay-opacity-row"
             visible: root.overlayChosen && root.overlayBackground === 2
             label: qsTr("底框不透明度")
@@ -716,6 +730,7 @@ DialogLayer {
                 veyra.setPreference("liveOverlayMaxBlocks", 32)
                 veyra.setPreference("liveOverlayHoldSeconds", 0.8)
                 veyra.setPreference("liveOverlayBackground", 0)
+                veyra.setPreference("liveOverlayBlurStrength", 50)
                 veyra.setPreference("liveOverlayBackgroundOpacity", 85)
             }
         }

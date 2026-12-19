@@ -302,8 +302,38 @@ int wmain(int argc,wchar_t** argv){
             const auto denser=std::vector<unsigned long>(pixels);
             ov.overlayOpacity=40;updateSubtitleOverlay(overlay,{line},ov);
             check(std::abs(int(pixels[size_t(py)*imageWidth+px]>>24)-102)<=3&&pixels!=denser,"overlay: the box opacity follows the setting");
-            ov.overlayBackground=1;ov.overlayOpacity=40;updateSubtitleOverlay(overlay,{line},ov);
-            check(std::abs(int(pixels[size_t(py)*imageWidth+px]>>24)-230)<=3,"overlay: blur falls back to a mostly opaque box until it is drawn");
+            ov.overlayBackground=1;ov.overlayOpacity=40;ov.overlayBlurAvailable=false;updateSubtitleOverlay(overlay,{line},ov);ov.overlayBlurAvailable=true;
+            check(std::abs(int(pixels[size_t(py)*imageWidth+px]>>24)-230)<=3,"overlay: blur falls back to a mostly opaque box when the compositor cannot blur");
+        }
+        // blur: no box in the image, the picture under the box is blurred by the compositor (blurRects), only a faint tint is drawn
+        {
+            SubtitleRasterizer raster;
+            std::shared_ptr<const veyra::engine::GpuOverlayImage> image;
+            bool same=false;
+            ov.overlayBackground=1;ov.overlayBlurAvailable=true;ov.overlayBlurStrength=50;
+            raster.rasterize(640,480,96,{line},ov,image,same);
+            const auto sourceRect=veyra::ui::overlayDisplayRect(ov.preview,{.30f,.50f,.70f,.60f},640,480,1920,1080);
+            check(image&&image->blurRects.size()==1,"overlay: blur asks the compositor for one rectangle per block");
+            if(image&&image->blurRects.size()==1){
+                const auto& r=image->blurRects[0];
+                check(r.x<=sourceRect.x+.5f&&r.y<=sourceRect.y+.5f&&r.x+r.w>=sourceRect.right()-.5f&&r.y+r.h>=sourceRect.bottom()-.5f,"overlay: the blurred rectangle covers the source box");
+                check(r.radius>=2.f&&r.radius<=sourceRect.h*2,"overlay: blur radius follows the source text height");
+                const size_t at=(size_t(int(sourceRect.bottom())-4-int(image->rectY))*image->rectW+size_t(int(sourceRect.right())-4-int(image->rectX)))*4;
+                check(image->rectW*image->rectH*4>at&&image->pixels[at+3]>12&&image->pixels[at+3]<60,"overlay: blur draws only a faint tint (no opaque box)");
+            }
+            auto stronger=ov;stronger.overlayBlurStrength=100;
+            std::shared_ptr<const veyra::engine::GpuOverlayImage> image2;
+            raster.rasterize(640,480,96,{line},stronger,image2,same);
+            check(image&&image2&&!image2->blurRects.empty()&&image2->blurRects[0].radius>image->blurRects[0].radius,"overlay: a higher blur strength reaches further");
+            auto fallback=ov;fallback.overlayBlurAvailable=false;
+            std::shared_ptr<const veyra::engine::GpuOverlayImage> image3;
+            raster.rasterize(640,480,96,{line},fallback,image3,same);
+            check(image3&&image3->blurRects.empty(),"overlay: with no blur available the compositor is asked for none");
+            if(image3){
+                const size_t at=(size_t(int(sourceRect.bottom())-4-int(image3->rectY))*image3->rectW+size_t(int(sourceRect.right())-4-int(image3->rectX)))*4;
+                check(image3->rectW*image3->rectH*4>at&&image3->pixels[at+3]>=225,"overlay: with no blur available a mostly opaque box takes its place");
+            }
+            ov.overlayBlurAvailable=true;
         }
         ov.overlayBackground=0;
         // font: follows the source height or the Font size
