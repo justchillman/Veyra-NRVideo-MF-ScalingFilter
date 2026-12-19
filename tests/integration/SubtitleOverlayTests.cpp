@@ -85,6 +85,29 @@ int wmain(int argc,wchar_t** argv){
     updateSubtitleOverlay(overlay,{live},view);
     check(pixels==withoutShadow,"zero shadow returns to the same native raster");
     {
+        // The outline option: white letters get an opaque black border of the chosen thickness; 0 draws none; the border grows with the thickness.
+        auto count=[&](auto pred){size_t n=0;for(auto px:pixels)if(pred(px))++n;return n;};
+        auto black=[](auto px){return (px>>24)>=250&&(px&0xffffffu)==0;};
+        live.style.primary=0xffffffffu;live.shadowOffset=0.0;
+        live.outlineThickness=0.0;
+        updateSubtitleOverlay(overlay,{live},view);
+        const size_t none=count(black);
+        live.outlineThickness=2.0;
+        updateSubtitleOverlay(overlay,{live},view);
+        const size_t thin=count(black);
+        live.outlineThickness=5.0;
+        updateSubtitleOverlay(overlay,{live},view);
+        const size_t thick=count(black);
+        std::cout<<"outline: opaque black pixels 0 px="<<none<<" 2 px="<<thin<<" 5 px="<<thick<<'\n';
+        check(none==0,"outline 0: no black border");
+        check(thin>200&&thick>thin*1.5,"an outline adds an opaque black border that grows with its thickness");
+        check(count([](auto px){return (px>>24)>=250&&(px&0xffffffu)==0xffffffu;})>200,"the white letters are still there on top of the border");
+        live.outlineThickness.reset();
+        updateSubtitleOverlay(overlay,{live},view);
+        check(count(black)==0,"unset: the usual thin translucent border (not opaque black)");
+        live.style.primary=0xff32dafa;
+    }
+    {
         // The 16:9 picture occupies y=60..419 in our 640x480 overlay.
         SubtitleView gs; gs.gameSub=GameSubAppearance{2,GameSubPosition::BelowOfficial}; gs.liveX=.5; gs.liveY=1;
         gs.videoWidth=1920; gs.videoHeight=1080;

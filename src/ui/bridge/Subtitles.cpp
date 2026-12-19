@@ -465,6 +465,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
     const auto liveColor = QColor::fromString(i.prefString("liveSubtitleColor"));
     const uint32_t liveRgb = liveColor.isValid() ? liveColor.rgb() & 0x00ffffffu : 0x00ffffffu;
     const int liveShadow = i.prefInt("liveSubtitleShadow", -1);
+    const int liveOutline = i.prefInt("liveSubtitleOutline", -1); // -1: the usual thin border; 0..8: an opaque black one of this thickness
     const int liveLines = i.prefInt("liveSubtitleLines", 0);
     // Overlay on source: each translation is drawn over the box its source text was read from
     // (the rasterizer maps it with the current view, so fullscreen, zoom, pan and rotation keep it in place).
@@ -483,6 +484,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
             line.style.primary = (0xffu << 24) | liveRgb;
             line.scaleOverride = liveScale;
             if (liveShadow >= 0) line.shadowOffset = std::min(liveShadow, 8);
+            if (liveOutline >= 0) line.outlineThickness = std::min(liveOutline, 8);
             line.maximumLines = 0; // the translation covers its whole source: no line limit here
             line.anchor = SubtitleAnchor{c.box.left(), c.box.top(), c.box.right(), c.box.bottom(), c.lines, c.lineHeight};
             draw.push_back(std::move(line));
@@ -518,6 +520,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
             line.style.primary = (alpha << 24) | liveRgb;
             line.scaleOverride = liveScale * scale;
             if (liveShadow >= 0) line.shadowOffset = std::min(liveShadow, 8);
+            if (liveOutline >= 0) line.outlineThickness = std::min(liveOutline, 8);
             line.maximumLines = lines;
             draw.push_back(std::move(line));
         };

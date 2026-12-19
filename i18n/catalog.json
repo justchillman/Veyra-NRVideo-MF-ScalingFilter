@@ -57473,6 +57473,34 @@
    "tr": "Kaynak metin hareket ettiğinde (koşan bir karakterin üstündeki konuşma balonu), çeviri bir sonraki okumayı beklemeden kareden kareye onu izler. Biraz CPU tasarrufu için kapatın."
   },
   {
+   "zh": "文字描边（黑边）",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "文字描邊（黑邊）",
+   "en": "Text outline (black border)",
+   "ja": "文字の縁取り（黒）",
+   "ko": "글자 외곽선(검은 테두리)",
+   "es": "Contorno del texto (borde negro)",
+   "fr": "Contour du texte (bordure noire)",
+   "de": "Textkontur (schwarzer Rand)",
+   "pt-BR": "Contorno do texto (borda preta)",
+   "ru": "Контур текста (чёрная обводка)",
+   "tr": "Metin dış çizgisi (siyah kenar)"
+  },
+  {
+   "zh": "在文字周围加一圈黑色描边：白色译文落在浅色背景上时更清晰。0 为无描边。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "在文字周圍加一圈黑色描邊：白色譯文落在淺色背景上時更清晰。0 為無描邊。",
+   "en": "Adds a black border around the letters so white translations stay readable on light backgrounds. 0 means no border.",
+   "ja": "文字の周りに黒い縁取りを付け、明るい背景でも白い翻訳が読みやすくなります。0 で縁取りなし。",
+   "ko": "글자 둘레에 검은 테두리를 넣어 밝은 배경에서도 흰색 번역이 잘 보입니다. 0은 테두리 없음.",
+   "es": "Añade un borde negro alrededor de las letras para que la traducción blanca se lea sobre fondos claros. 0 es sin borde.",
+   "fr": "Ajoute une bordure noire autour des lettres pour que la traduction blanche reste lisible sur fond clair. 0 : aucune bordure.",
+   "de": "Fügt den Buchstaben einen schwarzen Rand hinzu, damit weiße Übersetzungen auf hellem Hintergrund lesbar bleiben. 0 bedeutet kein Rand.",
+   "pt-BR": "Adiciona uma borda preta ao redor das letras para a tradução branca ficar legível em fundos claros. 0 é sem borda.",
+   "ru": "Добавляет чёрную обводку вокруг букв, чтобы белый перевод читался на светлом фоне. 0 — без обводки.",
+   "tr": "Beyaz çevirinin açık arka planda okunması için harflerin çevresine siyah kenar ekler. 0 kenarsız demektir."
+  },
+  {
    "zh": "按住隐藏实时翻译",
    "src": "qml/SettingsPage.qml",
    "zh-TW": "按住隱藏即時翻譯",

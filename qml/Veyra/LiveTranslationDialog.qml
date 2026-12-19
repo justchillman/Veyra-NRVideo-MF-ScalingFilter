@@ -51,6 +51,8 @@ DialogLayer {
     readonly property color subtitleColor: veyra.preferences.liveSubtitleColor || "#ffffff"
     readonly property real subtitleShadow: (veyra.preferences.liveSubtitleShadow ?? -1) >= 0
         ? veyra.preferences.liveSubtitleShadow : ((veyra.preferences.subtitleOutline ?? 2) > 0 ? 1.8 : 0)
+    // -1: the usual thin border
+    readonly property real subtitleOutline: (veyra.preferences.liveSubtitleOutline ?? -1) >= 0 ? veyra.preferences.liveSubtitleOutline : 1
     readonly property int subtitleLines: Math.min(3, Math.max(1,
         veyra.preferences.liveSubtitleLines || (veyra.preferences.subtitleLines ?? 2)))
     property bool editingColor: false
@@ -780,6 +782,20 @@ DialogLayer {
             }
         }
         VRow {
+            objectName: "live-subtitle-outline-row"
+            label: qsTr("文字描边（黑边）")
+            hintBelow: true
+            hint: qsTr("在文字周围加一圈黑色描边：白色译文落在浅色背景上时更清晰。0 为无描边。")
+            value: root.subtitleOutline + " px"
+            VSlider {
+                objectName: "live-subtitle-outline"
+                from: 0; to: 8; stepSize: 1
+                value: root.subtitleOutline
+                valueFromModel: true
+                onMoved: value => veyra.setPreference("liveSubtitleOutline", Math.round(value))
+            }
+        }
+        VRow {
             objectName: "live-subtitle-lines-row"
             visible: !root.overlayChosen
             label: qsTr("译文行数上限")
@@ -801,6 +817,7 @@ DialogLayer {
                 veyra.setPreference("liveSubtitleSize", 0)
                 veyra.setPreference("liveSubtitleColor", "#ffffff")
                 veyra.setPreference("liveSubtitleShadow", -1)
+                veyra.setPreference("liveSubtitleOutline", -1)
                 veyra.setPreference("liveSubtitleLines", 0)
                 veyra.setPreference("liveOverlayFontMode", 0)
                 veyra.setPreference("liveOverlayMaxBlocks", 32)

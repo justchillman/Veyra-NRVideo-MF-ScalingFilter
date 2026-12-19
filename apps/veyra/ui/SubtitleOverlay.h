@@ -44,6 +44,8 @@ struct SubtitleLine {
     int maximumLines=0;                // Live captions may ellipsize to this many lines.
     std::optional<double> scaleOverride;
     std::optional<double> shadowOffset; // logical pixels. 0 explicitly disables the shadow.
+    // Live captions: an opaque black border of this thickness (logical pixels, as seen outside the letters). 0 none; unset: the usual thin one.
+    std::optional<double> outlineThickness;
     std::optional<SubtitleAnchor> anchor; // live translation over its source text
 };
 struct SubtitleView {

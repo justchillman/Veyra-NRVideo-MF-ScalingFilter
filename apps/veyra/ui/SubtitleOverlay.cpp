@@ -51,6 +51,7 @@ std::wstring signatureOf(const std::vector<SubtitleLine>& lines,const SubtitleVi
         signature+=std::format(L"{}:{}:{}:{}:{}:{}:{}|",reinterpret_cast<uintptr_t>(line.bitmap.get()),
             reinterpret_cast<uintptr_t>(line.ass.get()),line.posX,line.posY,line.maximumLines,
             line.scaleOverride.value_or(-1),line.shadowOffset.value_or(-1));
+        signature+=std::format(L"O{}|",line.outlineThickness.value_or(-1));
         if(line.anchor)signature+=std::format(L"A{}:{}:{}:{}:{}:{}|",line.anchor->u0,line.anchor->v0,line.anchor->u1,line.anchor->v1,line.anchor->lines,line.anchor->lineHeight);
         signature+=line.liveCaption?L"L":L"T";
         if(line.gameSubSource!=GameSubSource::Unknown) signature+=std::format(L"S{}",static_cast<int>(line.gameSubSource));
@@ -82,6 +83,7 @@ struct Line {
     Gdiplus::RectF bounds{};
     engine::SubtitleStyle style;
     double shadowOffset=0;
+    std::optional<double> outlineThickness;
     float heightScale=1.0f;
     bool gameSub=false;
     bool liveGroup=false;
@@ -299,6 +301,7 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
             entry.path = std::make_unique<Gdiplus::GraphicsPath>();
             entry.liveGroup = line.liveCaption && view.liveX >= 0 && view.liveY >= 0;
             entry.style = line.style;
+            entry.outlineThickness = line.outlineThickness;
             entry.shadowOffset = line.shadowOffset.value_or(line.style.shadow > 0 ? line.style.shadow : (view.outline ? 1.8 : 0.0));
             if (line.alignOverride >= 1 && line.alignOverride <= 9) entry.style.alignment = line.alignOverride;
             if (entry.style.alignment < 1 || entry.style.alignment > 9) entry.style.alignment = 2;
@@ -580,7 +583,15 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                 graphics.FillPath(&shadowBrush, &shadowPath);
             }
             float outlineWidth = 0.0f;
-            if (entry.gameSub || view.outline) {
+            if (entry.outlineThickness && !entry.gameSub) {
+                // chosen by the user: opaque black, `thickness` px outside the letters (the pen is centred on the edge, half is under the letters)
+                outlineWidth = float(dipForDpi(effectiveDpi, *entry.outlineThickness)) * 2.0f * entry.heightScale;
+                if (outlineWidth > 0.4f) {
+                    Pen outline(Color(255, 0, 0, 0), outlineWidth);
+                    outline.SetLineJoin(LineJoinRound);
+                    graphics.DrawPath(&outline, entry.path.get());
+                } else outlineWidth = 0.0f;
+            } else if (entry.gameSub || view.outline) {
                 outlineWidth = entry.gameSub ? std::max(1.f, gameBand.fontPx * .09f) : float(dipForDpi(effectiveDpi, style.outlineWidth > 0 ? style.outlineWidth : 2.4)) * entry.heightScale;
                 Pen outline(Color::MakeARGB(byte((style.outline >> 24) & 0xFF), byte((style.outline >> 16) & 0xFF), byte((style.outline >> 8) & 0xFF), byte(style.outline & 0xFF)),
                             outlineWidth);
