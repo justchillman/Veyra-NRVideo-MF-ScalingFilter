@@ -109,6 +109,8 @@ D3D12_RESOURCE_BARRIER transition(ID3D12Resource* r, D3D12_RESOURCE_STATES a, D3
     return x;
 }
 
+bool gStripes = false; // smudge scene: the picture just below the rectangle has fine vertical stripes (an ornamental panel edge)
+
 // Draws the overlay over a checker picture; returns the picture read back (kW x kH, tightly packed).
 std::vector<uint8_t> render(Gpu& gpu, GpuOverlayCompositor& compositor, DXGI_FORMAT format,
                             const GpuOverlayCompositor::FrameOverlays& overlays, uint32_t slot, bool& drawn, bool smudgeScene = false) {
@@ -138,7 +140,7 @@ std::vector<uint8_t> render(Gpu& gpu, GpuOverlayCompositor& compositor, DXGI_FOR
             // smudge scene: flat 0.3 everywhere except one-pixel noise inside the rectangle that is to be smudged away
             const bool inside = x >= 32 && x < 96 && y >= 24 && y < 72;
             const float noise = ((x + y) & 1u) ? 1.0f : 0.0f;
-            putPixel(static_cast<uint8_t*>(mapped) + size_t(y) * pitch + x * bpp, format, smudgeScene ? (inside ? noise : 0.3f) : noise);
+            putPixel(static_cast<uint8_t*>(mapped) + size_t(y) * pitch + x * bpp, format, smudgeScene ? (inside ? noise : (gStripes && y >= 72 && y < 90 ? (((x / 2) & 1u) ? 0.1f : 0.6f) : 0.3f)) : noise);
         }
     upload->Unmap(0, nullptr);
 
@@ -246,6 +248,20 @@ int main() {
         check(drawn && worst < 0.03f, name + ": smudge fills the rectangle with the colour around it (largest difference " + std::to_string(worst) + ")");
         check(std::abs(at(reference, 50, 40, 1) - around) > 0.2f || std::abs(at(reference, 51, 40, 1) - around) > 0.2f, name + ": (the scene does have noise under the rectangle)");
         check(redDrawn(filled, 61, 41), name + ": the overlay is drawn over the smudge");
+        {
+            // a striped panel edge just below the rectangle must not be dragged into it as streaks: along the bottom rows the fill is smooth.
+            // (stripes of 2 px against a 5 px cell here: the mean of nine samples still differs a little between places; it was 0.09 when the edge was sampled
+            // at each pixel's own column, and a real panel edge has cells of 100+ px)
+            gStripes = true;
+            auto stripedFill = render(gpu, compositor, format, smudged, 2, drawn, true);
+            gStripes = false;
+            float lo = 9, hi = -9;
+            for (uint32_t x = 36; x < 92; ++x) {
+                const float v = at(stripedFill, x, 66, 1);
+                lo = std::min(lo, v); hi = std::max(hi, v);
+            }
+            check(drawn && hi - lo < 0.065f, name + ": stripes below the rectangle do not streak into the smudge (spread along the bottom rows " + std::to_string(hi - lo) + ")");
+        }
         // the edge melts into the picture: just outside the rectangle the blur is only partly there
         float partly = 0.0f;
         for (uint32_t y = 40; y < 56; ++y) partly = std::max(partly, std::abs(at(with, 30, y, 1) - at(without, 30, y, 1)));
