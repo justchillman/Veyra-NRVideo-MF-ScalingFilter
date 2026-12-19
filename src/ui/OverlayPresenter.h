@@ -44,7 +44,7 @@ public:
         uint32_t missedReads = 0;
         int64_t unseenMs = 0;
         // A block that was moving (followed frame by frame) and is not found any more: ms it has been missing, else -1.
-        // It is taken down after movingHoldMs without waiting for the OCR to miss it (a bubble over a character who walked away
+        // It is taken down at once (movingHoldMs, 0 in the app) without waiting for the OCR to miss it (a bubble over a character who walked away
         // or left the picture), whereas a block that stood still (a dialogue box) keeps the OCR debounce and holdMs.
         int64_t movingLostMs = -1;
     };
@@ -58,7 +58,7 @@ public:
     };
 
     // The blocks the screen text reader follows now. True when what is visible changed.
-    bool sync(const std::vector<Source>& sources, int64_t holdMs, size_t maxBlocks = defaultMaxBlocks, int64_t movingHoldMs = 200) {
+    bool sync(const std::vector<Source>& sources, int64_t holdMs, size_t maxBlocks = defaultMaxBlocks, int64_t movingHoldMs = 0) {
         const auto before = visible();
         holdMs = std::clamp<int64_t>(holdMs, 0, 5000);
         movingHoldMs = std::clamp<int64_t>(movingHoldMs, 0, 5000);

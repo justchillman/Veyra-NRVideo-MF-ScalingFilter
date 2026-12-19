@@ -675,21 +675,6 @@ DialogLayer {
             }
         }
         VRow {
-            objectName: "live-overlay-moving-hold-row"
-            visible: root.overlayChosen && (veyra.preferences.liveOverlayFollow ?? true)
-            label: qsTr("移动文字消失后保留译文")
-            hintBelow: true
-            hint: qsTr("头顶的对话气泡随角色移动时，一旦跟丢（角色走远、镜头转开、气泡关闭），译文在此时间后消失。静止的对话框仍用上面的时间。")
-            value: Number(veyra.preferences.liveOverlayMovingHoldSeconds ?? 0.2).toFixed(1) + " s"
-            VSlider {
-                objectName: "live-overlay-moving-hold"
-                from: 0; to: 2; stepSize: 0.1
-                valueFromModel: true
-                value: veyra.preferences.liveOverlayMovingHoldSeconds ?? 0.2
-                onMoved: n => veyra.setPreference("liveOverlayMovingHoldSeconds", Math.round(n * 10) / 10)
-            }
-        }
-        VRow {
             objectName: "live-overlay-background-row"
             visible: root.overlayChosen
             label: qsTr("译文背景")
@@ -788,7 +773,6 @@ DialogLayer {
                 veyra.setPreference("liveOverlayMaxBlocks", 32)
                 veyra.setPreference("liveOverlayHoldSeconds", 0.8)
                 veyra.setPreference("liveOverlayFollow", true)
-                veyra.setPreference("liveOverlayMovingHoldSeconds", 0.2)
                 veyra.setPreference("liveOverlayBackground", 0)
                 veyra.setPreference("liveOverlayBlurStrength", 50)
                 veyra.setPreference("liveOverlayBackgroundOpacity", 85)

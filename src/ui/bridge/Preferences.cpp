@@ -479,7 +479,7 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
         const QString id = value.toString();
         if (id.size() > 512) return false;
         stored = id;
-    } else if (key == QLatin1String("liveOverlayHoldSeconds") || key == QLatin1String("liveOverlayMovingHoldSeconds")) {
+    } else if (key == QLatin1String("liveOverlayHoldSeconds")) {
         // Live translation overlay: seconds a translation stays after its source text left the screen (0-5, steps of 0.1).
         bool ok = false; const double v = value.toDouble(&ok);
         if (!ok || !std::isfinite(v) || v < 0.0 || v > 5.0) return false;

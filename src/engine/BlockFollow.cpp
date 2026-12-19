@@ -310,7 +310,8 @@ std::vector<Follower::Placed> Follower::placed(int64_t nowMs){
         p.id=t.id;
         p.box={t.pubX,t.pubY,t.pubX+t.boxW,t.pubY+t.boxH};
         p.moving=moving;
-        p.lostForMs=t.lost>0?std::max<int64_t>(1,nowMs-t.lostSinceMs):0;
+        // two pictures in a row without it (one noisy picture does not take a translation down)
+        p.lostForMs=t.lost>=2?std::max<int64_t>(1,nowMs-t.lostSinceMs):0;
         p.recentlyMoving=t.lastMovingMs>0&&nowMs-t.lastMovingMs<=recentlyMovingMs;
         // not found for a while, or no picture has reached it for a while (its window is off the picture, the copies stopped)
         p.lost=t.lost>=kLostFrames||nowMs-t.lastGoodMs>kStaleMs;

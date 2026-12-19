@@ -129,8 +129,8 @@ public:
     // caption is the usual one (the preference is not changed).
     bool overlayActive() const;
     // maxBlocks: blocks translated at once (0: no limit)
-    // movingHoldMs: how long a moving block (a bubble over a running character) stays after it is no longer found.
-    void setOverlay(bool requested, int holdMs, int maxBlocks = 32, int movingHoldMs = 200);
+    // A moving block (a bubble over a running character) that is no longer found goes at once; holdMs only applies to blocks that stood still.
+    void setOverlay(bool requested, int holdMs, int maxBlocks = 32);
     int overlayMaxBlocks() const { return overlayMaxBlocks_; }
     void acceptScreenBlocks(const std::vector<ScreenBlockInput>& blocks);
     std::vector<OverlayCaption> overlayCaptions() const;
@@ -252,7 +252,7 @@ private:
     CaptionPresenter<DisplayCaption> screenPresenter_;
     OverlayPresenter<QString> overlay_;
     bool overlayRequested_ = false;
-    int overlayHoldMs_ = 800, overlayMovingHoldMs_ = 200, overlayMaxBlocks_ = 32;
+    int overlayHoldMs_ = 800, overlayMaxBlocks_ = 32;
     qint64 overlayRetryAt_ = 0, overlayFailureResetAt_ = 0;
     int provider_ = Local;
     int recognitionSource_ = VeyraAudio, recognitionModel_ = asr::Parakeet, recognitionThreads_ = 0;
