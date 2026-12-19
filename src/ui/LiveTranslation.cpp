@@ -573,6 +573,7 @@ void LiveTranslation::acceptScreenBlocks(const std::vector<ScreenBlockInput>& bl
         s.missedReads = b.missedReads;
         s.unseenMs = b.unseenMs;
         s.movingLostMs = b.movingLostMs;
+        s.recentlyMoving = b.recentlyMoving;
         sources.push_back(std::move(s));
     }
     bool changed = overlay_.sync(sources, overlayHoldMs_, size_t(overlayMaxBlocks_));

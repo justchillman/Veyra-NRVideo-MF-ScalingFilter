@@ -47,6 +47,9 @@ public:
         // It is taken down at once (movingHoldMs, 0 in the app) without waiting for the OCR to miss it (a bubble over a character who walked away
         // or left the picture), whereas a block that stood still (a dialogue box) keeps the OCR debounce and holdMs.
         int64_t movingLostMs = -1;
+        // It moved a moment ago: the first OCR read that does not find it takes it down (no debounce, no hold, nothing waits for
+        // other blocks to be seen). A block that stood still keeps the debounce and the hold.
+        bool recentlyMoving = false;
     };
     struct Item {
         uint64_t id = 0;
@@ -81,7 +84,7 @@ public:
             e.lineH = s.lineH;
             // Once a block was taken down it stays down until it is seen again: new blocks appearing (a new scene after a
             // dialogue closed) must not lift the longer wait for blocks that are missing and bring the old translation back.
-            const bool movingGone = s.movingLostMs >= 0 && s.movingLostMs >= movingHoldMs;
+            const bool movingGone = (s.movingLostMs >= 0 && s.movingLostMs >= movingHoldMs) || (s.recentlyMoving && s.missedReads >= 1);
             e.gone = movingGone || (s.missedReads != 0 && (wasGone || (s.missedReads >= needMissed && s.unseenMs >= holdMs)));
             e.missed = s.missedReads;
             next.push_back(std::move(e));

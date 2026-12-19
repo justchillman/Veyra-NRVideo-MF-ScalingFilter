@@ -42,6 +42,23 @@ void movingBlocksGoAtOnce() {
     q.sync({lost(1, -1)}, 800, 32, 0);
     q.ready(1, "Hello", "Bonjour");
     check(q.sync({lost(1, 1)}, 800, 32, 0) && q.visible().empty(), "a moving time of 0 takes it down as soon as it is missing");
+    // the case from a real test: a bubble that ran and vanished while another block is still seen. It must not wait for five OCR misses.
+    auto ran = [](uint64_t id, uint32_t missed, bool moved) {
+        Source s = src(id, "Hello", .2f + .4f * float(id - 1), .2f, .5f + .4f * float(id - 1), .25f, missed, missed ? 600 : 0);
+        s.recentlyMoving = moved;
+        return s;
+    };
+    Presenter m;
+    m.sync({ran(1, 0, true), ran(2, 0, false)}, 200, 32, 0);
+    m.ready(1, "Hello", "Bonjour");
+    m.ready(2, "Hello", "Salut");
+    check(m.sync({ran(1, 1, true), ran(2, 0, false)}, 200, 32, 0) && m.visible().size() == 1 && m.visible()[0].id == 2,
+          "a moving block is taken down by the first OCR read that misses it, though another block is seen");
+    Presenter n;
+    n.sync({ran(1, 0, false), ran(2, 0, false)}, 200, 32, 0);
+    n.ready(1, "Hello", "Bonjour");
+    n.ready(2, "Hello", "Salut");
+    check(!n.sync({ran(1, 1, false), ran(2, 0, false)}, 200, 32, 0) && n.visible().size() == 2, "a block that stood still still waits (other blocks are seen)");
     Presenter r; // a standing dialogue box: only the OCR debounce and the hold apply
     r.sync({lost(1, -1)}, 800, 32, 200);
     r.ready(1, "Hello", "Bonjour");

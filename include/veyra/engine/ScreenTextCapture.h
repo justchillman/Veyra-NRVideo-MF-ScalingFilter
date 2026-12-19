@@ -45,6 +45,7 @@ struct ScreenTextBlock {
     // Overlay on source: a block that was moving and is no longer found where it went (the character walked off, the camera turned,
     // the bubble closed): how long it has been missing (ms); -1 when it is found, or was standing still.
     int64_t movingLostMs=-1;
+    bool recentlyMoving=false; // it moved within the last couple of seconds (found or not): a bubble over a character, not a box standing still
     bool followed=false;    // the box is where the block was found in the latest pictures, not where the last read put it
 };
 
