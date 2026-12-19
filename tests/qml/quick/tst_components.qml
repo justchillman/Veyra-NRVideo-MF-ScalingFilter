@@ -310,6 +310,22 @@ Item {
             verify(dialog.x + dialog.width >= 79 && dialog.y >= 0, "nor out of the other side")
         }
 
+        // Closing the dialog (the host closes it, and its loader destroys it) takes the outline off the picture again.
+        function test_liveTranslationRegionPreviewGoesWithTheDialog() {
+            const host = createTemporaryObject(liveTranslationFixture, root)
+            verify(host !== null)
+            const dialog = findChild(host, "live-translation-dialog")
+            tryCompare(dialog, "shown", true)
+            const translation = dialog.translation
+            tryCompare(translation, "regionPreview", true)
+            host.dialog = ""
+            tryCompare(translation, "regionPreview", false)
+            host.dialog = "translation"
+            tryCompare(translation, "regionPreview", true)
+            host.destroy()
+            tryCompare(translation, "regionPreview", false)
+        }
+
         // Translation position "Overlay on source": offered with the on-screen text source (any Area to read);
         // the saved choice is never overwritten, and an unusable choice says so and is drawn as Auto.
         function test_liveOverlayPositionNeedsScreenTextSource() {

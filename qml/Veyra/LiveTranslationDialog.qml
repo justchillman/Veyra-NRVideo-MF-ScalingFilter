@@ -29,7 +29,11 @@ DialogLayer {
     readonly property bool screenSource: source === 2
     readonly property int region: translation ? translation.screenRegion : 0
     // The area to read is outlined on the picture while this dialog is open (Area to read other than Whole picture).
-    Binding { target: root.translation; property: "regionPreview"; value: root.shown; when: root.translation !== null }
+    // Set by hand, not with a Binding: the dialog is created and destroyed by a Loader, and a destroyed Binding left the outline on the picture.
+    function syncRegionPreview(on) { if (root.translation) root.translation.regionPreview = on }
+    onShownChanged: syncRegionPreview(shown)
+    Component.onCompleted: syncRegionPreview(shown)
+    Component.onDestruction: syncRegionPreview(false)
     readonly property rect customRegion: translation ? translation.customRegion : Qt.rect(0.08, 0.70, 0.84, 0.27)
 
     readonly property bool useVeyraAudio: translation !== null && translation.recognitionSource === 0
