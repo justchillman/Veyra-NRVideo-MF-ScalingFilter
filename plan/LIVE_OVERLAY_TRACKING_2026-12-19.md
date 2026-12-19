@@ -69,3 +69,13 @@ OCR thread (เดิม)                       Follower thread (ใหม่)  
 - **med (แก้แล้ว)**: epoch เปลี่ยนแล้ว follower ทิ้ง seed ของ generation ใหม่ → ทิ้งเฉพาะ generation เก่า + ปลุก follower ใน `start/sessionEnded`
 - **med (แก้แล้ว)**: บล็อกที่หลุด/ไม่มีภาพถึงนาน (> 15 เฟรม หรือ > 1.5 s) ไม่ถูกรายงานเป็น `followed` อีก (ใช้กล่องของรอบ OCR แทน)
 - **low (แก้แล้ว)**: ล้าง `followBoxes` ตอน `start/stop/sessionEnded`; destructor คืนก่อนเมื่อ follower ค้าง (ไม่แตะ buffer ที่ยังใช้อยู่)
+
+## 7. ซับหายทันทีเมื่อข้อความที่เคลื่อนที่หายไป (จากผลทดสอบจริงของผู้ใช้)
+
+ปัญหา: bubble ที่กำลังเคลื่อนที่หายไป (NPC เดินห่าง/หยุด/หันกล้องหนี) แต่ซับค้างนานกว่าค่า "Keep translation" (0.2 s) เพราะเดิมการซ่อนอาศัย OCR พลาดอ่านติดกัน 2–5 รอบ (~3 s เมื่อมีบล็อกอื่นบนจอ)
+- Follower รู้ทันทีเมื่อหา template ไม่เจอ: `Placed.lostForMs` (เวลานับจากเฟรมแรกที่ไม่เจอ) + `recentlyMoving` (ขยับเร็ว ≥ 40 px/s ภายใน 2.5 s)
+- บล็อกที่ "เพิ่งเคลื่อนที่แล้วหาไม่เจอ" ส่ง `movingLostMs` ไปที่ `OverlayPresenter` → ซ่อนเมื่อเกินค่าใหม่ **`liveOverlayMovingHoldSeconds`** (0–2 s, ค่าเริ่ม 0.2 s; สไลเดอร์ "Keep translation after moving text disappears") โดยไม่รอ OCR
+- dialog ที่ยืนนิ่ง (ไม่เคยเคลื่อนที่) ใช้กติกาเดิมทุกอย่าง: debounce ของ OCR + "Keep translation after source disappears"
+- คำแปลที่มาช้าหลังบล็อกหายถูกทิ้ง; ถ้า OCR/follower เจอบล็อกอีกครั้งจะกลับมาเอง
+- ทดสอบ: presenter (ซ่อน/คืน/ค้าง 0/บล็อกนิ่งไม่โดน), follower (นับเวลาที่หาย, ไม่นับเป็น moving ถ้านิ่ง), end-to-end D3D12+OCR: bubble ที่กำลังวิ่งแล้วหายจากภาพ ถูกรายงานว่าหายใน ~0.02 s
+- ความเสี่ยง: ถ้า template หลุดชั่วคราวทั้งที่ bubble ยังอยู่ (motion blur/ฉากเปลี่ยนลายแรง) ซับจะหายแล้วกลับมาเมื่อ OCR อ่านรอบถัดไป (≤ ~0.6 s) — เพิ่มค่าสไลเดอร์ถ้ากะพริบ

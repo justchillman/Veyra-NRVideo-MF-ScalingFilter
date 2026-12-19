@@ -57473,6 +57473,34 @@
    "tr": "Kaynak metin hareket ettiğinde (koşan bir karakterin üstündeki konuşma balonu), çeviri bir sonraki okumayı beklemeden kareden kareye onu izler. Biraz CPU tasarrufu için kapatın."
   },
   {
+   "zh": "移动文字消失后保留译文",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "移動文字消失後保留譯文",
+   "en": "Keep translation after moving text disappears",
+   "ja": "動くテキストが消えた後も翻訳を残す",
+   "ko": "움직이는 텍스트가 사라진 뒤 번역 유지",
+   "es": "Mantener la traducción tras desaparecer el texto en movimiento",
+   "fr": "Garder la traduction après la disparition du texte mobile",
+   "de": "Übersetzung nach Verschwinden bewegten Texts beibehalten",
+   "pt-BR": "Manter a tradução depois que o texto em movimento some",
+   "ru": "Держать перевод после исчезновения движущегося текста",
+   "tr": "Hareket eden metin kaybolunca çeviriyi tut"
+  },
+  {
+   "zh": "头顶的对话气泡随角色移动时，一旦跟丢（角色走远、镜头转开、气泡关闭），译文在此时间后消失。静止的对话框仍用上面的时间。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "頭頂的對話氣泡隨角色移動時，一旦跟丟（角色走遠、鏡頭轉開、氣泡關閉），譯文在此時間後消失。靜止的對話框仍用上面的時間。",
+   "en": "When a speech bubble over a character moves and is lost (the character walks away, the camera turns, the bubble closes), the translation disappears after this time. A dialogue box that stands still uses the time above.",
+   "ja": "キャラクターの頭上の吹き出しが動いていて見失われた場合（キャラが遠ざかる、カメラが向きを変える、吹き出しが閉じる）、この時間の後に翻訳が消えます。静止した会話ボックスは上の時間を使います。",
+   "ko": "캐릭터 머리 위 말풍선이 움직이다가 사라지면(캐릭터가 멀어짐, 카메라 회전, 말풍선 닫힘) 이 시간 뒤에 번역이 사라집니다. 가만히 있는 대화 상자는 위의 시간을 따릅니다.",
+   "es": "Cuando un globo de diálogo sobre un personaje se mueve y se pierde (el personaje se aleja, la cámara gira, el globo se cierra), la traducción desaparece pasado este tiempo. Un cuadro de diálogo quieto usa el tiempo de arriba.",
+   "fr": "Quand une bulle au-dessus d'un personnage bouge puis est perdue (le personnage s'éloigne, la caméra tourne, la bulle se ferme), la traduction disparaît après ce délai. Une boîte de dialogue immobile utilise le délai ci-dessus.",
+   "de": "Bewegt sich eine Sprechblase über einer Figur und geht verloren (Figur entfernt sich, Kamera dreht, Blase schließt), verschwindet die Übersetzung nach dieser Zeit. Ein stehendes Dialogfeld nutzt die Zeit oben.",
+   "pt-BR": "Quando um balão sobre um personagem se move e é perdido (o personagem se afasta, a câmera gira, o balão fecha), a tradução some depois deste tempo. Uma caixa de diálogo parada usa o tempo acima.",
+   "ru": "Если облачко над персонажем двигалось и потеряно (персонаж ушёл, камера повернулась, облачко закрылось), перевод исчезает через это время. Неподвижное диалоговое окно использует время выше.",
+   "tr": "Bir karakterin üstündeki konuşma balonu hareket ederken kaybolursa (karakter uzaklaşır, kamera döner, balon kapanır) çeviri bu süreden sonra kaybolur. Duran bir diyalog kutusu yukarıdaki süreyi kullanır."
+  },
+  {
    "zh": "译文背景",
    "src": "qml/LiveTranslationDialog.qml",
    "zh-TW": "譯文背景",

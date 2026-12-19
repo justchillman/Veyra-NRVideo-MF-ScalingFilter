@@ -252,7 +252,7 @@ bool Follower::feed(const Window& window,const Gray& pixels,int64_t at){
     const int step=(t->acquire&&int64_t(pixels.w-t->tmpl.w+1)*int64_t(pixels.h-t->tmpl.h+1)>3000)?2:1;
     const Match m=correlateImpl(*t,pixels,step);
     const double need=t->acquire?minAcquireScore:minScore;
-    if(!m.ok||m.score<need){++t->lost;return false;}
+    if(!m.ok||m.score<need){if(t->lost==0)t->lostSinceMs=at;++t->lost;return false;}
     const double nx=double(window.x)+m.fx*factor_,ny=double(window.y)+m.fy*factor_;
     const double dt=double(at-t->tPos)/1000.0;
     // Speed: over the last ~200 ms (a game at 30 fps shows every picture twice: a single step is 0 or double)
@@ -268,6 +268,7 @@ bool Follower::feed(const Window& window,const Gray& pixels,int64_t at){
         if(t->acquire){t->vx=ix;t->vy=iy;}
         else{t->vx=0.5*t->vx+0.5*ix;t->vy=0.5*t->vy+0.5*iy;}
     }
+    if(std::hypot(t->vx,t->vy)>=moveThresholdPx)t->lastMovingMs=at;
     t->x=nx;t->y=ny;t->tPos=at;t->lost=0;t->acquire=false;t->lastGoodMs=at;
     t->hist.push_back({at,nx,ny});
     // The block's look changes as it moves (a see-through bubble over passing scenery, perspective): while it is found
@@ -309,6 +310,8 @@ std::vector<Follower::Placed> Follower::placed(int64_t nowMs){
         p.id=t.id;
         p.box={t.pubX,t.pubY,t.pubX+t.boxW,t.pubY+t.boxH};
         p.moving=moving;
+        p.lostForMs=t.lost>0?std::max<int64_t>(1,nowMs-t.lostSinceMs):0;
+        p.recentlyMoving=t.lastMovingMs>0&&nowMs-t.lastMovingMs<=recentlyMovingMs;
         // not found for a while, or no picture has reached it for a while (its window is off the picture, the copies stopped)
         p.lost=t.lost>=kLostFrames||nowMs-t.lastGoodMs>kStaleMs;
         out.push_back(p);

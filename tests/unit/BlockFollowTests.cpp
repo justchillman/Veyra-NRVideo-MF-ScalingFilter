@@ -221,6 +221,35 @@ void lostAndGone(){
     check(f.size()==0,"a block not in the latest read is forgotten");
 }
 
+void movingThenMissing(){
+    Follower f;f.setFrame(W,H);
+    Scene s;s.bx=1300;s.by=500;
+    f.seed(0,{seedFor(1,s,f.factor())},{});
+    int64_t t=16;
+    for(int i=0;i<40;++i,t+=16){s.bx=1300-400.0*double(t)/1000.0;step(f,s,t);}
+    auto p=f.placed(t);
+    check(p[0].recentlyMoving&&p[0].lostForMs==0,"a running bubble: recently moving, found");
+    s.bubble=false; // it walked out of sight
+    const int64_t gone=t;
+    for(int i=0;i<12;++i,t+=16)step(f,s,t);
+    p=f.placed(t);
+    check(p[0].lostForMs>=150&&p[0].lostForMs<=t-gone+16&&p[0].recentlyMoving,"missing time is counted from the first picture without it");
+    // a bubble that stood still is not "moving" when it goes
+    Follower g;g.setFrame(W,H);
+    Scene d;d.bx=700;d.by=800;
+    g.seed(0,{seedFor(1,d,g.factor())},{});
+    int64_t u=16;
+    for(int i=0;i<40;++i,u+=16)step(g,d,u);
+    d.bubble=false;
+    for(int i=0;i<12;++i,u+=16)step(g,d,u);
+    const auto q=g.placed(u);
+    check(q[0].lostForMs>0&&!q[0].recentlyMoving,"a standing bubble that goes is not a moving one");
+    // found again: the count restarts
+    d.bubble=true;
+    for(int i=0;i<30;++i,u+=16)step(g,d,u);
+    check(g.placed(u)[0].lostForMs==0,"found again: not missing");
+}
+
 void limitsAndReset(){
     Follower f;f.setFrame(W,H);
     Scene s;s.bx=800;s.by=500;
@@ -248,6 +277,7 @@ int main(){
     readsCorrectWithoutJumping();
     readsMovingBlockKeepsFollowing();
     lostAndGone();
+    movingThenMissing();
     limitsAndReset();
     std::printf("%s\n",failures?"FAILED":"OK");
     return failures?1:0;

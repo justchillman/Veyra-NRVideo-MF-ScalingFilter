@@ -42,6 +42,9 @@ struct ScreenTextBlock {
     float lineH=0;          // one line's height as a fraction of the picture's height
     uint32_t missedReads=0; // consecutive reads that did not find it (0: seen in the latest read)
     int64_t unseenMs=0;     // time since it was last seen (0 while seen)
+    // Overlay on source: a block that was moving and is no longer found where it went (the character walked off, the camera turned,
+    // the bubble closed): how long it has been missing (ms); -1 when it is found, or was standing still.
+    int64_t movingLostMs=-1;
     bool followed=false;    // the box is where the block was found in the latest pictures, not where the last read put it
 };
 

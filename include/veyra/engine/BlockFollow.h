@@ -56,6 +56,7 @@ class Follower {
 public:
     // Tunables (the defaults are what the engine uses).
     double leadSeconds=0.06;       // the box is drawn this far ahead of the last measurement (capture to screen delay)
+    int64_t recentlyMovingMs=2500; // a block that moved within this time counts as a moving one
     double moveThresholdPx=40;     // below this speed (px/s) a block counts as still
     double minScore=0.4;           // correlation needed to accept a move while following
     double minAcquireScore=0.6;    // ... right after a read (the block may have moved far)
@@ -79,8 +80,11 @@ public:
         Box box;            // where to draw now
         bool moving=false;
         bool lost=false;    // not found for a while: the box stays where it was last found
+        int64_t lostForMs=0;        // 0: found in the latest picture; else how long it has not been found
+        bool recentlyMoving=false;  // it was moving a moment ago (a bubble over a running character, not a dialogue box standing still)
     };
     // The followed blocks' boxes. A box moves only by a pixel or more, so a still block's overlay is not redrawn.
+    // nowMs: the same clock as the frames' times
     std::vector<Placed> placed(int64_t nowMs);
     size_t size()const{return tracks_.size();}
     void reset();
@@ -103,7 +107,7 @@ private:
         double vx=0,vy=0;
         bool acquire=true;
         int lost=0;
-        int64_t lastGoodMs=0,refreshedMs=0;
+        int64_t lastGoodMs=0,refreshedMs=0,lostSinceMs=0,lastMovingMs=0;
         std::deque<Hist> hist;
         double pubX=0,pubY=0;     // published top-left of the box
         bool pubValid=false;

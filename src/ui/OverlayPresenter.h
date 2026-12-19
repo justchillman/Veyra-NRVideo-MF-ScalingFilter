@@ -43,6 +43,10 @@ public:
         float lineH = 0;
         uint32_t missedReads = 0;
         int64_t unseenMs = 0;
+        // A block that was moving (followed frame by frame) and is not found any more: ms it has been missing, else -1.
+        // It is taken down after movingHoldMs without waiting for the OCR to miss it (a bubble over a character who walked away
+        // or left the picture), whereas a block that stood still (a dialogue box) keeps the OCR debounce and holdMs.
+        int64_t movingLostMs = -1;
     };
     struct Item {
         uint64_t id = 0;
@@ -54,9 +58,10 @@ public:
     };
 
     // The blocks the screen text reader follows now. True when what is visible changed.
-    bool sync(const std::vector<Source>& sources, int64_t holdMs, size_t maxBlocks = defaultMaxBlocks) {
+    bool sync(const std::vector<Source>& sources, int64_t holdMs, size_t maxBlocks = defaultMaxBlocks, int64_t movingHoldMs = 200) {
         const auto before = visible();
         holdMs = std::clamp<int64_t>(holdMs, 0, 5000);
+        movingHoldMs = std::clamp<int64_t>(movingHoldMs, 0, 5000);
         std::vector<Entry> next;
         size_t seenNow = 0;
         for (const auto& s : sources) if (s.missedReads == 0) ++seenNow;
@@ -76,7 +81,8 @@ public:
             e.lineH = s.lineH;
             // Once a block was taken down it stays down until it is seen again: new blocks appearing (a new scene after a
             // dialogue closed) must not lift the longer wait for blocks that are missing and bring the old translation back.
-            e.gone = s.missedReads != 0 && (wasGone || (s.missedReads >= needMissed && s.unseenMs >= holdMs));
+            const bool movingGone = s.movingLostMs >= 0 && s.movingLostMs >= movingHoldMs;
+            e.gone = movingGone || (s.missedReads != 0 && (wasGone || (s.missedReads >= needMissed && s.unseenMs >= holdMs)));
             e.missed = s.missedReads;
             next.push_back(std::move(e));
         }

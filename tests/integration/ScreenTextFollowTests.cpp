@@ -139,6 +139,7 @@ struct Result {
     double worstMoving = 0, medianMoving = 0;
     int samples = 0;
     bool followedSeen = false;
+    double goneAfter = -1; // seconds from the bubble leaving the picture to the capture reporting it as missing
 };
 
 // Presents the scene at ~60 Hz for kStillSeconds + kRunSeconds with the capture armed; returns how far the reported box was
@@ -171,16 +172,17 @@ Result run(Gpu& gpu, const Scene& scene, bool follow) {
     const int startX = 1150, y = 420;
     const auto begin = Clock::now();
     const double total = kStillSeconds + kRunSeconds;
+    const double end = total + 1.5; // the bubble is gone for the last 1.5 s (it walked out of sight)
     double offset = 0;
     bool haveOffset = false;
     std::vector<double> deviations;
     uint64_t frame = 0;
     for (;;) {
         const double t = std::chrono::duration<double>(Clock::now() - begin).count();
-        if (t > total) break;
+        if (t > end) break;
         const double bx = startX - kSpeed * std::max(0.0, t - kStillSeconds);
         // 1. the picture (its own submission: it is in COMMON again when the capture looks at it)
-        scene.draw(static_cast<uint8_t*>(mapped), pitch, int(std::lround(bx)), y, true);
+        scene.draw(static_cast<uint8_t*>(mapped), pitch, int(std::lround(bx)), y, t <= total);
         gpu.reset();
         D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
         dst.pResource = texture.Get(); dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -206,8 +208,9 @@ Result run(Gpu& gpu, const Scene& scene, bool follow) {
             const auto& b = status.blocks.front();
             const double x0 = double(b.u0) * W;
             if (b.followed) result.followedSeen = true;
+            if (t > total && result.goneAfter < 0 && b.movingLostMs >= 0) result.goneAfter = t - total;
             if (t > kStillSeconds - 0.3 && t <= kStillSeconds && b.missedReads == 0) { offset = x0 - bx; haveOffset = true; }
-            if (haveOffset && t > kStillSeconds + 0.6) deviations.push_back(std::fabs((x0 - bx) - offset));
+            if (haveOffset && t > kStillSeconds + 0.6 && t <= total) deviations.push_back(std::fabs((x0 - bx) - offset));
         }
         // 60 Hz
         const double next = double(frame) / 60.0;
@@ -246,6 +249,8 @@ int main() {
                 still.medianMoving, still.worstMoving, still.samples);
     std::printf("  box vs bubble while it runs at %.0f px/s: following  median %.0f px, worst %.0f px (%d samples)\n", kSpeed,
                 followed.medianMoving, followed.worstMoving, followed.samples);
+    std::printf("  bubble gone -> reported missing after %.2f s (following)\n", followed.goneAfter);
+    check(followed.goneAfter >= 0 && followed.goneAfter < 0.6, "a bubble that was running and left is reported missing within 0.6 s");
     check(still.samples > 20 && followed.samples > 20, "boxes were reported all along the run");
     check(followed.worstMoving < 60.0, "following: the box stays within 60 px of a bubble running at 420 px/s");
     check(followed.medianMoving * 3.0 < still.medianMoving, "following keeps up at least three times better than the OCR alone");

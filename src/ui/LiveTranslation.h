@@ -122,13 +122,15 @@ public:
         double lineHeight = 0;
         unsigned missedReads = 0;
         qint64 unseenMs = 0;
+        qint64 movingLostMs = -1; // a block that was moving and is not found now: ms missing; -1 otherwise
     };
     // The on-screen blocks are translated and drawn over their source only when the user chose
     // that and the source is the screen text (inside whatever Area to read is set); otherwise the
     // caption is the usual one (the preference is not changed).
     bool overlayActive() const;
     // maxBlocks: blocks translated at once (0: no limit)
-    void setOverlay(bool requested, int holdMs, int maxBlocks = 32);
+    // movingHoldMs: how long a moving block (a bubble over a running character) stays after it is no longer found.
+    void setOverlay(bool requested, int holdMs, int maxBlocks = 32, int movingHoldMs = 200);
     int overlayMaxBlocks() const { return overlayMaxBlocks_; }
     void acceptScreenBlocks(const std::vector<ScreenBlockInput>& blocks);
     std::vector<OverlayCaption> overlayCaptions() const;
@@ -250,7 +252,7 @@ private:
     CaptionPresenter<DisplayCaption> screenPresenter_;
     OverlayPresenter<QString> overlay_;
     bool overlayRequested_ = false;
-    int overlayHoldMs_ = 800, overlayMaxBlocks_ = 32;
+    int overlayHoldMs_ = 800, overlayMovingHoldMs_ = 200, overlayMaxBlocks_ = 32;
     qint64 overlayRetryAt_ = 0, overlayFailureResetAt_ = 0;
     int provider_ = Local;
     int recognitionSource_ = VeyraAudio, recognitionModel_ = asr::Parakeet, recognitionThreads_ = 0;

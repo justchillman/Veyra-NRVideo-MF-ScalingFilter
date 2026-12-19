@@ -388,8 +388,9 @@ bool LiveTranslation::overlayActive() const {
     return overlayRequested_ && enabled_ && recognitionSource_ == ScreenText;
 }
 
-void LiveTranslation::setOverlay(bool requested, int holdMs, int maxBlocks) {
+void LiveTranslation::setOverlay(bool requested, int holdMs, int maxBlocks, int movingHoldMs) {
     holdMs = std::clamp(holdMs, 0, 5000);
+    overlayMovingHoldMs_ = std::clamp(movingHoldMs, 0, 5000);
     overlayMaxBlocks_ = std::clamp(maxBlocks, 0, 256);
     const bool before = overlayActive();
     overlayRequested_ = requested;
@@ -572,9 +573,10 @@ void LiveTranslation::acceptScreenBlocks(const std::vector<ScreenBlockInput>& bl
         s.lineH = float(b.lineHeight);
         s.missedReads = b.missedReads;
         s.unseenMs = b.unseenMs;
+        s.movingLostMs = b.movingLostMs;
         sources.push_back(std::move(s));
     }
-    bool changed = overlay_.sync(sources, overlayHoldMs_, size_t(overlayMaxBlocks_));
+    bool changed = overlay_.sync(sources, overlayHoldMs_, size_t(overlayMaxBlocks_), overlayMovingHoldMs_);
     changed = resolveOverlayLocally() || changed;
     if (changed) emit captionChanged();
 }

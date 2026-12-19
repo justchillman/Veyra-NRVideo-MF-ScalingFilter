@@ -20,6 +20,34 @@ Source src(uint64_t id, const char* text, float u0 = .2f, float v0 = .2f, float 
     return s;
 }
 
+// A bubble that was moving and is no longer found goes after its own short time; a dialogue box that stood still does not.
+void movingBlocksGoAtOnce() {
+    auto lost = [](uint64_t id, int64_t movingLost, uint32_t missed = 0) {
+        Source s = src(id, "Hello", .2f + .4f * float(id - 1), .2f, .5f + .4f * float(id - 1), .25f, missed, missed ? 600 : 0); // blocks side by side
+        s.movingLostMs = movingLost;
+        return s;
+    };
+    Presenter p;
+    p.sync({lost(1, -1), lost(2, -1)}, 2000, 32, 200);
+    p.ready(1, "Hello", "Bonjour");
+    p.ready(2, "Hello", "Salut");
+    check(p.visible().size() == 2, "two translations shown");
+    check(!p.sync({lost(1, 100), lost(2, -1)}, 2000, 32, 200) && p.visible().size() == 2, "a moving block missing for less than its time stays");
+    check(p.sync({lost(1, 250), lost(2, -1)}, 2000, 32, 200) && p.visible().size() == 1, "a moving block missing for its time goes, with no OCR miss and a 2 s hold");
+    check(p.visible()[0].id == 2, "the block that did not move stays");
+    check(!p.ready(1, "Hello", "Bonjour2"), "its late translation is dropped");
+    check(!p.sync({lost(1, 400, 1), lost(2, -1)}, 2000, 32, 200) && p.visible().size() == 1, "still gone while it is missing");
+    check(p.sync({lost(1, -1), lost(2, -1)}, 2000, 32, 200) && p.visible().size() == 2, "it comes back when it is found again");
+    Presenter q;
+    q.sync({lost(1, -1)}, 800, 32, 0);
+    q.ready(1, "Hello", "Bonjour");
+    check(q.sync({lost(1, 1)}, 800, 32, 0) && q.visible().empty(), "a moving time of 0 takes it down as soon as it is missing");
+    Presenter r; // a standing dialogue box: only the OCR debounce and the hold apply
+    r.sync({lost(1, -1)}, 800, 32, 200);
+    r.ready(1, "Hello", "Bonjour");
+    check(!r.sync({lost(1, -1, 1)}, 800, 32, 200) && r.visible().size() == 1, "a standing block is kept by the debounce");
+}
+
 void showAndHide() {
     Presenter p;
     check(!p.sync({src(1, "Hello")}, 800) && p.visible().empty(), "nothing is shown before its translation is there");
@@ -167,7 +195,9 @@ void choosing() {
 } // namespace
 
 int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);
     showAndHide();
+    movingBlocksGoAtOnce();
     blinks();
     staysGone();
     movingAndChanging();
