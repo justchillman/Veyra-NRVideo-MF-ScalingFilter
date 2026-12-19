@@ -620,6 +620,11 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
             std::vector<uint32_t> h2;
             for(size_t i:cur.words)h2.push_back(words[i].rect.h);
             cur.h=median(h2);
+            // the line's top and bottom are the middle of its words' tops and bottoms: one tall misread word (a letter
+            // read as a lamp or a sign) must not stretch the line into the next one
+            std::vector<uint32_t> tops,bottoms;
+            for(size_t i:cur.words){tops.push_back(words[i].rect.y);bottoms.push_back(words[i].rect.y+words[i].rect.h);}
+            cur.y0=median(tops);cur.y1=median(bottoms);
             for(size_t i:cur.words)cur.tokens+=std::max<size_t>(1,splitWhitespace(words[i].text).size());
             lines.push_back(std::move(cur));
             cur=LineBox{};
@@ -645,7 +650,7 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
         const double smaller=std::min(a.h,b.h),larger=std::max(a.h,b.h);
         if(larger>smaller*1.8)continue;
         const double gapY=b.y0-a.y1;
-        if(gapY>1.6*smaller||gapY<-0.5*smaller)continue;
+        if(gapY>1.3*smaller||gapY<-0.8*smaller)continue;
         // A paragraph's lines are sentences; a list (a menu's labels, a stats table) is short entries one under the other.
         const size_t fewer=std::min(a.tokens,b.tokens),more=std::max(a.tokens,b.tokens);
         if(!((fewer>=2&&more>=3)||more>=6))continue;
@@ -664,9 +669,10 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
             for(size_t wi:lines[li].words){
                 ordered.push_back(words[wi]);
                 const auto& r=words[wi].rect;
-                x0=std::min(x0,double(r.x));y0=std::min(y0,double(r.y));
-                x1=std::max(x1,double(r.x)+r.w);y1=std::max(y1,double(r.y)+r.h);
+                x0=std::min(x0,double(r.x));
+                x1=std::max(x1,double(r.x)+r.w);
             }
+            y0=std::min(y0,lines[li].y0);y1=std::max(y1,lines[li].y1);
         }
         if(english){
             // Small outlined text is read with stray marks ("Playöac", "F.layoac"): a model told to translate that makes
@@ -702,7 +708,7 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
     return out;
 }
 
-bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now){
+bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,const StillThere& stillThere){
     bool changed=false;
     struct Pair{float score;size_t block,entry;};
     std::vector<Pair> pairs;
@@ -723,36 +729,48 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now){
         auto& e=entries_[p.entry];
         // OCR boxes jitter from read to read (a word more or less at an end, a misread letter taller than the rest).
         // A small change is taken only when two reads in a row agree on it; a big move (scrolling, a new page) at once.
-        const float tolV=std::max(0.006f,0.8f*b.lineH),tolU=std::max(0.012f,3.0f*b.lineH);
+        const float tolV=std::max(0.006f,0.8f*b.lineH),tolU=std::max(0.008f,0.5625f*b.lineH); // across: about one line height (the frame is wider than it is tall)
         auto differs=[&](const Block& x,float u0,float v0,float u1,float v1,float fu,float fv){
             return std::fabs(x.u0-u0)>tolU*fu||std::fabs(x.u1-u1)>tolU*fu||std::fabs(x.v0-v0)>tolV*fv||std::fabs(x.v1-v1)>tolV*fv;
         };
         const auto& kb=e.block;
-        if(kb.u1<=kb.u0||e.block.lines!=b.lines||differs(b,kb.u0,kb.v0,kb.u1,kb.v1,2.5f,2.5f)){
+        if(kb.u1<=kb.u0||differs(b,kb.u0,kb.v0,kb.u1,kb.v1,2.5f,2.5f)){
             e.block.u0=b.u0;e.block.v0=b.v0;e.block.u1=b.u1;e.block.v1=b.v1;e.pending=false;
         }else if(differs(b,kb.u0,kb.v0,kb.u1,kb.v1,1.0f,1.0f)){
             if(e.pending&&!differs(b,e.pu0,e.pv0,e.pu1,e.pv1,1.5f,1.5f)){
                 e.block.u0=b.u0;e.block.v0=b.v0;e.block.u1=b.u1;e.block.v1=b.v1;e.pending=false;
             }else{e.pending=true;e.pu0=b.u0;e.pv0=b.v0;e.pu1=b.u1;e.pv1=b.v1;}
         }else e.pending=false;
-        e.block.lineH=b.lineH;
+        // the line height is the median word height of a read and moves by a pixel or two between reads: it only changes
+        // with a real change (the font size follows it)
+        if(e.block.lineH<=0||std::fabs(b.lineH-e.block.lineH)>0.15f*e.block.lineH)e.block.lineH=b.lineH;
         e.block.lines=b.lines;
         e.block.missedReads=0;e.block.lastSeenMs=now;
         // The OCR reads small outlined text a little differently every time ("Switch to Auto Playback" / "Switöt AL to Playöac"):
         // reads this alike are one text, and the cleanest of them is kept until it settles.
         bool isNew=false;
         if(!similarAtLeast(b.text,e.candidate,0.65)){e.candidate=b.text;e.candidateSince=now;isNew=true;}
+        else if(b.text.size()>e.candidate.size()+e.candidate.size()/7+1){
+            // the text grew (a dialogue typed out letter by letter, a read that caught the end of the line): wait for it to settle again
+            e.candidate=b.text;e.candidateSince=now;isNew=true;
+        }
         else if(!e.settled&&textScore(b.text)>textScore(e.candidate))e.candidate=b.text;
         const int64_t wait=sure?stableMs:stableMs*3;
-        if(!isNew&&e.candidateSince>=0&&now-e.candidateSince>=wait&&(!e.settled||!similarAtLeast(e.candidate,e.block.text,0.6))){
+        if(!isNew&&e.candidateSince>=0&&now-e.candidateSince>=wait&&(!e.settled||!similarAtLeast(e.candidate,e.block.text,0.6)||e.candidate.size()>e.block.text.size()+e.block.text.size()/7+1)){
             const bool first=!e.settled;
             e.block.text=e.candidate;
+            // the box of the new text is the box it is read with (a box taken while the text was still being typed is too short)
+            e.block.u0=b.u0;e.block.v0=b.v0;e.block.u1=b.u1;e.block.v1=b.v1;e.pending=false;
             if(first){e.settled=true;e.order=++orderCounter_;}
             changed=true;
         }
     }
     for(size_t e=0;e<entries_.size();++e){
         if(entryTaken[e])continue;
+        if(stillThere&&entries_[e].settled&&stillThere(entries_[e].block)){
+            entries_[e].block.missedReads=0;entries_[e].block.lastSeenMs=now;
+            continue;
+        }
         ++entries_[e].block.missedReads;
     }
     std::erase_if(entries_,[&](const Entry& e){

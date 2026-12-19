@@ -358,6 +358,16 @@ int wmain(int argc,wchar_t** argv){
             check((e.bottom-e.top)>(d.bottom-d.top)+10,"overlay: Match source mode follows the source height");
             ov.overlayFontMode=0;
         }
+        // the translation does not run wider than its source box (a long text wraps and grows downwards)
+        {
+            const auto longText=anchored(L"HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH",0xff0000,.30,.50,.50,.56);
+            ov.overlayFontMode=0;
+            updateSubtitleOverlay(overlay,{longText},ov);
+            const auto r=redInk();
+            const auto box=veyra::ui::overlayDisplayRect(ov.preview,{.30f,.50f,.50f,.56f},640,480,1920,1080);
+            check(r.right>=r.left&&float(r.right)<=box.right()+box.w*0.06f+4,"overlay: a long translation stays inside the width of its source box");
+            check(r.bottom-r.top>(r.right-r.left)/40,"overlay: and wraps to more lines instead");
+        }
         // overlapping blocks are kept apart
         {
             const auto upper=anchored(L"HHHH HHHH",0xff0000,.30,.50,.70,.56);

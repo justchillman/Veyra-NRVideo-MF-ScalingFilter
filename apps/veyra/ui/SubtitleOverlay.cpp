@@ -336,7 +336,11 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                 }
                 fontPixels = overlayFontPixels(view.overlayFontMode, fontPixels, sourceLinePx, 1, anchorPicture.h);
                 entry.blurRadius = std::max(2.0f, sourceLinePx * (0.3f + 0.012f * float(std::clamp(view.overlayBlurStrength, 0, 100))));
-                availableWidth = std::max(1.0f, std::min(std::max(anchorSource.w, fontPixels * 6.0f), anchorPicture.w * .95f)); // pinned at the source's top-left: as wide as the source, growing downwards
+                fontPixels = std::round(fontPixels); // whole pixels: no size change from a fraction
+                // pinned at the source's top-left and as wide as the source (a little more: 5%), growing downwards when the
+                // translation is longer; never narrower than a few letters and never past the edge of the picture
+                const float toRight = std::max(fontPixels * 4.0f, anchorPicture.right() - std::max(anchorSource.x, anchorPicture.x) - 4.0f);
+                availableWidth = std::max(1.0f, std::min(std::max(anchorSource.w * 1.05f, fontPixels * 6.0f), toRight));
             }
             // Measure the complete cue without a height cap. A two-screen
             // rectangle can silently omit the end of a long cue before fitting.
@@ -355,10 +359,12 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                 }
             }
             if (anchored && view.overlayFontMode == 1) {
-                // Match source: the translation may not grow taller than its source box (a long translation is made smaller).
-                const float limit = std::max(anchorSource.h * 1.2f, kOverlayMinFontPx * 1.4f);
-                for (int attempt = 0; attempt < 24 && fontPixels > kOverlayMinFontPx && measure(fontPixels).Height > limit; ++attempt)
-                    fontPixels = std::max(kOverlayMinFontPx, fontPixels * .92f);
+                // Match source: a long translation is made a little smaller to stay near its source box, but never below
+                // three quarters of the size of the source text (beyond that it grows downwards).
+                const float limit = std::max(anchorSource.h * 1.4f, kOverlayMinFontPx * 1.4f);
+                const float floorPx = std::max(kOverlayMinFontPx, fontPixels * 0.75f);
+                for (int attempt = 0; attempt < 24 && fontPixels > floorPx && measure(fontPixels).Height > limit; ++attempt)
+                    fontPixels = std::max(floorPx, std::round(fontPixels * .95f));
             }
             if (line.maximumLines > 0) {
                 // GDI+ measures with the actual font and width so a Japanese

@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <unordered_map>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -346,6 +347,9 @@ void ScreenTextCapture::State::run(){
     OcrReader reader;
     screentext::LineTracker tracker;
     screentext::BlockTracker blockTracker;
+    // What the picture under each followed block looked like when the OCR last read it (a coarse grid of brightness):
+    // a block the OCR misses once while its picture is unchanged is still there; nothing is read or translated again.
+    std::unordered_map<uint64_t,std::vector<uint8_t>> blockLooks;
     uint64_t trackerEpoch=0;
     std::wstring openedLanguage,lastOpenError;
     bool opened=false;
@@ -395,7 +399,7 @@ void ScreenTextCapture::State::run(){
             left=slot.left;top=slot.top;frameWidth=slot.frameWidth;frameHeight=slot.frameHeight;
             slot.state.store(0,std::memory_order_release);
         }
-        if(!on){tracker.reset();blockTracker.reset();continue;}
+        if(!on){tracker.reset();blockTracker.reset();blockLooks.clear();continue;}
         // The recognizer for the language on screen; a missing language is retried now and then
         // (the user may be installing it in Windows Settings meanwhile).
         if(!opened||o.language!=openedLanguage||(!reader.ready()&&nowMs()>=retryAt)){
@@ -438,11 +442,55 @@ void ScreenTextCapture::State::run(){
         }
         auto text=screentext::clean(words,english);
         if(english&&!screentext::looksLikeWords(text))text.clear();
-        if(trackerEpoch!=generation){tracker.reset();blockTracker.reset();trackerEpoch=generation;}
+        if(trackerEpoch!=generation){tracker.reset();blockTracker.reset();blockLooks.clear();trackerEpoch=generation;}
         const int64_t readAt=nowMs();
         const bool changed=tracker.feed(text,reading.sure,readAt);
         blockTracker.maxBlocks=size_t(o.maxBlocks)+4;
-        if(o.blocks)blockTracker.feed(blocks,reading.sure,readAt);else blockTracker.reset();
+        if(o.blocks){
+            constexpr int gridW=32,gridH=8;
+            // brightness grid of the picture where a block is (crop pixels); empty when the box is too small or outside the crop
+            auto look=[&](const screentext::TrackedBlock& b){
+                std::vector<uint8_t> grid;
+                const double sx=double(frameWidth)/std::max(1u,factor),sy=double(frameHeight)/std::max(1u,factor);
+                const double ox=double(left)/std::max(1u,factor),oy=double(top)/std::max(1u,factor);
+                const int x0=int(std::floor(b.u0*sx-ox)),x1=int(std::ceil(b.u1*sx-ox)),y0=int(std::floor(b.v0*sy-oy)),y1=int(std::ceil(b.v1*sy-oy));
+                if(crop.rgba.empty()||x1-x0<gridW/2||y1-y0<gridH/2||x0<0||y0<0||x1>int(crop.w)||y1>int(crop.h))return grid;
+                grid.resize(size_t(gridW)*gridH);
+                for(int gy=0;gy<gridH;++gy)for(int gx=0;gx<gridW;++gx){
+                    const int ax=x0+(x1-x0)*gx/gridW,bx=std::max(ax+1,x0+(x1-x0)*(gx+1)/gridW);
+                    const int ay=y0+(y1-y0)*gy/gridH,by=std::max(ay+1,y0+(y1-y0)*(gy+1)/gridH);
+                    unsigned sum=0,n=0;
+                    for(int y=ay;y<by;++y)for(int x=ax;x<bx;++x){
+                        const uint8_t* p=&crop.rgba[(size_t(y)*crop.w+size_t(x))*4];
+                        sum+=(p[0]*77u+p[1]*150u+p[2]*29u)>>8;++n;
+                    }
+                    grid[size_t(gy)*gridW+size_t(gx)]=uint8_t(n?sum/n:0);
+                }
+                return grid;
+            };
+            auto stillThere=[&](const screentext::TrackedBlock& b){
+                const auto saved=blockLooks.find(b.id);
+                if(saved==blockLooks.end())return false;
+                const auto now=look(b);
+                if(now.size()!=saved->second.size())return false;
+                unsigned diff=0;
+                for(size_t i=0;i<now.size();++i)diff+=unsigned(std::abs(int(now[i])-int(saved->second[i])));
+                return double(diff)/double(now.size())<5.0; // text that went away changes the brightness of its box far more
+            };
+            blockTracker.feed(blocks,reading.sure,readAt,stillThere);
+            // remember the look of every block that was read now, forget the ones no longer followed
+            const auto followed=blockTracker.shown();
+            std::unordered_map<uint64_t,std::vector<uint8_t>> kept;
+            for(const auto& b:followed){
+                if(b.missedReads==0&&b.lastSeenMs==readAt){
+                    // read (or confirmed) now: a block only confirmed keeps the look it was read with
+                    const bool confirmed=blockLooks.count(b.id)&&std::none_of(blocks.begin(),blocks.end(),[&](const screentext::Block& x){return screentext::blockIou(x,screentext::Block{L"",b.u0,b.v0,b.u1,b.v1})>0.3f;});
+                    auto g=confirmed?blockLooks[b.id]:look(b);
+                    if(!g.empty())kept[b.id]=std::move(g);
+                }else if(const auto old=blockLooks.find(b.id);old!=blockLooks.end())kept[b.id]=old->second;
+            }
+            blockLooks=std::move(kept);
+        }else{blockTracker.reset();blockLooks.clear();}
         if(o.blocks&&!debugDir.empty()){
             std::string dump;
             for(const auto& b:blocks)dump+=std::format(" [{:.3f},{:.3f},{:.3f},{:.3f} lines={} lh={:.4f} \"{}\"]",b.u0,b.v0,b.u1,b.v1,b.lines,b.lineH,utf8(b.text));

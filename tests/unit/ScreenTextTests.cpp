@@ -182,6 +182,15 @@ void blocks() {
     auto mapped = groupBlocks({w(L"Behind the door", 100, 50, 200, 0)}, sub);
     check(mapped.size() == 1 && near(mapped[0].u0, (400.0 + 200) / 1920) && near(mapped[0].u1, (400.0 + 600) / 1920) &&
           near(mapped[0].v0, (540.0 + 100) / 1080) && near(mapped[0].v1, (540.0 + 148) / 1080), "crop offset and scale map to the frame");
+    // a tall misread word does not split a paragraph: the two lines stay one block
+    auto tall = groupBlocks({::w(L"I look", 200, 800, 100, 0), ::w(L"after the", 310, 800, 140, 0), ::w(L"flowers all", 460, 800, 150, 0), ::w(L"around town,", 620, 800, 160, 0), wh(L"lamp", 790, 770, 60, 0, 100),
+                             ::w(L"not just these beauties. Even Sir Gaul isn't shy.", 200, 840, 720, 1)}, full);
+    check(tall.size() == 1 && tall[0].lines == 2, "one tall misread word does not split a paragraph in two");
+    // a name tag above a dialogue box is its own block, not the first line of the dialogue
+    auto tagged = groupBlocks({::w(L"Accessory", 270, 832, 120, 0), ::w(L"Lover", 400, 832, 80, 0),
+                               ::w(L"Who made this tableware? It's all so enchanting,", 290, 905, 760, 1),
+                               ::w(L"I may have to buy the whole set.", 290, 948, 560, 2)}, full);
+    check(tagged.size() == 2, "a name tag and the dialogue under it are two blocks");
     // a menu: short labels one under the other are separate blocks, not one paragraph
     auto menu = groupBlocks({::w(L"Attack", 400, 100, 90, 0), ::w(L"Crit Rate", 380, 150, 140, 1), ::w(L"Wyvernfell", 380, 200, 150, 2),
                              ::w(L"Ab. Stat.", 390, 250, 120, 3), ::w(L"Defense", 395, 300, 110, 4)}, full);
@@ -247,6 +256,37 @@ void blockTracker() {
     bool thirdShown = false;
     for (const auto& b : w.shown()) thirdShown |= b.text == L"Another new line";
     check(!thirdShown && w.shown().size() == 2, "blocks still on screen are never pushed out");
+    // the line height follows real changes only
+    BlockTracker lh;
+    Block sized = blk(L"Kindly old man here", .10f, .40f, .40f, .44f);
+    sized.lineH = 0.0250f;
+    lh.feed({sized}, true, 0);
+    lh.feed({sized}, true, 600);
+    sized.lineH = 0.0264f;
+    lh.feed({sized}, true, 1200);
+    check(near(lh.shown()[0].lineH, 0.0250), "a small change of the line height is ignored");
+    sized.lineH = 0.0340f;
+    lh.feed({sized}, true, 1800);
+    check(near(lh.shown()[0].lineH, 0.0340), "a real change of the line height is taken");
+    // a dialogue typed out letter by letter: the block settles with the whole text and the whole box
+    BlockTracker typed;
+    typed.feed({blk(L"Your patronage is always", .217f, .861f, .380f, .891f)}, true, 0);
+    typed.feed({blk(L"Your patronage is always", .217f, .861f, .380f, .891f)}, true, 600);
+    check(typed.shown().size() == 1 && typed.shown()[0].text == L"Your patronage is always", "the first part of a typed line settles");
+    typed.feed({blk(L"Your patronage is always appre", .217f, .861f, .430f, .891f)}, true, 1200);
+    typed.feed({blk(L"Your patronage is always appreciated!", .217f, .861f, .511f, .891f)}, true, 1800);
+    typed.feed({blk(L"Your patronage is always appreciated!", .217f, .861f, .511f, .891f)}, true, 2400);
+    check(typed.shown()[0].text == L"Your patronage is always appreciated!" && near(typed.shown()[0].u1, .511), "the whole line replaces the part, with its whole box");
+    BlockTracker grown;
+    Block narrow = blk(L"Your patronage is always appreciated!", .217f, .861f, .479f, .891f);
+    narrow.lineH = 0.0287f;
+    grown.feed({narrow}, true, 0);
+    grown.feed({narrow}, true, 600);
+    narrow.u1 = .511f;
+    grown.feed({narrow}, true, 1200);
+    check(near(grown.shown()[0].u1, .479), "a wider box is taken only when a second read agrees");
+    grown.feed({narrow}, true, 1800);
+    check(near(grown.shown()[0].u1, .511), "and then it is taken (a box that is a line height wider is a change)");
     // a still picture gives a still box: jitter of a few pixels (a word more or less at an end) does not move it
     BlockTracker j;
     Block still = blk(L"Kindly old man here", .10f, .40f, .40f, .44f);
@@ -287,6 +327,24 @@ void blockTracker() {
     auto garbled = groupBlocks({::w(L"Switch", 10, 100, 90, 0), ::w(L"to", 110, 100, 30, 0), ::w(L"Play\u00F6ac", 150, 100, 110, 0)}, FrameMap{0, 0, 1, 1920, 1080});
     check(garbled.size() == 1 && garbled[0].text == L"Switch to", "a word with a stray foreign letter is left out of the block");
     check(groupBlocks({::w(L"Play\u00F6ac", 10, 100, 110, 0), ::w(L"T\u00E4st", 130, 100, 90, 0)}, FrameMap{0, 0, 1, 1920, 1080}).empty(), "a block of only such words is dropped");
+    // a block the OCR misses while its picture is unchanged stays (counted as seen); when the picture changed it is missed as usual
+    BlockTracker held;
+    held.feed({blk(L"Flower Fan name tag", .2f, .77f, .26f, .79f)}, true, 0);
+    held.feed({blk(L"Flower Fan name tag", .2f, .77f, .26f, .79f)}, true, 600);
+    bool unchanged = true;
+    auto look = [&](const TrackedBlock&) { return unchanged; };
+    held.feed({}, true, 1200, look);
+    check(held.shown().size() == 1 && held.shown()[0].missedReads == 0 && held.shown()[0].lastSeenMs == 1200, "a missed block whose picture is unchanged counts as seen");
+    held.feed({}, true, 1800, look);
+    check(held.shown()[0].missedReads == 0, "and again");
+    unchanged = false;
+    held.feed({}, true, 2400, look);
+    held.feed({}, true, 3000, look);
+    check(held.shown()[0].missedReads == 2, "once the picture changed it is missed as usual");
+    BlockTracker never;
+    never.feed({blk(L"Unsettled words here", .2f, .5f, .5f, .55f)}, true, 0);
+    never.feed({}, true, 600, [](const TrackedBlock&) { return true; });
+    check(never.shown().empty(), "a block that was never settled is not kept alive by the picture");
     BlockTracker v;
     v.feed({blk(L"Unsure words here", .1f, .1f, .4f, .15f)}, false, 0);
     check(!v.feed({blk(L"Unsure words here", .1f, .1f, .4f, .15f)}, false, 600) && v.shown().empty(), "an unsure block waits longer");

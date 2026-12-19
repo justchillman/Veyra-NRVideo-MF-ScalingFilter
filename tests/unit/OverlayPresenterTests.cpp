@@ -45,6 +45,24 @@ void showAndHide() {
     check(!Presenter{}.sync({}, 800), "no blocks, no change");
 }
 
+void blinks() {
+    // a label the OCR drops for a few reads while the rest of the screen is read is not taken down
+    Presenter p;
+    p.sync({src(1, "Flower Fan"), src(2, "Azuria Castle", .8f, .9f, .95f, .95f)}, 800);
+    p.ready(1, "Flower Fan", "Label");
+    for (uint32_t missed = 1; missed <= 4; ++missed)
+        check(!p.sync({src(1, "Flower Fan", .2f, .2f, .5f, .25f, missed, 600 * missed), src(2, "Azuria Castle", .8f, .9f, .95f, .95f)}, 800) &&
+              p.visible().size() == 1, "a label missed for a few reads while others are seen stays");
+    check(p.sync({src(1, "Flower Fan", .2f, .2f, .5f, .25f, 5, 3000), src(2, "Azuria Castle", .8f, .9f, .95f, .95f)}, 800) && p.visible().empty(),
+          "missed for five reads in a row it is taken down");
+    // a whole page gone takes everything down at once (the quick debounce)
+    Presenter q;
+    q.sync({src(1, "Flower Fan"), src(2, "Azuria Castle", .8f, .9f, .95f, .95f)}, 800);
+    q.ready(1, "Flower Fan", "Label");
+    check(q.sync({src(1, "Flower Fan", .2f, .2f, .5f, .25f, 2, 1200), src(2, "Azuria Castle", .8f, .9f, .95f, .95f, 2, 1200)}, 800) && q.visible().empty(),
+          "when nothing is seen any more the translation goes after two reads");
+}
+
 void movingAndChanging() {
     Presenter p;
     p.sync({src(1, "Hello")}, 800);
@@ -72,6 +90,19 @@ void overlapping() {
     check(p.visible().size() <= 1, "two blocks seen now on the same place are never both shown");
     p.sync({src(3, "A different place", .1f, .1f, .3f, .15f), src(1, "Prince Leo. How do you fare? Goodness, you resemble him.", .2f, .83f, .6f, .92f)}, 800);
     check(p.pending().size() >= 1, "blocks elsewhere are unaffected");
+}
+
+void partlyOverlapping() {
+    // a block that took the name tag with it and the paragraph itself overlap a third of the smaller: shown once
+    Presenter p;
+    p.sync({src(1, "Accessory Lover Who made this", .201f, .769f, .676f, .862f), src(2, "Who made this tableware? It's all so enchanting", .217f, .838f, .676f, .909f)}, 800);
+    p.ready(1, "Accessory Lover Who made this", "A");
+    p.ready(2, "Who made this tableware? It's all so enchanting", "B");
+    check(p.visible().size() == 1, "two blocks that overlap a third of the smaller one are shown once");
+    p.sync({src(1, "Name tag", .1f, .1f, .3f, .15f), src(2, "Next line of text", .1f, .16f, .3f, .21f)}, 800);
+    p.ready(1, "Name tag", "A");
+    p.ready(2, "Next line of text", "B");
+    check(p.visible().size() == 2, "blocks one above the other are both shown");
 }
 
 void limits() {
@@ -119,8 +150,10 @@ void choosing() {
 
 int main() {
     showAndHide();
+    blinks();
     movingAndChanging();
     overlapping();
+    partlyOverlapping();
     limits();
     choosing();
     return failures ? 1 : 0;

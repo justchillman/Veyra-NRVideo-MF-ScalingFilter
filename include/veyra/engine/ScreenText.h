@@ -149,7 +149,10 @@ public:
     int64_t stableMs=300,retainMs=6000,dropUnsettledMs=800;
     size_t maxBlocks=16;
     // One reading at nowMs (an empty list: nothing read). True when a block appeared, left or changed its text.
-    bool feed(const std::vector<Block>& blocks,bool sure,int64_t nowMs);
+    // stillThere: asked about a settled block this reading did not find; true when the picture where it is still looks
+    // as it did when the block was last read (the OCR missed it: it is counted as seen, nothing is read again).
+    using StillThere=std::function<bool(const TrackedBlock&)>;
+    bool feed(const std::vector<Block>& blocks,bool sure,int64_t nowMs,const StillThere& stillThere={});
     // Settled blocks only, in the order they appeared.
     std::vector<TrackedBlock> shown()const;
     void reset();

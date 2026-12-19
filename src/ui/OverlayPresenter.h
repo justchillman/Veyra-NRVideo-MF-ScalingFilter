@@ -22,7 +22,12 @@ namespace veyra::ui {
 template <class Text>
 class OverlayPresenter {
 public:
-    static constexpr uint32_t debounceReads = 2; // a block missed in this many reads in a row is gone (after holdMs)
+    static constexpr uint32_t debounceReads = 2; // a block missed in this many reads in a row is gone (after holdMs) when nothing else is seen
+    // Small text on a busy picture drops out of the OCR for a few reads in a row while the rest of the screen is read
+    // fine (a banner label missed for three reads in a row was measured). While other blocks are seen, a missing one is
+    // given this many reads (about three seconds) before it is taken down; a page that is really gone takes all its blocks
+    // with it and uses debounceReads.
+    static constexpr uint32_t blinkReads = 5;
     static constexpr size_t defaultMaxBlocks = 32; // the user can choose 6, 16, 32 or no limit (0)
     static constexpr int maxFailures = 2;
 
@@ -53,6 +58,9 @@ public:
         const auto before = visible();
         holdMs = std::clamp<int64_t>(holdMs, 0, 5000);
         std::vector<Entry> next;
+        size_t seenNow = 0;
+        for (const auto& s : sources) if (s.missedReads == 0) ++seenNow;
+        const uint32_t needMissed = seenNow > 0 ? blinkReads : debounceReads;
         for (const auto& s : sources) {
             auto at = std::ranges::find(entries_, s.id, &Entry::id);
             Entry e = at != entries_.end() ? std::move(*at) : Entry{};
@@ -65,14 +73,14 @@ public:
             e.box = s.box;
             e.lines = s.lines;
             e.lineH = s.lineH;
-            e.gone = s.missedReads >= debounceReads && s.unseenMs >= holdMs;
+            e.gone = s.missedReads >= needMissed && s.unseenMs >= holdMs;
             e.missed = s.missedReads;
             next.push_back(std::move(e));
         }
         // Two blocks on the same place (a paragraph the reader once saw as two, an old page's text still being kept):
         // only one is shown, the one seen in the latest read, else the larger. Otherwise they pile up and push each other away.
         for (size_t i = 0; i < next.size(); ++i) for (size_t j = i + 1; j < next.size(); ++j) {
-            if (next[i].gone || next[j].gone || overlapOfSmaller(next[i].box, next[j].box) <= 0.5) continue;
+            if (next[i].gone || next[j].gone || overlapOfSmaller(next[i].box, next[j].box) <= 0.25) continue;
             const bool iSeen = next[i].missed == 0, jSeen = next[j].missed == 0;
             const bool dropI = iSeen != jSeen ? !iSeen : area(next[i].box) < area(next[j].box);
             (dropI ? next[i] : next[j]).gone = true;
