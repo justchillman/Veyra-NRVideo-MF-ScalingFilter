@@ -293,6 +293,24 @@ void partialReads() {
     split.feed({garbled, left}, true, 2400);
     check(split.shown().size() == 1 && split.shown()[0].id == sid && std::fabs(split.shown()[0].u0 - .40) < 1e-4 && std::fabs(split.shown()[0].u1 - .575) < 1e-4,
           "the pieces of a split, misread line neither move the box nor make blocks of their own");
+    // A dialogue box that goes on to the next sentence (a real log): the new sentence shares a word with the old one ("imposter") but is another
+    // text, not a piece of it. It must replace the old text (the old translation stayed on screen when it was taken for a fragment).
+    {
+        BlockTracker talk;
+        Block first = blk(L"You are Lady Eleanor of Vermeil, without a doubt. No imposter could have shown such comportment at our peace talks.", .217f, .837f, .646f, .915f);
+        first.lineH = .0241f;
+        talk.feed({first}, true, 0); talk.feed({first}, true, 600);
+        Block next = blk(L"With adequate preparation, even an imposter could put on such airs.", .217f, .862f, .684f, .885f);
+        next.lineH = .0241f;
+        check(!fragmentOf(next, first.text, first.u0, first.v0, first.u1, first.v1), "the next sentence of a dialogue is not a fragment of the one before, though they share a word");
+        for (int i = 0; i < 6; ++i) talk.feed({next}, true, 1200 + 600 * i);
+        bool hasNew = false, oldSeen = false;
+        for (const auto& b : talk.shown()) {
+            if (b.text == next.text) hasNew = b.missedReads == 0;
+            if (b.text == first.text) oldSeen = b.missedReads == 0;
+        }
+        check(hasNew && !oldSeen, "the new sentence is a block that is seen (so it gets translated) and the old one is no longer seen");
+    }
     // a piece that settled before the whole line was read goes when the whole line settles
     BlockTracker late;
     Block piece = blk(L"Th way for al your", .78f, .30f, .852f, .32f); piece.lineH = .0153f;

@@ -785,7 +785,9 @@ bool fragmentOf(const Block& part,const std::wstring& wholeText,float u0,float v
     if(areaPart<=0||areaWhole<=0||areaPart>0.8*areaWhole)return false;
     const double ix=std::min(part.u1,u1)-std::max(part.u0,u0),iy=std::min(part.v1,v1)-std::max(part.v0,v0);
     if(ix<=0||iy<=0||ix*iy<0.8*areaPart)return false;
-    // inside the box: a fragment when it shares a word with the whole (new text in the same place is not)
+    // inside the box: a fragment when about half or more of its words are words of the whole (a misread piece keeps some of them). One shared
+    // word is not enough: a new sentence of the same dialogue box shares words with the one before it ("imposter"), and taking it for a piece of
+    // the old one kept the old translation on screen.
     std::vector<std::wstring> pw,ww;
     auto split=[](const std::wstring& t,std::vector<std::wstring>& out){
         std::wstring cur;
@@ -793,10 +795,13 @@ bool fragmentOf(const Block& part,const std::wstring& wholeText,float u0,float v
         if(!cur.empty())out.push_back(cur);
     };
     split(part.text,pw);split(wholeText,ww);
+    size_t counted=0,matched=0;
     for(const auto& a:pw){
         if(a.size()<3)continue;
-        for(const auto& b:ww)if(similarAtLeast(a,b,0.6))return true;
+        ++counted;
+        for(const auto& b:ww)if(similarAtLeast(a,b,0.6)){++matched;break;}
     }
+    if(counted&&matched>=1&&matched*2>=counted)return true;
     return false;
 }
 
