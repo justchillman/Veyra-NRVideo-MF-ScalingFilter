@@ -77,6 +77,7 @@ int main(int argc, char** argv) {
         check(bridge->setPreference(key("liveOverlayHoldSeconds"), 1.26) &&
               std::abs(bridge->preferences().value(key("liveOverlayHoldSeconds")).toDouble() - 1.3) < 1e-9, "hold time moves in steps of 0.1");
         check(bridge->setPreference(key("liveOverlayHoldSeconds"), 2.5), "a hold time is stored");
+        check(bridge->setPreference(key("liveOverlayOcrDetail"), 2) && bridge->setPreference(key("liveOverlayFollow"), false), "OCR detail and follow are stored");
         check(bridge->setPreference(key("liveOverlayBackground"), 2) && bridge->setPreference(key("liveOverlayBackgroundOpacity"), 60) &&
               bridge->setPreference(key("liveOverlayFontMode"), 1), "overlay choices are stored");
     }
@@ -85,7 +86,8 @@ int main(int argc, char** argv) {
         const auto stored = bridge->preferences();
         check(stored.value(key("liveSubtitlePosition")).toInt() == 2 && stored.value(key("liveOverlayBackground")).toInt() == 2 &&
               stored.value(key("liveOverlayBackgroundOpacity")).toInt() == 60 && stored.value(key("liveOverlayFontMode")).toInt() == 1 &&
-              std::abs(stored.value(key("liveOverlayHoldSeconds")).toDouble() - 2.5) < 1e-9, "the choices survive a restart");
+              std::abs(stored.value(key("liveOverlayHoldSeconds")).toDouble() - 2.5) < 1e-9 &&
+              stored.value(key("liveOverlayOcrDetail")).toInt() == 2 && stored.value(key("liveOverlayFollow")).toBool() == false, "the choices survive a restart");
         const auto file = readPrefs(profile);
         check(file.value(key("liveSubtitlePosition")).toInt() == 2 && std::abs(file.value(key("liveOverlayHoldSeconds")).toDouble() - 2.5) < 1e-9,
               "and are in the preference file");
