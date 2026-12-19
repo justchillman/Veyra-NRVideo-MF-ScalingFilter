@@ -438,7 +438,9 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
                                    "sourcePresetMemory", "playlistPinned", "fgBorderGuard", "fgAntiFlicker", "amdFlowPyramid", "amdFlowObject",
                                    "vfgPerfOptimized", "fsr4Win10Unlock", "autoWindowsHdr", "proMetersCollapsed",
                                    // Node canvas: left-drag pan for a keyboard or trackpad with no middle button.
-                                   "nodeHandPan", "presentationUpscalingEnabled", "captureDeband"};
+                                   "nodeHandPan", "presentationUpscalingEnabled", "captureDeband",
+                                   // Live translation overlay: the boxes follow text that moves between two OCR reads
+                                   "liveOverlayFollow"};
     QVariant stored;
     if (ranges.contains(key)) {
         bool ok = false; const int n = value.toInt(&ok);

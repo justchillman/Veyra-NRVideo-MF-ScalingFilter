@@ -175,6 +175,7 @@ void QmlPlayerBridge::tickSubtitles() {
         screenOptions.language = liveTranslation_->screenTextLanguage().toStdWString();
         screenOptions.intervalMs = uint32_t(liveTranslation_->screenTextIntervalMs());
         screenOptions.blocks = liveTranslation_->overlayActive();
+        screenOptions.follow = screenOptions.blocks && i.prefBool("liveOverlayFollow", true);
         screenOptions.maxBlocks = liveTranslation_->overlayMaxBlocks() == 0 ? 256u : uint32_t(liveTranslation_->overlayMaxBlocks());
     }
     if (screenText != i.screenTextOn || (screenText && !(screenOptions == i.screenTextOptions))) {

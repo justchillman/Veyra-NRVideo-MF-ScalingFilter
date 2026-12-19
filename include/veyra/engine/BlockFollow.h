@@ -1,0 +1,120 @@
+#pragma once
+// Following text blocks between OCR reads (Live translation "Overlay on source").
+//
+// The OCR reads the picture a couple of times a second and takes a few hundred
+// milliseconds to answer, so a box taken from it alone lags behind text that moves
+// (a speech bubble above a running character). The Follower keeps the look of each
+// block (a small brightness template cut from the picture the OCR read) and finds it
+// again in every newer frame by normalised cross-correlation inside a small window
+// around where it was, which costs far less than a read. Each OCR read re-seeds the
+// templates and corrects the box, so drift cannot build up.
+//
+// Portable C++ (no Windows, no D3D12): the capture code copies the windows of the
+// picture and converts them to brightness; this file decides which windows are wanted
+// and where the block went. Used from one thread only (ScreenTextCapture's follower
+// thread); the caller passes the clock.
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <vector>
+
+namespace veyra::engine::follow {
+
+// 8-bit brightness cells: one cell is `factor` x `factor` pixels of the picture.
+struct Gray {
+    int w=0,h=0;
+    std::vector<uint8_t> px;
+    bool empty()const{return w<=0||h<=0||px.size()!=size_t(w)*size_t(h);}
+};
+
+// Pixels of the picture the OCR read (the picture's own pixels, not fractions).
+struct Box {
+    double x0=0,y0=0,x1=0,y1=0;
+    double w()const{return x1-x0;}
+    double h()const{return y1-y0;}
+};
+
+// A rectangle of the picture to copy for the next step (picture pixels, aligned to the factor).
+struct Window {
+    uint64_t id=0;
+    int x=0,y=0,w=0,h=0;
+};
+
+// A block seen by an OCR read: its template (cut at the picture's cell grid, origin tx,ty in
+// picture pixels) and the box the OCR gave.
+struct Seed {
+    uint64_t id=0;
+    Gray tmpl;
+    int tx=0,ty=0;
+    Box box;
+};
+
+// Picture pixels per brightness cell: keeps the picture at most ~1280 cells wide.
+int factorFor(int frameWidth);
+
+class Follower {
+public:
+    // Tunables (the defaults are what the engine uses).
+    double leadSeconds=0.06;       // the box is drawn this far ahead of the last measurement (capture to screen delay)
+    double moveThresholdPx=40;     // below this speed (px/s) a block counts as still
+    double minScore=0.4;           // correlation needed to accept a move while following
+    double minAcquireScore=0.6;    // ... right after a read (the block may have moved far)
+    size_t maxWindows=8;
+    uint64_t maxWindowPixels=3'000'000; // all windows of one step together
+
+    // The picture's size and the cell size (0: factorFor(width)). A change forgets everything followed.
+    void setFrame(int width,int height,int factor=0);
+    int factor()const{return factor_;}
+    int frameWidth()const{return frameW_;}
+    int frameHeight()const{return frameH_;}
+    // An OCR read, taken at t0Ms (when its picture was copied): the blocks it found that are followed
+    // and the ones that are not followed any more (every id not in `seeds` and not in `keep` is forgotten).
+    void seed(int64_t t0Ms,const std::vector<Seed>& seeds,const std::vector<uint64_t>& keep);
+    // What to copy for a frame taken now (empty: nothing is followed).
+    std::vector<Window> windows(int64_t nowMs)const;
+    // The window's brightness, taken at tMs. True when the block was found there.
+    bool feed(const Window& window,const Gray& pixels,int64_t tMs);
+    struct Placed {
+        uint64_t id=0;
+        Box box;            // where to draw now
+        bool moving=false;
+        bool lost=false;    // not found for a while: the box stays where it was last found
+    };
+    // The followed blocks' boxes. A box moves only by a pixel or more, so a still block's overlay is not redrawn.
+    std::vector<Placed> placed(int64_t nowMs);
+    size_t size()const{return tracks_.size();}
+    void reset();
+
+    // Normalised cross-correlation of the template over `win` (exposed for tests): best offset in cells, score.
+    struct Match {int x=0,y=0;double fx=0,fy=0,score=-1;bool ok=false;};
+    static Match correlate(const Gray& tmpl,const Gray& win,int step=1);
+
+private:
+    struct Hist {int64_t t=0;double x=0,y=0;};
+    struct Track {
+        uint64_t id=0;
+        Gray tmpl;
+        std::vector<int16_t> tq;  // template minus its mean (rounded)
+        int sumTq=0;
+        double tnorm=0;
+        double x=0,y=0;           // template's top-left in picture pixels at tPos
+        int64_t tPos=0;
+        double relX=0,relY=0,boxW=0,boxH=0; // the box = (x+relX, y+relY, boxW, boxH)
+        double vx=0,vy=0;
+        bool acquire=true;
+        int lost=0;
+        int64_t lastGoodMs=0,refreshedMs=0;
+        std::deque<Hist> hist;
+        double pubX=0,pubY=0;     // published top-left of the box
+        bool pubValid=false;
+    };
+    static bool prepare(Track& track);
+    static Match correlateImpl(const Track& track,const Gray& win,int step);
+    static bool positionAt(const Track& track,int64_t t,double& x,double& y);
+    Track* find(uint64_t id);
+    const Track* find(uint64_t id)const;
+    int frameW_=0,frameH_=0,factor_=1;
+    std::vector<Track> tracks_;
+};
+
+} // namespace veyra::engine::follow

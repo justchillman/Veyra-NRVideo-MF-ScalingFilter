@@ -4,7 +4,9 @@
 // on, a region of the presented picture is copied into a small readback buffer a
 // few times a second and read by Windows OCR on its own worker thread
 // (ScreenText.h holds the reading logic, ported from VI Translator).
-// Like VirtualCamera it is a compatibility boundary that only runs while enabled:
+// With options.follow, small windows around the blocks found are also copied every frame and the blocks are
+// followed from picture to picture (BlockFollow.h) on a second worker thread, so a box keeps up with moving text
+// while the OCR is still reading. Like VirtualCamera it is a compatibility boundary that only runs while enabled:
 // record() never waits on the GPU, the worker or a lock, at most one read is in
 // flight per slot, and a frame is skipped while the previous one is still being
 // read. Off, it records nothing.
@@ -26,6 +28,7 @@ struct ScreenTextOptions {
     uint32_t intervalMs=250;     // time between reads
     bool blocks=false;           // also group the words into positioned blocks (Overlay on source)
     uint32_t maxBlocks=12;       // blocks kept per read (the most worth translating first)
+    bool follow=false;           // with blocks: between two reads, follow each block as it moves (BlockFollow.h)
     bool operator==(const ScreenTextOptions&) const=default;
 };
 
@@ -39,6 +42,7 @@ struct ScreenTextBlock {
     float lineH=0;          // one line's height as a fraction of the picture's height
     uint32_t missedReads=0; // consecutive reads that did not find it (0: seen in the latest read)
     int64_t unseenMs=0;     // time since it was last seen (0 while seen)
+    bool followed=false;    // the box is where the block was found in the latest pictures, not where the last read put it
 };
 
 struct ScreenTextStatus {
@@ -79,6 +83,7 @@ public:
     void submitted(ID3D12Fence* fence,uint64_t value) override;
     void discarded() override;
 private:
+    bool recordRead(ID3D12GraphicsCommandList* list,const Frame& frame);
     struct State;
     std::shared_ptr<State> state_;
 };

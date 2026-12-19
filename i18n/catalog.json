@@ -57445,6 +57445,34 @@
    "tr": "Kaynak kaybolunca çeviriyi tut"
   },
   {
+   "zh": "跟随移动的文字",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "跟隨移動的文字",
+   "en": "Follow moving text",
+   "ja": "動くテキストに追従",
+   "ko": "움직이는 텍스트 따라가기",
+   "es": "Seguir el texto en movimiento",
+   "fr": "Suivre le texte qui bouge",
+   "de": "Bewegtem Text folgen",
+   "pt-BR": "Seguir texto em movimento",
+   "ru": "Следовать за движущимся текстом",
+   "tr": "Hareket eden metni izle"
+  },
+  {
+   "zh": "原文随角色移动（如头顶的对话气泡）时，译文每帧跟着移动，而不必等下一次识别。关闭可略省 CPU。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "原文隨角色移動（如頭頂的對話氣泡）時，譯文每幀跟著移動，而不必等下一次辨識。關閉可略省 CPU。",
+   "en": "When the source text moves (a speech bubble over a running character), the translation follows it frame by frame instead of waiting for the next read. Turn off to save a little CPU.",
+   "ja": "原文がキャラクターと一緒に動く場合（走るキャラの頭上の吹き出しなど）、次の認識を待たずに翻訳がフレームごとに追従します。オフにすると CPU を少し節約できます。",
+   "ko": "원문이 캐릭터와 함께 움직일 때(달리는 캐릭터 머리 위 말풍선 등) 다음 인식을 기다리지 않고 번역이 프레임마다 따라갑니다. 끄면 CPU를 조금 절약합니다.",
+   "es": "Cuando el texto original se mueve (un globo de diálogo sobre un personaje que corre), la traducción lo sigue fotograma a fotograma en lugar de esperar a la siguiente lectura. Desactívalo para ahorrar algo de CPU.",
+   "fr": "Quand le texte source bouge (une bulle au-dessus d'un personnage qui court), la traduction le suit image par image au lieu d'attendre la prochaine lecture. Désactivez pour économiser un peu de CPU.",
+   "de": "Bewegt sich der Originaltext (eine Sprechblase über einer rennenden Figur), folgt die Übersetzung ihm Bild für Bild, statt auf die nächste Erkennung zu warten. Ausschalten spart etwas CPU.",
+   "pt-BR": "Quando o texto original se move (um balão sobre um personagem correndo), a tradução o acompanha quadro a quadro em vez de esperar a próxima leitura. Desative para economizar um pouco de CPU.",
+   "ru": "Когда исходный текст движется (облачко над бегущим персонажем), перевод следует за ним кадр за кадром, не дожидаясь следующего распознавания. Отключите, чтобы немного разгрузить CPU.",
+   "tr": "Kaynak metin hareket ettiğinde (koşan bir karakterin üstündeki konuşma balonu), çeviri bir sonraki okumayı beklemeden kareden kareye onu izler. Biraz CPU tasarrufu için kapatın."
+  },
+  {
    "zh": "译文背景",
    "src": "qml/LiveTranslationDialog.qml",
    "zh-TW": "譯文背景",

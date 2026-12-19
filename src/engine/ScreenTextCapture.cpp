@@ -3,6 +3,7 @@
 // logic in ScreenText.cpp is ported from VI Translator (MIT License).
 #include "veyra/engine/ScreenTextCapture.h"
 #include "veyra/engine/ScreenText.h"
+#include "veyra/engine/BlockFollow.h"
 #include "veyra/Log.h"
 #include "veyra/RuntimePaths.h"
 
@@ -29,6 +30,7 @@
 #include <format>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -113,9 +115,8 @@ struct Tables {
 const Tables& tables(){static const Tables t;return t;}
 
 // The copied region as an RGBA8 crop, averaged down by an integer factor when wider than kMaxOcrWidth.
-screentext::Crop toCrop(const uint8_t* data,uint32_t pitch,DXGI_FORMAT format,uint32_t hdrMode,
-                        uint32_t width,uint32_t height,uint32_t& factor){
-    factor=std::max(1u,(width+kMaxOcrWidth-1)/kMaxOcrWidth);
+screentext::Crop toCropAt(const uint8_t* data,uint32_t pitch,DXGI_FORMAT format,uint32_t hdrMode,
+                          uint32_t width,uint32_t height,uint32_t factor){
     screentext::Crop crop;
     crop.w=width/factor;crop.h=height/factor;
     if(!crop.w||!crop.h)return {};
@@ -178,6 +179,47 @@ screentext::Crop toCrop(const uint8_t* data,uint32_t pitch,DXGI_FORMAT format,ui
         }
     }
     return crop;
+}
+
+screentext::Crop toCrop(const uint8_t* data,uint32_t pitch,DXGI_FORMAT format,uint32_t hdrMode,
+                        uint32_t width,uint32_t height,uint32_t& factor){
+    factor=std::max(1u,(width+kMaxOcrWidth-1)/kMaxOcrWidth);
+    return toCropAt(data,pitch,format,hdrMode,width,height,factor);
+}
+
+// Brightness of an RGBA8 pixel (what the follower correlates).
+inline uint8_t lumaOf(const uint8_t* p){return uint8_t((p[0]*77u+p[1]*150u+p[2]*29u)>>8);}
+
+// A window copied for the follower: one brightness cell per `factor` x `factor` pixels.
+follow::Gray windowGray(const uint8_t* data,uint32_t pitch,DXGI_FORMAT format,uint32_t hdrMode,
+                        uint32_t width,uint32_t height,uint32_t factor){
+    const auto crop=toCropAt(data,pitch,format,hdrMode,width,height,factor);
+    follow::Gray g;
+    if(!crop.w||!crop.h)return g;
+    g.w=int(crop.w);g.h=int(crop.h);
+    g.px.resize(size_t(g.w)*size_t(g.h));
+    for(size_t i=0;i<g.px.size();++i)g.px[i]=lumaOf(&crop.rgba[i*4]);
+    return g;
+}
+
+// The OCR's picture (crop: frame pixels from (left,top), `cropFactor` frame pixels per crop pixel) as brightness cells of
+// `cell` frame pixels (a multiple of cropFactor), the cells gx0.. gy0.. of the frame's grid. Empty when they leave the crop.
+follow::Gray cellsFromCrop(const screentext::Crop& crop,uint32_t left,uint32_t top,uint32_t cropFactor,uint32_t cell,
+                           int gx0,int gy0,int gw,int gh){
+    follow::Gray g;
+    if(crop.rgba.empty()||gw<=0||gh<=0||cropFactor==0||cell%cropFactor!=0)return g;
+    const int k=int(cell/cropFactor);
+    g.w=gw;g.h=gh;g.px.resize(size_t(gw)*size_t(gh));
+    for(int cy=0;cy<gh;++cy)for(int cx=0;cx<gw;++cx){
+        const int64_t fx=int64_t(gx0+cx)*cell-left,fy=int64_t(gy0+cy)*cell-top;
+        if(fx<0||fy<0)return {};
+        const int64_t x0=fx/int64_t(cropFactor),y0=fy/int64_t(cropFactor);
+        if(x0+k>int64_t(crop.w)||y0+k>int64_t(crop.h))return {};
+        unsigned sum=0;
+        for(int dy=0;dy<k;++dy)for(int dx=0;dx<k;++dx)sum+=lumaOf(&crop.rgba[(size_t(y0+dy)*crop.w+size_t(x0+dx))*4]);
+        g.px[size_t(cy)*size_t(gw)+size_t(cx)]=uint8_t(sum/unsigned(k*k));
+    }
+    return g;
 }
 
 bool debugEnabled(){
@@ -316,6 +358,37 @@ struct ScreenTextCapture::State {
         uint64_t value=0,order=0,epoch=0;
         DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;
         uint32_t width=0,height=0,pitch=0,hdrMode=0,frameWidth=0,frameHeight=0,left=0,top=0;
+        int64_t capturedMs=0;
+    };
+    // Copies of small windows of the picture for the follower (BlockFollow.h): several per read, every frame.
+    static constexpr unsigned kFollowSlots=3;
+    struct FollowSlot {
+        struct Piece {follow::Window window;uint64_t offset=0;uint32_t pitch=0;};
+        std::atomic<int> state{0}; // as Slot
+        ComPtr<ID3D12Resource> buffer;
+        ComPtr<ID3D12Device> device;
+        uint64_t capacity=0,used=0;
+        ComPtr<ID3D12Fence> fence;
+        uint64_t value=0,order=0,epoch=0;
+        DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;
+        uint32_t hdrMode=0,frameWidth=0,frameHeight=0;
+        int64_t capturedMs=0;
+        std::vector<Piece> pieces;
+    };
+    // What the OCR thread hands the follower thread after a read.
+    struct SeedBatch {
+        bool valid=false;
+        uint64_t epoch=0;
+        int64_t t0=0;
+        int frameW=0,frameH=0,factor=1;
+        std::vector<follow::Seed> seeds;
+        std::vector<uint64_t> keep;
+    };
+    // What the follower thread wants copied next.
+    struct FollowPlan {
+        uint64_t epoch=0;
+        int frameW=0,frameH=0;
+        std::vector<follow::Window> windows;
     };
     std::atomic<bool> armed{false},shutdown{false},busy{false};
     std::atomic<uint64_t> epoch{1};
@@ -330,16 +403,32 @@ struct ScreenTextCapture::State {
     ScreenTextStatus published;
     std::vector<screentext::TrackedBlock> publishedBlocks; // with `published.blocks` (unseenMs is worked out in status())
     std::thread worker;
+    // The follower (options.follow): its own thread, because a read of the OCR takes longer than a frame.
+    std::atomic<bool> followOn{false};
+    std::array<FollowSlot,kFollowSlots> followSlots;
+    HANDLE followWake=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    HANDLE followGpuDone=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    HANDLE followDone=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+    std::mutex followMutex; // pendingSeeds, plan
+    SeedBatch pendingSeeds;
+    FollowPlan plan;
+    std::unordered_map<uint64_t,std::array<float,4>> followBoxes; // under `mutex`: where each followed block is now (u0,v0,u1,v1)
+    std::thread followWorker;
     // Engine thread only.
+    int followPending=-1;
+    int64_t lastFollowMs=INT64_MIN/2;
+    uint64_t followOrder=0;
     int pending=-1;
     int64_t lastRecordMs=INT64_MIN/2;
     uint64_t nextOrder=0;
     bool formatLogged=false,allocationLogged=false;
 
     ~State(){
-        for(HANDLE h:{wake,gpuDone,done})if(h)CloseHandle(h);
+        for(HANDLE h:{wake,gpuDone,done,followWake,followGpuDone,followDone})if(h)CloseHandle(h);
     }
     void run();
+    void runFollow();
+    bool recordFollow(ID3D12GraphicsCommandList* list,const PresentCapture::Frame& frame);
 };
 
 void ScreenTextCapture::State::run(){
@@ -386,6 +475,7 @@ void ScreenTextCapture::State::run(){
         }
         screentext::Crop crop;
         uint32_t factor=1,left=0,top=0,frameWidth=0,frameHeight=0;
+        int64_t capturedMs=0;
         if(take>=0){
             auto& slot=slots[size_t(take)];
             void* mapped=nullptr;
@@ -396,7 +486,7 @@ void ScreenTextCapture::State::run(){
                 const D3D12_RANGE none{0,0};
                 slot.buffer->Unmap(0,&none);
             }else log::warn("screen-text",std::format("readback Map hr=0x{:08X}",unsigned(hr)));
-            left=slot.left;top=slot.top;frameWidth=slot.frameWidth;frameHeight=slot.frameHeight;
+            left=slot.left;top=slot.top;frameWidth=slot.frameWidth;frameHeight=slot.frameHeight;capturedMs=slot.capturedMs;
             slot.state.store(0,std::memory_order_release);
         }
         if(!on){tracker.reset();blockTracker.reset();blockLooks.clear();continue;}
@@ -477,6 +567,12 @@ void ScreenTextCapture::State::run(){
                 for(size_t i=0;i<now.size();++i)diff+=unsigned(std::abs(int(now[i])-int(saved->second[i])));
                 return double(diff)/double(now.size())<5.0; // text that went away changes the brightness of its box far more
             };
+            if(o.follow){
+                // blocks that were followed are matched where they are now, not where they were last read
+                std::unordered_map<uint64_t,std::array<float,4>> now;
+                {std::lock_guard lock(mutex);now=followBoxes;}
+                for(const auto& [id,box]:now)blockTracker.relocate(id,box[0],box[1],box[2],box[3]);
+            }
             blockTracker.feed(blocks,reading.sure,readAt,stillThere);
             // remember the look of every block that was read now, forget the ones no longer followed
             const auto followed=blockTracker.shown();
@@ -490,6 +586,50 @@ void ScreenTextCapture::State::run(){
                 }else if(const auto old=blockLooks.find(b.id);old!=blockLooks.end())kept[b.id]=old->second;
             }
             blockLooks=std::move(kept);
+            if(o.follow&&frameWidth&&frameHeight&&!crop.rgba.empty()&&capturedMs){
+                // The blocks seen in this read give the follower their look (a template cut from the picture the OCR read)
+                // and their box; the ones not seen now are followed on from the pictures that come.
+                SeedBatch batch;
+                batch.valid=true;batch.epoch=generation;batch.t0=capturedMs;
+                batch.frameW=int(frameWidth);batch.frameH=int(frameHeight);
+                const uint32_t cell=factor*uint32_t(std::max(1.0,std::ceil(double(frameWidth)/double(factor)/1280.0)));
+                batch.factor=int(cell);
+                std::unordered_map<uint64_t,std::array<float,4>> now;
+                {std::lock_guard lock(mutex);now=followBoxes;}
+                for(const auto& b:followed){
+                    batch.keep.push_back(b.id);
+                    if(b.missedReads||b.lastSeenMs!=readAt)continue;
+                    // this block's box in the read: the block of the read with its text that is nearest to where it is followed now
+                    float cu=(b.u0+b.u1)/2,cv=(b.v0+b.v1)/2;
+                    if(const auto at=now.find(b.id);at!=now.end()){cu=(at->second[0]+at->second[2])/2;cv=(at->second[1]+at->second[3])/2;}
+                    const screentext::Block* best=nullptr;float bestDist=1e9f;
+                    for(const auto& x:blocks){
+                        if(!screentext::similarAtLeast(x.text,b.text,0.6))continue;
+                        const float d=std::hypot((x.u0+x.u1)/2-cu,((x.v0+x.v1)/2-cv)*float(frameHeight)/float(frameWidth));
+                        if(d<bestDist){bestDist=d;best=&x;}
+                    }
+                    if(!best)for(const auto& x:blocks){
+                        const float iou=screentext::blockIou(x,screentext::Block{L"",b.u0,b.v0,b.u1,b.v1});
+                        if(iou>=0.3f&&(!best||1.0f-iou<bestDist)){bestDist=1.0f-iou;best=&x;}
+                    }
+                    if(!best)continue;
+                    const double bx0=double(best->u0)*frameWidth,by0=double(best->v0)*frameHeight,bx1=double(best->u1)*frameWidth,by1=double(best->v1)*frameHeight;
+                    const double h=by1-by0;
+                    const double padX=std::max(3.0*cell,0.4*h),padY=std::max(2.0*cell,0.3*h);
+                    const int gxMin=int((left+cell-1)/cell),gyMin=int((top+cell-1)/cell);
+                    const int gxMax=int((uint64_t(left)+uint64_t(crop.w)*factor)/cell),gyMax=int((uint64_t(top)+uint64_t(crop.h)*factor)/cell);
+                    const int gx0=std::max(gxMin,int(std::floor((bx0-padX)/cell))),gy0=std::max(gyMin,int(std::floor((by0-padY)/cell)));
+                    const int gx1=std::min(gxMax,int(std::ceil((bx1+padX)/cell))),gy1=std::min(gyMax,int(std::ceil((by1+padY)/cell)));
+                    if(gx1-gx0<4||gy1-gy0<2||size_t(gx1-gx0)*size_t(gy1-gy0)>30000)continue;
+                    follow::Seed seed;
+                    seed.id=b.id;seed.tx=gx0*int(cell);seed.ty=gy0*int(cell);seed.box={bx0,by0,bx1,by1};
+                    seed.tmpl=cellsFromCrop(crop,left,top,factor,cell,gx0,gy0,gx1-gx0,gy1-gy0);
+                    if(seed.tmpl.empty())continue;
+                    batch.seeds.push_back(std::move(seed));
+                }
+                {std::lock_guard lock(followMutex);pendingSeeds=std::move(batch);}
+                if(followWake)SetEvent(followWake);
+            }
         }else{blockTracker.reset();blockLooks.clear();}
         if(o.blocks&&!debugDir.empty()){
             std::string dump;
@@ -525,12 +665,179 @@ void ScreenTextCapture::State::run(){
     SetEvent(done);
 }
 
+
+void ScreenTextCapture::State::runFollow(){
+    follow::Follower follower;
+    uint64_t followEpoch=0;
+    uint64_t steps=0,fed=0,found=0;double stepMs=0;
+    int64_t summaryAt=nowMs();
+    while(!shutdown.load()){
+        HANDLE events[2]={followWake,followGpuDone};
+        WaitForMultipleObjects(2,events,FALSE,50);
+        if(shutdown.load())break;
+        const uint64_t generation=epoch.load();
+        const bool on=armed.load()&&followOn.load();
+        if(!on||followEpoch!=generation){
+            // stopped, or another picture: nothing followed any more
+            if(follower.size()){follower.reset();}
+            followEpoch=generation;
+            {
+                // a read of the new generation may already have handed over its blocks: only older ones are dropped
+                std::lock_guard lock(followMutex);
+                if(pendingSeeds.epoch!=generation)pendingSeeds=SeedBatch{};
+                plan=FollowPlan{};
+            }
+            {std::lock_guard lock(mutex);followBoxes.clear();}
+        }
+        // copies that landed: oldest first (frames in order); with the follower off they are only let go
+        std::array<int,kFollowSlots> landed{};
+        unsigned count=0;
+        for(unsigned i=0;i<kFollowSlots;++i){
+            auto& slot=followSlots[i];
+            if(slot.state.load(std::memory_order_acquire)!=2)continue;
+            const uint64_t completed=slot.fence?slot.fence->GetCompletedValue():UINT64_MAX;
+            if(completed!=UINT64_MAX&&completed<slot.value)continue;
+            landed[count++]=int(i);
+        }
+        std::sort(landed.begin(),landed.begin()+count,[&](int a,int b){return followSlots[size_t(a)].order<followSlots[size_t(b)].order;});
+        if(!on){
+            for(unsigned k=0;k<count;++k)followSlots[size_t(landed[k])].state.store(0,std::memory_order_release);
+            continue;
+        }
+        const auto begin=std::chrono::steady_clock::now();
+        SeedBatch batch;
+        {std::lock_guard lock(followMutex);if(pendingSeeds.valid){batch=std::move(pendingSeeds);pendingSeeds=SeedBatch{};}}
+        if(batch.valid&&batch.epoch==generation){
+            follower.setFrame(batch.frameW,batch.frameH,batch.factor);
+            follower.seed(batch.t0,batch.seeds,batch.keep);
+        }
+        for(unsigned k=0;k<count;++k){
+            auto& slot=followSlots[size_t(landed[k])];
+            const bool usable=slot.epoch==generation&&slot.fence&&int(slot.frameWidth)==follower.frameWidth()&&int(slot.frameHeight)==follower.frameHeight()&&follower.size()>0;
+            void* mapped=nullptr;
+            if(usable){
+                const D3D12_RANGE readRange{0,size_t(slot.used)};
+                if(FAILED(slot.buffer->Map(0,&readRange,&mapped)))mapped=nullptr;
+            }
+            if(mapped){
+                for(const auto& piece:slot.pieces){
+                    const auto gray=windowGray(static_cast<const uint8_t*>(mapped)+piece.offset,piece.pitch,slot.format,slot.hdrMode,
+                                               uint32_t(piece.window.w),uint32_t(piece.window.h),uint32_t(follower.factor()));
+                    ++fed;
+                    if(follower.feed(piece.window,gray,slot.capturedMs))++found;
+                }
+                const D3D12_RANGE none{0,0};
+                slot.buffer->Unmap(0,&none);
+            }
+            slot.state.store(0,std::memory_order_release);
+        }
+        // publish: where the blocks are now, and what to copy next
+        const auto placed=follower.placed(nowMs());
+        {
+            std::lock_guard lock(mutex);
+            followBoxes.clear();
+            const double fw=std::max(1,follower.frameWidth()),fh=std::max(1,follower.frameHeight());
+            if(epoch.load()==generation)
+                for(const auto& p:placed)if(!p.lost)followBoxes[p.id]={float(p.box.x0/fw),float(p.box.y0/fh),float(p.box.x1/fw),float(p.box.y1/fh)};
+        }
+        {
+            auto windows=follower.windows(nowMs());
+            std::lock_guard lock(followMutex);
+            plan.epoch=generation;plan.frameW=follower.frameWidth();plan.frameH=follower.frameHeight();plan.windows=std::move(windows);
+        }
+        stepMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+        ++steps;
+        if(nowMs()-summaryAt>=60000){
+            // timing and counts only, never the text
+            if(fed)log::info("screen-text",std::format("follow windows={} found={} avgStepMs={:.2f} followed={}",fed,found,steps?stepMs/double(steps):0.0,follower.size()));
+            summaryAt=nowMs();steps=fed=found=0;stepMs=0;
+        }
+    }
+    SetEvent(followDone);
+}
+
+bool ScreenTextCapture::State::recordFollow(ID3D12GraphicsCommandList* list,const PresentCapture::Frame& frame){
+    if(!followOn.load(std::memory_order_relaxed)||!armed.load(std::memory_order_relaxed)||!list||!frame.texture||frame.generated||followPending>=0)return false;
+    const int64_t now=nowMs();
+    if(now-lastFollowMs<8)return false; // at most ~120 copies a second
+    const uint32_t bpp=bytesPerPixel(frame.format);
+    if(!bpp)return false;
+    std::vector<follow::Window> windows;
+    {
+        std::unique_lock lock(followMutex,std::try_to_lock);
+        if(!lock)return false; // never wait on the follower here
+        if(plan.epoch!=epoch.load()||plan.frameW!=int(frame.width)||plan.frameH!=int(frame.height)||plan.windows.empty())return false;
+        windows=plan.windows;
+    }
+    unsigned index=kFollowSlots;
+    for(unsigned i=0;i<kFollowSlots;++i){
+        int expected=0;
+        if(followSlots[i].state.compare_exchange_strong(expected,1,std::memory_order_acquire)){index=i;break;}
+    }
+    if(index==kFollowSlots)return false;
+    auto& slot=followSlots[index];
+    auto release=[&]{slot.state.store(0,std::memory_order_release);return false;};
+    slot.pieces.clear();
+    uint64_t bytes=0;
+    for(const auto& w:windows){
+        if(w.w<=0||w.h<=0||w.x<0||w.y<0||uint32_t(w.x+w.w)>frame.width||uint32_t(w.y+w.h)>frame.height)continue;
+        FollowSlot::Piece piece;
+        piece.window=w;
+        piece.pitch=(uint32_t(w.w)*bpp+D3D12_TEXTURE_DATA_PITCH_ALIGNMENT-1)&~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT-1);
+        piece.offset=(bytes+D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT-1)&~uint64_t(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT-1);
+        bytes=piece.offset+uint64_t(piece.pitch)*uint64_t(w.h);
+        slot.pieces.push_back(piece);
+    }
+    if(slot.pieces.empty())return release();
+    ComPtr<ID3D12Device> device;
+    if(FAILED(frame.texture->GetDevice(IID_PPV_ARGS(&device))))return release();
+    if(!slot.buffer||slot.device.Get()!=device.Get()||slot.capacity<bytes){
+        if(slot.buffer&&slot.fence&&slot.fence->GetCompletedValue()<slot.value)return release();
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC desc{};desc.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width=(bytes+65535)&~uint64_t(65535);desc.Height=1;desc.DepthOrArraySize=1;desc.MipLevels=1;
+        desc.SampleDesc.Count=1;desc.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ComPtr<ID3D12Resource> buffer;
+        if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&buffer))))return release();
+        slot.buffer=std::move(buffer);slot.device=device;slot.capacity=desc.Width;slot.fence.Reset();slot.value=0;
+    }
+    D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource=frame.texture;barrier.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_COMMON;barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+    list->ResourceBarrier(1,&barrier);
+    for(const auto& piece:slot.pieces){
+        D3D12_TEXTURE_COPY_LOCATION target{},source{};
+        target.pResource=slot.buffer.Get();target.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        target.PlacedFootprint.Offset=piece.offset;
+        target.PlacedFootprint.Footprint={frame.format,UINT(piece.window.w),UINT(piece.window.h),1,piece.pitch};
+        source.pResource=frame.texture;source.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;source.SubresourceIndex=0;
+        const D3D12_BOX box{UINT(piece.window.x),UINT(piece.window.y),0,UINT(piece.window.x+piece.window.w),UINT(piece.window.y+piece.window.h),1};
+        list->CopyTextureRegion(&target,0,0,0,&source,&box);
+    }
+    std::swap(barrier.Transition.StateBefore,barrier.Transition.StateAfter);
+    list->ResourceBarrier(1,&barrier);
+    slot.used=bytes;slot.format=frame.format;slot.hdrMode=frame.hdrMode;
+    slot.frameWidth=frame.width;slot.frameHeight=frame.height;slot.capturedMs=now;slot.epoch=epoch.load();
+    followPending=int(index);lastFollowMs=now;
+    return true;
+}
+
 ScreenTextCapture::ScreenTextCapture():state_(std::make_shared<State>()){}
 
 ScreenTextCapture::~ScreenTextCapture(){
     auto& s=*state_;
     s.armed=false;s.shutdown=true;
     if(s.wake)SetEvent(s.wake);
+    if(s.followWake)SetEvent(s.followWake);
+    if(s.followWorker.joinable()){
+        if(s.followDone&&WaitForSingleObject(s.followDone,3000)==WAIT_OBJECT_0)s.followWorker.join();
+        else{
+            s.followWorker.detach(); // the worker keeps the state alive until it returns
+            log::error("screen-text","follower still busy at shutdown; worker detached");
+            if(s.worker.joinable())s.worker.detach();
+            return;
+        }
+    }
     if(s.worker.joinable()){
         if(s.done&&WaitForSingleObject(s.done,8000)==WAIT_OBJECT_0)s.worker.join();
         else{
@@ -549,6 +856,14 @@ ScreenTextCapture::~ScreenTextCapture(){
         if(event&&SUCCEEDED(slot.fence->SetEventOnCompletion(slot.value,event))&&WaitForSingleObject(event,2000)==WAIT_OBJECT_0)continue;
         slot.buffer.Detach(); // never released under a copy still in flight
         log::error("screen-text","readback still pending at shutdown; buffer retained");
+    }
+    for(auto& slot:s.followSlots){
+        if(!slot.fence||!slot.buffer)continue;
+        const uint64_t completed=slot.fence->GetCompletedValue();
+        if(completed==UINT64_MAX||completed>=slot.value)continue;
+        if(event&&SUCCEEDED(slot.fence->SetEventOnCompletion(slot.value,event))&&WaitForSingleObject(event,2000)==WAIT_OBJECT_0)continue;
+        slot.buffer.Detach();
+        log::error("screen-text","follow readback still pending at shutdown; buffer retained");
     }
     if(event)CloseHandle(event);
 }
@@ -571,6 +886,11 @@ void ScreenTextCapture::start(const ScreenTextOptions& requested){
         try{s.worker=std::thread([state=state_]{state->run();});}
         catch(const std::exception&){s.published.failed=true;s.published.error=L"无法启动画面文字识别";return;}
     }
+    s.followOn=o.blocks&&o.follow;
+    if(s.followOn.load()&&!s.followWorker.joinable()&&s.followWake&&s.followGpuDone&&s.followDone){
+        try{s.followWorker=std::thread([state=state_]{state->runFollow();});}
+        catch(const std::exception&){s.followOn=false;log::warn("screen-text","cannot start the follower thread");}
+    }
     const bool changed=!(o==s.options);
     // (a dragged custom region changes on every slider step: only language/filter changes are logged)
     const bool noted=o.language!=s.options.language||o.centeredOnly!=s.options.centeredOnly||o.intervalMs!=s.options.intervalMs;
@@ -582,6 +902,8 @@ void ScreenTextCapture::start(const ScreenTextOptions& requested){
         ++s.epoch;
         if(!s.published.text.empty()){s.published.text.clear();++s.published.sequence;}
         s.publishedBlocks.clear();
+        s.followBoxes.clear();
+        if(s.followWake)SetEvent(s.followWake);
     }
     if(!wasArmed){
         s.published.reads=0;
@@ -600,8 +922,10 @@ void ScreenTextCapture::stop(){
     std::lock_guard lock(s.mutex);
     if(!s.armed.exchange(false))return;
     ++s.epoch;
+    if(s.followWake)SetEvent(s.followWake);
     s.published.active=false;
     s.publishedBlocks.clear();
+    s.followBoxes.clear();
     if(!s.published.text.empty()){s.published.text.clear();++s.published.sequence;}
     log::info("screen-text",std::format("disabled reads={}",s.published.reads));
     if(s.wake)SetEvent(s.wake);
@@ -612,8 +936,10 @@ void ScreenTextCapture::sessionEnded(){
     std::lock_guard lock(s.mutex);
     ++s.epoch;
     s.publishedBlocks.clear();
+    s.followBoxes.clear();
     if(!s.published.text.empty()){s.published.text.clear();++s.published.sequence;}
     if(s.wake)SetEvent(s.wake);
+    if(s.followWake)SetEvent(s.followWake);
 }
 
 ScreenTextStatus ScreenTextCapture::status()const{
@@ -627,6 +953,10 @@ ScreenTextStatus ScreenTextCapture::status()const{
         ScreenTextBlock block;
         block.id=b.id;block.text=b.text;block.u0=b.u0;block.v0=b.v0;block.u1=b.u1;block.v1=b.v1;
         block.lines=b.lines;block.lineH=b.lineH;block.missedReads=b.missedReads;
+        if(const auto at=s.followBoxes.find(b.id);at!=s.followBoxes.end()){
+            block.u0=at->second[0];block.v0=at->second[1];block.u1=at->second[2];block.v1=at->second[3];
+            block.followed=true;
+        }
         // A reader that stopped (source lost, GPU stall) must not keep a block on screen for ever:
         // when no read has come for a few intervals, the block counts as missed.
         const int64_t age=std::max<int64_t>(0,now-b.lastSeenMs);
@@ -640,6 +970,12 @@ ScreenTextStatus ScreenTextCapture::status()const{
 }
 
 bool ScreenTextCapture::record(ID3D12GraphicsCommandList* list,const Frame& frame){
+    const bool read=recordRead(list,frame);
+    const bool follow=state_->recordFollow(list,frame);
+    return read||follow;
+}
+
+bool ScreenTextCapture::recordRead(ID3D12GraphicsCommandList* list,const Frame& frame){
     auto& s=*state_;
     // Off, a generated (interpolated) frame, a read still in flight or not yet due: nothing.
     if(!s.armed.load(std::memory_order_relaxed)||!list||!frame.texture||frame.generated||s.pending>=0||s.busy.load())return false;
@@ -703,13 +1039,23 @@ bool ScreenTextCapture::record(ID3D12GraphicsCommandList* list,const Frame& fram
     std::swap(barrier.Transition.StateBefore,barrier.Transition.StateAfter);
     list->ResourceBarrier(1,&barrier); // back in COMMON, as the presenter hands it over
     slot.format=frame.format;slot.width=width;slot.height=height;slot.pitch=pitch;slot.hdrMode=frame.hdrMode;
-    slot.frameWidth=frame.width;slot.frameHeight=frame.height;slot.left=x0;slot.top=y0;slot.epoch=generation;
+    slot.frameWidth=frame.width;slot.frameHeight=frame.height;slot.left=x0;slot.top=y0;slot.epoch=generation;slot.capturedMs=now;
     s.pending=int(index);s.lastRecordMs=now;
     return true;
 }
 
 void ScreenTextCapture::submitted(ID3D12Fence* fence,uint64_t value){
     auto& s=*state_;
+    if(s.followPending>=0){
+        auto& slot=s.followSlots[size_t(s.followPending)];
+        s.followPending=-1;
+        if(!fence||!value)slot.state.store(0,std::memory_order_release);
+        else{
+            slot.fence=fence;slot.value=value;slot.order=++s.followOrder;
+            slot.state.store(2,std::memory_order_release);
+            if(s.followGpuDone)fence->SetEventOnCompletion(value,s.followGpuDone); // wakes the follower when the copy lands
+        }
+    }
     if(s.pending<0)return;
     auto& slot=s.slots[size_t(s.pending)];
     s.pending=-1;
@@ -722,6 +1068,10 @@ void ScreenTextCapture::submitted(ID3D12Fence* fence,uint64_t value){
 
 void ScreenTextCapture::discarded(){
     auto& s=*state_;
+    if(s.followPending>=0){
+        s.followSlots[size_t(s.followPending)].state.store(0,std::memory_order_release);
+        s.followPending=-1;
+    }
     if(s.pending<0)return;
     s.slots[size_t(s.pending)].state.store(0,std::memory_order_release);
     s.pending=-1;

@@ -155,6 +155,8 @@ public:
     bool feed(const std::vector<Block>& blocks,bool sure,int64_t nowMs,const StillThere& stillThere={});
     // Settled blocks only, in the order they appeared.
     std::vector<TrackedBlock> shown()const;
+    // Where a followed block is now (it moved since it was read): the next read is matched against this box.
+    void relocate(uint64_t id,float u0,float v0,float u1,float v1);
     void reset();
 private:
     struct Entry {

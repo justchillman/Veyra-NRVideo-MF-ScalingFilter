@@ -809,6 +809,13 @@ std::vector<TrackedBlock> BlockTracker::shown()const{
     return out;
 }
 
+void BlockTracker::relocate(uint64_t id,float u0,float v0,float u1,float v1){
+    for(auto& e:entries_)if(e.block.id==id){
+        e.block.u0=u0;e.block.v0=v0;e.block.u1=u1;e.block.v1=v1;e.pending=false;
+        return;
+    }
+}
+
 void BlockTracker::reset(){entries_.clear();orderCounter_=0;}
 
 } // namespace veyra::engine::screentext

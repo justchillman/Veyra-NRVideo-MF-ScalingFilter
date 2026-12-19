@@ -1,3 +1,4 @@
+#include <chrono>
 #include <windows.h>
 #include <vector>
 #include <iostream>
@@ -380,6 +381,22 @@ int wmain(int argc,wchar_t** argv){
                 if(gg>60&&gg>2*rr){g.top=std::min<LONG>(g.top,y);g.bottom=std::max<LONG>(g.bottom,y);}
             }
             check(r.bottom>=r.top&&g.bottom>=g.top&&r.bottom<g.top,"overlay: blocks that would overlap are moved apart");
+        }
+        // Boxes that follow moving text are drawn again every frame they move: six blocks on a 1080p canvas must cost
+        // far less than a frame.
+        {
+            resize(1920,1080);
+            SubtitleView moving=ov;moving.overlayBackground=2;moving.overlayOpacity=85;
+            const int rounds=120;
+            const auto begin=std::chrono::steady_clock::now();
+            for(int i=0;i<rounds;++i){
+                std::vector<SubtitleLine> lines;
+                for(int k=0;k<6;++k)lines.push_back(anchored(L"HHHH HHHH HHHH",0xff0000,.05+.14*k+.0004*i,.2+.1*k,.17+.14*k+.0004*i,.25+.1*k,1));
+                updateSubtitleOverlay(overlay,lines,moving);
+            }
+            const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count()/rounds;
+            std::cout<<"overlay: six moving boxes at 1080p: "<<ms<<" ms per redraw\n";
+            check(ms<12.0,"overlay: redrawing six moving boxes costs well under a 60 Hz frame");
         }
         // an ordinary caption next to an overlay one is untouched by the anchor pass
         {

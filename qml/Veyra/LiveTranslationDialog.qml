@@ -663,6 +663,18 @@ DialogLayer {
             }
         }
         VRow {
+            objectName: "live-overlay-follow-row"
+            visible: root.overlayChosen
+            label: qsTr("跟随移动的文字")
+            hintBelow: true
+            hint: qsTr("原文随角色移动（如头顶的对话气泡）时，译文每帧跟着移动，而不必等下一次识别。关闭可略省 CPU。")
+            VSwitch {
+                objectName: "live-overlay-follow"
+                checked: veyra.preferences.liveOverlayFollow ?? true
+                onToggled: value => veyra.setPreference("liveOverlayFollow", value)
+            }
+        }
+        VRow {
             objectName: "live-overlay-background-row"
             visible: root.overlayChosen
             label: qsTr("译文背景")
@@ -760,6 +772,7 @@ DialogLayer {
                 veyra.setPreference("liveOverlayFontMode", 0)
                 veyra.setPreference("liveOverlayMaxBlocks", 32)
                 veyra.setPreference("liveOverlayHoldSeconds", 0.8)
+                veyra.setPreference("liveOverlayFollow", true)
                 veyra.setPreference("liveOverlayBackground", 0)
                 veyra.setPreference("liveOverlayBlurStrength", 50)
                 veyra.setPreference("liveOverlayBackgroundOpacity", 85)

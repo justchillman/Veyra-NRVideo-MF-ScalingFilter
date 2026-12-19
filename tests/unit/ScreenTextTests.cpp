@@ -209,6 +209,25 @@ Block blk(const wchar_t* text, float u0, float v0, float u1, float v1) {
     Block b; b.text = text; b.u0 = u0; b.v0 = v0; b.u1 = u1; b.v1 = v1; return b;
 }
 
+// Two bubbles that say the same thing (two characters, one "Hello!") are told apart by where each is being followed.
+void blockRelocate() {
+    BlockTracker t;
+    t.feed({blk(L"Hello there!", .20f, .30f, .30f, .33f), blk(L"Hello there!", .70f, .30f, .80f, .33f)}, true, 0);
+    t.feed({blk(L"Hello there!", .20f, .30f, .30f, .33f), blk(L"Hello there!", .70f, .30f, .80f, .33f)}, true, 600);
+    const auto shown = t.shown();
+    check(shown.size() == 2, "two blocks with the same text");
+    const auto left = shown[0].id, right = shown[1].id;
+    // the left one ran to the right, the right one to the left: they swapped places between the reads
+    t.relocate(left, .60f, .30f, .70f, .33f);
+    t.relocate(right, .30f, .30f, .40f, .33f);
+    t.feed({blk(L"Hello there!", .62f, .30f, .72f, .33f), blk(L"Hello there!", .28f, .30f, .38f, .33f)}, true, 1200);
+    const auto after = t.shown();
+    check(after.size() == 2 && after[0].id == left && after[0].u0 > .55f && after[1].id == right && after[1].u0 < .35f,
+          "a block that was followed is matched where it is now, not where it was read");
+    t.relocate(9999, .1f, .1f, .2f, .2f);
+    check(t.shown().size() == 2, "relocating an unknown block does nothing");
+}
+
 void blockTracker() {
     BlockTracker t;
     check(!t.feed({blk(L"Go to the guard.", .2f, .2f, .5f, .25f)}, true, 0) && t.shown().empty(), "first sight is not shown yet");
@@ -365,5 +384,6 @@ int main() {
     tracker();
     blocks();
     blockTracker();
+    blockRelocate();
     return failures ? 1 : 0;
 }

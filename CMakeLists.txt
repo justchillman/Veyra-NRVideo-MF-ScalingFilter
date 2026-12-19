@@ -246,6 +246,12 @@ add_executable(veyra_overlay_presenter_tests tests/unit/OverlayPresenterTests.cp
 target_compile_features(veyra_overlay_presenter_tests PRIVATE cxx_std_20)
 add_test(NAME veyra_overlay_presenter COMMAND veyra_overlay_presenter_tests)
 
+# Following text blocks between OCR reads (include/veyra/engine/BlockFollow.h, no Windows).
+add_executable(veyra_block_follow_tests tests/unit/BlockFollowTests.cpp src/engine/BlockFollow.cpp)
+target_compile_features(veyra_block_follow_tests PRIVATE cxx_std_20)
+target_link_libraries(veyra_block_follow_tests PRIVATE veyra_base)
+add_test(NAME veyra_block_follow COMMAND veyra_block_follow_tests)
+
 add_executable(veyra_export_timeline_tests tests/unit/ExportTimelineTests.cpp)
 target_compile_features(veyra_export_timeline_tests PRIVATE cxx_std_20)
 target_link_libraries(veyra_export_timeline_tests PRIVATE veyra_base)
@@ -2198,7 +2204,7 @@ add_executable(veyra_sr_reconstruction_tests tests/integration/SrReconstructionT
   target_link_libraries(veyra_engine PUBLIC veyra_virtualcam_transport advapi32)
   # On-screen text for live translation: OCR reading logic (portable, ported from
   # VI Translator, MIT) and the Windows OCR reader of the presented picture.
-  target_sources(veyra_engine PRIVATE src/engine/ScreenText.cpp src/engine/ScreenTextCapture.cpp)
+  target_sources(veyra_engine PRIVATE src/engine/ScreenText.cpp src/engine/BlockFollow.cpp src/engine/ScreenTextCapture.cpp)
   target_link_libraries(veyra_engine PRIVATE windowsapp)
   add_dependencies(veyra_engine veyra_shader_virtual_camera_nv12)
   target_compile_options(veyra_engine PRIVATE /utf-8)
@@ -2368,6 +2374,12 @@ target_link_options(veyra_hdr_tuning_tests PRIVATE /STACK:33554432)
   target_compile_options(veyra_gpu_overlay_blur_tests PRIVATE /utf-8)
   target_compile_definitions(veyra_gpu_overlay_blur_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   target_link_libraries(veyra_gpu_overlay_blur_tests PRIVATE veyra_engine d3d12 dxgi)
+  # Overlay on source, "Follow moving text": the real ScreenTextCapture on a D3D12 picture with Windows OCR.
+  add_executable(veyra_screen_text_follow_tests tests/integration/ScreenTextFollowTests.cpp)
+  target_compile_features(veyra_screen_text_follow_tests PRIVATE cxx_std_20)
+  target_compile_options(veyra_screen_text_follow_tests PRIVATE /utf-8)
+  target_compile_definitions(veyra_screen_text_follow_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_link_libraries(veyra_screen_text_follow_tests PRIVATE veyra_engine d3d12 dxgi gdiplus)
   add_executable(veyra_subtitle_overlay_tests tests/integration/SubtitleOverlayTests.cpp)
   target_compile_features(veyra_subtitle_overlay_tests PRIVATE cxx_std_20)
   target_compile_options(veyra_subtitle_overlay_tests PRIVATE /utf-8)
