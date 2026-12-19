@@ -260,6 +260,34 @@ Item {
             dialog.translation.supported = true
         }
 
+        // Hold S (or the button) hides the translated captions; choosing "Overlay on source" turns the live translation on.
+        function test_liveTranslationHoldHideAndOverlayTurnsItOn() {
+            const host = createTemporaryObject(liveTranslationFixture, root)
+            verify(host !== null)
+            const dialog = findChild(host, "live-translation-dialog")
+            tryCompare(dialog, "shown", true)
+            const row = findChild(dialog, "live-translation-hide-row")
+            const button = findChild(dialog, "live-translation-hide")
+            const position = findChild(dialog, "live-subtitle-position")
+            verify(row && button && position)
+            dialog.translation.enabled = false
+            compare(row.visible, false)
+            // choosing Overlay on source turns the switch on (it draws on the picture)
+            dialog.translation.recognitionSource = 2
+            position.picked("2")
+            compare(dialog.translation.enabled, true)
+            compare(row.visible, true)
+            // the button hides while it is held, and shows again on release
+            compare(dialog.translation.captionsHidden, false)
+            dialog.bodyViewport.contentY = Math.max(0, button.mapToItem(dialog.bodyViewport.contentItem, 0, 0).y - 40)
+            wait(50)
+            mousePress(button, button.width / 2, button.height / 2)
+            compare(dialog.translation.captionsHidden, true)
+            mouseRelease(button, button.width / 2, button.height / 2)
+            compare(dialog.translation.captionsHidden, false)
+            dialog.translation.enabled = false
+        }
+
         // Translation position "Overlay on source": offered with the on-screen text source (any Area to read);
         // the saved choice is never overwritten, and an unusable choice says so and is drawn as Auto.
         function test_liveOverlayPositionNeedsScreenTextSource() {

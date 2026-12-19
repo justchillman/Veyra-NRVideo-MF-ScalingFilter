@@ -567,6 +567,42 @@ void secondLineChecks(const QString& root) {
 // Overlay on source: the screen text reader hands over positioned blocks; each is translated
 // (one request at a time, at most six), shown over its box, kept after its source left for the
 // time the user set, and a translation that comes after its block left is dropped.
+// "Show live translation on video" is as the user left it when the program is opened again, and holding the hide key/button only
+// hides the captions while it is held (never saved).
+void enabledAndHideChecks(const QString& root) {
+    {
+        LiveTranslation first(root);
+        first.setRecognitionSource(LiveTranslation::ScreenText);
+        check(!first.enabled(), "a new profile starts with the switch off");
+        first.setEnabled(true);
+        check(first.enabled(), "the switch can be turned on");
+        int hiddenSignals = 0;
+        QObject::connect(&first, &LiveTranslation::hiddenChanged, [&] { ++hiddenSignals; });
+        check(!first.captionsHidden(), "captions are shown");
+        first.holdHidden(true);
+        check(first.captionsHidden() && hiddenSignals == 1, "held: the captions are hidden");
+        first.holdHidden(true);
+        check(hiddenSignals == 1, "holding again changes nothing");
+        first.holdHidden(false);
+        check(!first.captionsHidden() && hiddenSignals == 2, "released: the captions come back");
+        first.holdHidden(true); // left held when the program closes
+    }
+    {
+        LiveTranslation second(root);
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+        check(second.enabled(), "opened again: the switch is on as it was left");
+        check(!second.captionsHidden(), "...and the captions are shown (holding is never saved)");
+        second.setEnabled(false);
+    }
+    {
+        LiveTranslation third(root);
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+        check(!third.enabled(), "turned off by the user: it stays off");
+    }
+}
+
 void overlayChecks(const QString& root) {
     using Block = LiveTranslation::ScreenBlockInput;
     LiveTranslation translation(root);
@@ -834,6 +870,7 @@ int main(int argc, char** argv) {
     const auto root = args.at(1);
     screenChecks(QDir(root).filePath(QStringLiteral("screen")));
     secondLineChecks(QDir(root).filePath(QStringLiteral("second-line")));
+    enabledAndHideChecks(QDir(root).filePath(QStringLiteral("enabled")));
     overlayChecks(QDir(root).filePath(QStringLiteral("overlay")));
     localModelChecks(QDir(root).filePath(QStringLiteral("local-model")));
     if (!LiveTranslation::windowsCaptionsSupported()) {

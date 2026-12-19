@@ -534,7 +534,14 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
     {
         std::shared_ptr<const engine::GpuOverlayImage> img;
         bool unchanged = true;
-        i.displaySubtitleRasterizer.rasterize(dispW, dispH, dpi, draw, view, img, unchanged);
+        // Held S: the translated captions are not drawn on the picture (the recording and the virtual camera still get them)
+        if (liveTranslation_->captionsHidden()) {
+            std::vector<SubtitleLine> shown;
+            for (const auto& line : draw) if (!line.liveCaption) shown.push_back(line);
+            i.displaySubtitleRasterizer.rasterize(dispW, dispH, dpi, shown, view, img, unchanged);
+        } else {
+            i.displaySubtitleRasterizer.rasterize(dispW, dispH, dpi, draw, view, img, unchanged);
+        }
         if (!unchanged) i.engine.displayOverlays().subtitles.publish(std::move(img));
     }
 

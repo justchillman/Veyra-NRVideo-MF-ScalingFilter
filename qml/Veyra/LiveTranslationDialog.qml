@@ -146,6 +146,21 @@ DialogLayer {
             }
         }
         VRow {
+            objectName: "live-translation-hide-row"
+            visible: root.supported && root.translation !== null && root.translation.enabled
+            label: qsTr("按住隐藏译文")
+            hintBelow: true
+            hint: qsTr("按住键盘上的 %1 键（或按住右侧按钮），译文暂时从画面上隐藏，只看原文；松开后恢复。录制和虚拟摄像头不受影响。可在「设置 → 快捷键」里改键。")
+                .arg(((veyra.shortcuts && veyra.shortcuts.liveSubtitleHide) || "S").toUpperCase())
+            VButton {
+                id: holdHideButton
+                objectName: "live-translation-hide"
+                text: qsTr("按住隐藏")
+                onHeldChanged: if (root.translation) root.translation.holdHidden(held)
+                Component.onDestruction: if (root.translation && held) root.translation.holdHidden(false)
+            }
+        }
+        VRow {
             visible: root.supported && root.source === 1
             label: qsTr("语音识别")
             hintBelow: true
@@ -623,7 +638,11 @@ DialogLayer {
                 objectName: "live-subtitle-position"
                 options: root.positionOptions
                 value: options[Math.max(0, Math.min(options.length - 1, root.positionMode))].label
-                onPicked: id => veyra.setPreference("liveSubtitlePosition", Number(id))
+                onPicked: id => {
+                    veyra.setPreference("liveSubtitlePosition", Number(id))
+                    // Overlay on source draws the translation on the picture: it only means something with the switch on
+                    if (Number(id) === 2 && root.supported && root.translation && !root.translation.enabled) root.translation.enabled = true
+                }
             }
         }
         VRow {

@@ -281,6 +281,15 @@ LiveTranslation::LiveTranslation(const QString& directory, QObject* parent)
     timer_.setInterval(100);
     connect(&timer_, &QTimer::timeout, this, &LiveTranslation::tick);
     clock_.start();
+    // The switch was on when the program was closed: it is on again (once the owner has finished setting things up).
+    if (settings_.value(QStringLiteral("enabled"), false).toBool()) {
+        QTimer::singleShot(0, this, [this] {
+            if (enabled_) return;
+            restoring_ = true;
+            setEnabled(true);
+            restoring_ = false;
+        });
+    }
 }
 
 LiveTranslation::~LiveTranslation() {
@@ -453,6 +462,8 @@ void LiveTranslation::setEnabled(bool value) {
         return;
     }
     enabled_ = value;
+    // Remembered: the switch is as the user left it when the program is opened again (a restart used to turn it off).
+    if (!restoring_) settings_.setValue(QStringLiteral("enabled"), value);
     raw_.clear();
     resetCaption();
     captionBuffer_.clear();
@@ -490,6 +501,13 @@ void LiveTranslation::setEnabled(bool value) {
         status_.clear();
     }
     emit changed();
+}
+
+void LiveTranslation::holdHidden(bool held) {
+    if (captionsHeldHidden_ == held) return;
+    captionsHeldHidden_ = held;
+    emit hiddenChanged();
+    emit captionChanged();
 }
 
 void LiveTranslation::setProvider(int value) {
