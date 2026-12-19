@@ -414,7 +414,7 @@ std::vector<LiveTranslation::OverlayCaption> LiveTranslation::overlayCaptions() 
     if (!overlayActive() || !active_ || !captionsOpen_ || !screenError_.isEmpty()) return out;
     for (const auto& item : overlay_.visible())
         out.push_back({item.id, item.source, item.translation,
-                       QRectF(item.box.u0, item.box.v0, item.box.u1 - item.box.u0, item.box.v1 - item.box.v0), item.lines, double(item.lineH)});
+                       QRectF(item.box.u0, item.box.v0, item.box.u1 - item.box.u0, item.box.v1 - item.box.v0), item.lines, double(item.lineH), item.hasColor, item.rgb});
     return out;
 }
 
@@ -595,6 +595,8 @@ void LiveTranslation::acceptScreenBlocks(const std::vector<ScreenBlockInput>& bl
         s.pictureChanged = b.pictureChanged;
         s.followLostMs = b.followLostMs;
         s.panning = b.panning;
+        s.hasColor = b.hasColor;
+        s.rgb = b.rgb;
         sources.push_back(std::move(s));
     }
     bool changed = overlay_.sync(sources, overlayHoldMs_, size_t(overlayMaxBlocks_));

@@ -122,7 +122,16 @@ struct Block {
     uint32_t lines=1;
     uint32_t words=0;
     float lineH=0; // height of one line of text, as a fraction of the frame's height (median word height)
+    bool hasColor=false; // the colour of the letters, estimated from the picture (the OCR does not report one)
+    uint32_t rgb=0;      // 0xRRGGBB
 };
+// The colour of the letters inside a box of the crop (crop pixels, x1/y1 exclusive): the pixels of the box are split into two groups by brightness
+// (Otsu); the letters are the smaller group (a box is mostly background) and the colour is the mean of its purest pixels (not the blended
+// edges). False when the two groups are not clearly apart (no contrast, a photo) or the box is too small.
+bool estimateTextColor(const Crop& crop,int x0,int y0,int x1,int y1,uint32_t& rgb);
+// Relative brightness 0..255 of 0xRRGGBB (Rec. 709 weights on the encoded values).
+int colorBrightness(uint32_t rgb);
+int colorDistance(uint32_t a,uint32_t b); // largest difference of one channel
 // Words -> blocks. Lines are the OCR's lines (split where a wide gap separates two columns);
 // lines stacked closely, of alike height and overlapping horizontally, form one block.
 // Blocks with no real text (numbers, scores, noise, scripts misread as Latin) are dropped.
@@ -147,6 +156,8 @@ struct TrackedBlock {
     float u0=0,v0=0,u1=0,v1=0;
     uint32_t lines=1;
     float lineH=0;
+    bool hasColor=false;
+    uint32_t rgb=0;
     uint32_t missedReads=0; // consecutive reads without it; 0: seen in the latest read
     int64_t lastSeenMs=0;
 };

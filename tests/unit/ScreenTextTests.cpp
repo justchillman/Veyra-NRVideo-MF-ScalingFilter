@@ -213,6 +213,52 @@ Block blk(const wchar_t* text, float u0, float v0, float u1, float v1) {
 // Two bubbles that say the same thing (two characters, one "Hello!") are told apart by where each is being followed.
 // A read that caught only part of a line must not shrink or move the block, and one read with a line height a pixel or two off
 // must not change the font size (seen in a real test: the translated box went from 0.17 to 0.06 wide and back, the font pulsed).
+// The colour of the letters, estimated from the picture: the smaller of two brightness groups, the mean of its purest pixels.
+Crop paint(int w, int h, uint32_t back, uint32_t letters, int blend = 0) {
+    Crop c; c.w = uint32_t(w); c.h = uint32_t(h); c.rgba.resize(size_t(w) * size_t(h) * 4);
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+        // letter strokes: 2 px wide vertical bars every 6 px over the middle rows (about a third of the box)
+        const bool ink = y >= h / 4 && y < 3 * h / 4 && (x % 6) < 2;
+        // `blend` > 0: the first pixel of every bar is only half letter (an antialiased edge)
+        const bool edge = ink && (x % 6) == 0 && blend > 0;
+        uint32_t px = ink ? letters : back;
+        uint8_t* o = &c.rgba[(size_t(y) * size_t(w) + size_t(x)) * 4];
+        for (int ch = 0; ch < 3; ++ch) {
+            const int a = int((letters >> (16 - 8 * ch)) & 255), b = int((back >> (16 - 8 * ch)) & 255), v = int((px >> (16 - 8 * ch)) & 255);
+            o[ch] = uint8_t(edge ? (a + b) / 2 : v);
+        }
+        o[3] = 255;
+    }
+    return c;
+}
+void textColors() {
+    uint32_t rgb = 0;
+    auto white = paint(120, 24, 0x202428, 0xF2F2F0);
+    check(estimateTextColor(white, 0, 0, 120, 24, rgb) && colorDistance(rgb, 0xF2F2F0) <= 6 && colorBrightness(rgb) > 200, "white letters on a dark box are white");
+    auto dark = paint(120, 24, 0xE8DCC8, 0x2D2417);
+    check(estimateTextColor(dark, 0, 0, 120, 24, rgb) && colorDistance(rgb, 0x2D2417) <= 6 && colorBrightness(rgb) < 80, "dark brown letters on paper are dark brown");
+    auto yellow = paint(120, 24, 0x101010, 0xFFD030);
+    check(estimateTextColor(yellow, 0, 0, 120, 24, rgb) && colorDistance(rgb, 0xFFD030) <= 6, "a yellow caption keeps its colour");
+    auto soft = paint(120, 24, 0x202428, 0xF2F2F0, 1);
+    check(estimateTextColor(soft, 0, 0, 120, 24, rgb) && colorDistance(rgb, 0xF2F2F0) <= 12, "blended edge pixels do not wash the colour out");
+    auto flat = paint(120, 24, 0x808080, 0x888888);
+    check(!estimateTextColor(flat, 0, 0, 120, 24, rgb), "no contrast: no colour is claimed");
+    check(!estimateTextColor(white, 0, 0, 4, 3, rgb), "a box too small to tell is not guessed");
+    check(estimateTextColor(white, -50, -50, 400, 400, rgb) && colorBrightness(rgb) > 200, "a box partly outside the picture is cut to it");
+    check(colorBrightness(0xFFFFFF) == 255 && colorBrightness(0x000000) == 0 && colorBrightness(0x00FF00) > colorBrightness(0xFF0000) && colorBrightness(0xFF0000) > colorBrightness(0x0000FF), "brightness weights green most, blue least");
+    // the tracker keeps a settled colour through small differences between reads, and takes a clearly different one
+    BlockTracker t;
+    Block b = blk(L"Welcome to the shop!", .2f, .2f, .5f, .25f);
+    b.hasColor = true; b.rgb = 0xF0F0F0;
+    t.feed({b}, true, 0); t.feed({b}, true, 600);
+    b.rgb = 0xE4E6E4; t.feed({b}, true, 1200);
+    check(t.shown().size() == 1 && t.shown()[0].hasColor && t.shown()[0].rgb == 0xF0F0F0, "a slightly different colour in the next read does not change it");
+    b.rgb = 0x303030; t.feed({b}, true, 1800);
+    check(t.shown()[0].rgb == 0x303030, "a clearly different colour does");
+    b.hasColor = false; t.feed({b}, true, 2400);
+    check(t.shown()[0].hasColor && t.shown()[0].rgb == 0x303030, "a read that could not tell the colour keeps the last one");
+}
+
 void partialReads() {
     check(partialOf(L"This way for all you", L"This way for all your smithing needs!"), "part of a line");
     check(partialOf(L"for all your smithing", L"This way for all your smithing needs!"), "the middle of a line");
@@ -459,5 +505,6 @@ int main() {
     blockTracker();
     blockRelocate();
     partialReads();
+    textColors();
     return failures ? 1 : 0;
 }

@@ -139,6 +139,7 @@ struct Result {
     double worstMoving = 0, medianMoving = 0;
     int samples = 0;
     bool followedSeen = false;
+    int colourBright = -1; // brightness of the letters' colour the capture reported for the bubble (white letters on a dark box)
     double evidenceAfter = -1; // seconds from the bubble leaving to a missed read with proof that it is gone (picture changed / follower lost)
     double goneAfter = -1; // seconds from the bubble leaving the picture to the capture reporting it as missing
 };
@@ -209,6 +210,7 @@ Result run(Gpu& gpu, const Scene& scene, bool follow, double speed = kSpeed) {
             const auto& b = status.blocks.front();
             const double x0 = double(b.u0) * W;
             if (b.followed) result.followedSeen = true;
+            if (b.hasColor) result.colourBright = int(((b.rgb >> 16) & 255) * 0.2126 + ((b.rgb >> 8) & 255) * 0.7152 + (b.rgb & 255) * 0.0722);
             if (t > total && result.goneAfter < 0 && b.movingLostMs >= 0) result.goneAfter = t - total;
             if (t > total && result.evidenceAfter < 0 && b.missedReads >= 1 && (b.pictureChanged || b.followLostMs >= 0)) result.evidenceAfter = t - total;
             if (t > kStillSeconds - 0.3 && t <= kStillSeconds && b.missedReads == 0) { offset = x0 - bx; haveOffset = true; }
@@ -246,6 +248,8 @@ int main() {
     check(still.settled, "the OCR reads the bubble while it stands still (no following)");
     const Result followed = run(gpu, scene, true);
     check(followed.settled, "the OCR reads the bubble while it stands still (following)");
+    std::printf("  letters' colour reported by the capture: brightness %d (white letters)\n", followed.colourBright);
+    check(followed.colourBright > 200, "the capture reports the letters' colour (white on a dark bubble)");
     check(followed.followedSeen, "the capture reports a box that is followed");
     std::printf("  box vs bubble while it runs at %.0f px/s: read only  median %.0f px, worst %.0f px (%d samples)\n", kSpeed,
                 still.medianMoving, still.worstMoving, still.samples);

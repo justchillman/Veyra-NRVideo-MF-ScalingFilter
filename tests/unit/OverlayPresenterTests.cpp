@@ -117,6 +117,22 @@ void cameraTurns() {
     check(q.visible().size() == 1, "...even over several missed reads");
 }
 
+void sourceColour() {
+    Source s = src(1, "Hello");
+    s.hasColor = true; s.rgb = 0x2D2417;
+    Presenter p;
+    p.sync({s}, 800);
+    p.ready(1, "Hello", "Bonjour");
+    check(p.visible().size() == 1 && p.visible()[0].hasColor && p.visible()[0].rgb == 0x2D2417, "the colour of the source text reaches the shown block");
+    s.rgb = 0xF0F0F0;
+    check(p.sync({s}, 800) && p.visible()[0].rgb == 0xF0F0F0, "and follows it when the reader reports another");
+    Source n = src(2, "Other");
+    Presenter q;
+    q.sync({n}, 800);
+    q.ready(2, "Other", "Autre");
+    check(!q.visible()[0].hasColor, "no colour is made up when the reader has none");
+}
+
 void showAndHide() {
     Presenter p;
     check(!p.sync({src(1, "Hello")}, 800) && p.visible().empty(), "nothing is shown before its translation is there");
@@ -268,6 +284,7 @@ int main() {
     showAndHide();
     movingBlocksGoAtOnce();
     cameraTurns();
+    sourceColour();
     closedWindowGoesAtOnce();
     blinks();
     staysGone();

@@ -708,6 +708,58 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
     return out;
 }
 
+int colorBrightness(uint32_t rgb){
+    return int((((rgb>>16)&0xFFu)*2126u+((rgb>>8)&0xFFu)*7152u+(rgb&0xFFu)*722u)/10000u);
+}
+int colorDistance(uint32_t a,uint32_t b){
+    int d=0;
+    for(int s:{0,8,16})d=std::max(d,std::abs(int((a>>s)&0xFFu)-int((b>>s)&0xFFu)));
+    return d;
+}
+
+bool estimateTextColor(const Crop& crop,int x0,int y0,int x1,int y1,uint32_t& rgb){
+    x0=std::max(x0,0);y0=std::max(y0,0);x1=std::min(x1,int(crop.w));y1=std::min(y1,int(crop.h));
+    if(x1-x0<6||y1-y0<4||crop.rgba.size()<size_t(crop.w)*crop.h*4)return false;
+    // at most ~6000 pixels, in a regular grid
+    const int step=std::max(1,int(std::sqrt(double(x1-x0)*double(y1-y0)/6000.0)));
+    struct P{uint8_t r,g,b,l;};
+    std::vector<P> px;
+    int hist[256]={};
+    for(int y=y0;y<y1;y+=step)for(int x=x0;x<x1;x+=step){
+        const uint8_t* p=&crop.rgba[(size_t(y)*crop.w+size_t(x))*4];
+        const uint8_t l=uint8_t((p[0]*2126u+p[1]*7152u+p[2]*722u)/10000u);
+        px.push_back({p[0],p[1],p[2],l});++hist[l];
+    }
+    const int total=int(px.size());
+    if(total<30)return false;
+    // Otsu
+    double sumAll=0;for(int i=0;i<256;++i)sumAll+=double(i)*hist[i];
+    double wB=0,sumB=0,best=-1;int thr=128;
+    for(int t=0;t<256;++t){
+        wB+=hist[t];if(wB<=0)continue;
+        const double wF=total-wB;if(wF<=0)break;
+        sumB+=double(t)*hist[t];
+        const double mB=sumB/wB,mF=(sumAll-sumB)/wF;
+        const double between=wB*wF*(mB-mF)*(mB-mF);
+        if(between>best){best=between;thr=t;}
+    }
+    double lowSum=0,highSum=0;int lowN=0,highN=0;
+    for(const auto& p:px){if(p.l<=thr){lowSum+=p.l;++lowN;}else{highSum+=p.l;++highN;}}
+    if(lowN<total/12||highN<total/12)return false; // one group is only noise
+    const double lowMean=lowSum/lowN,highMean=highSum/highN;
+    if(highMean-lowMean<50)return false;            // no contrast: nothing to tell the letters from
+    const bool lettersBright=highN<=lowN;           // the smaller group is the letters
+    // the purest pixels of the letters' group: beyond the middle of the group, away from the threshold
+    const double mid=lettersBright?highMean:lowMean;
+    unsigned r=0,g=0,b=0,n=0;
+    for(const auto& p:px){
+        if(lettersBright?(p.l>=mid):(p.l<=mid)){r+=p.r;g+=p.g;b+=p.b;++n;}
+    }
+    if(!n)return false;
+    rgb=((r/n)<<16)|((g/n)<<8)|(b/n);
+    return true;
+}
+
 bool partialOf(const std::wstring& part,const std::wstring& whole){
     if(part.size()<3||part.size()*5>=whole.size()*4)return false;
     auto words=[](const std::wstring& t){
@@ -805,6 +857,8 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
             }
         }
         e.block.lines=b.lines;
+        // the colour of the letters: kept while the reads agree, changed when one is clearly another colour (a different text, a highlight)
+        if(b.hasColor&&(!e.block.hasColor||colorDistance(b.rgb,e.block.rgb)>70)){e.block.hasColor=true;e.block.rgb=b.rgb;}
         e.block.missedReads=0;e.block.lastSeenMs=now;
         // The OCR reads small outlined text a little differently every time ("Switch to Auto Playback" / "Switöt AL to Playöac"):
         // reads this alike are one text, and the cleanest of them is kept until it settles.
@@ -856,6 +910,7 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         e.block.id=nextId_++;
         e.block.u0=blocks[b].u0;e.block.v0=blocks[b].v0;e.block.u1=blocks[b].u1;e.block.v1=blocks[b].v1;
         e.block.lines=blocks[b].lines;e.block.lineH=blocks[b].lineH;e.block.lastSeenMs=now;
+        e.block.hasColor=blocks[b].hasColor;e.block.rgb=blocks[b].rgb;
         e.lineHs.assign(1,blocks[b].lineH);
         e.candidate=blocks[b].text;e.candidateSince=now;
         entries_.push_back(std::move(e));

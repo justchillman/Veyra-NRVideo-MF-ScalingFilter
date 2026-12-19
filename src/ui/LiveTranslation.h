@@ -116,6 +116,8 @@ public:
         QRectF box;          // fractions (u, v) of the picture the text was read from
         unsigned lines = 1;  // lines of the source text
         double lineHeight = 0; // one line's height, fraction of the picture's height
+        bool hasColor = false; // the colour of the source letters, estimated from the picture
+        quint32 rgb = 0;       // 0xRRGGBB
     };
     struct ScreenBlockInput {
         quint64 id = 0;
@@ -130,6 +132,8 @@ public:
         bool pictureChanged = false;
         qint64 followLostMs = -1;
         bool panning = false;
+        bool hasColor = false;
+        quint32 rgb = 0;
     };
     // The on-screen blocks are translated and drawn over their source only when the user chose
     // that and the source is the screen text (inside whatever Area to read is set); otherwise the

@@ -75,6 +75,7 @@ DialogLayer {
         (translation && translation.localModels ? translation.localModels : []).map(name => ({id: name, label: name.replace(/\.gguf$/i, "")})))
     readonly property var overlayBlockOptions: [{id:"6",label:"6"},{id:"16",label:"16"},{id:"32",label:"32"},{id:"0",label:qsTr("不限")}]
     readonly property var overlayOcrOptions: [{id:"0",label:qsTr("快速")},{id:"1",label:qsTr("均衡")},{id:"2",label:qsTr("高精度")}]
+    readonly property var outlineColorOptions: [{id:"0",label:qsTr("黑色")},{id:"1",label:qsTr("白色")},{id:"2",label:qsTr("自动（与文字反差）")}]
     readonly property var overlayFontOptions: [{id:"0",label:qsTr("与字号设置相同")},{id:"1",label:qsTr("跟随原文大小")}]
     readonly property int overlayBlurStrength: veyra.preferences.liveOverlayBlurStrength ?? 50
     readonly property var overlayBackgroundOptions: [{id:"0",label:qsTr("仅文字")},{id:"1",label:qsTr("模糊")},{id:"3",label:qsTr("涂抹")},{id:"2",label:qsTr("黑色底框")}]
@@ -698,6 +699,18 @@ DialogLayer {
             }
         }
         VRow {
+            objectName: "live-overlay-source-color-row"
+            visible: root.overlayChosen
+            label: qsTr("译文使用原文颜色")
+            hintBelow: true
+            hint: qsTr("从画面估计每段原文的文字颜色，译文用同样的颜色显示；估计不出时用上面设置的文字颜色。")
+            VSwitch {
+                objectName: "live-overlay-source-color"
+                checked: veyra.preferences.liveSubtitleSourceColor ?? false
+                onToggled: value => veyra.setPreference("liveSubtitleSourceColor", value)
+            }
+        }
+        VRow {
             objectName: "live-overlay-follow-row"
             visible: root.overlayChosen
             label: qsTr("跟随移动的文字")
@@ -796,6 +809,18 @@ DialogLayer {
             }
         }
         VRow {
+            objectName: "live-subtitle-outline-color-row"
+            label: qsTr("描边颜色")
+            hintBelow: true
+            hint: qsTr("自动：译文文字偏亮（如白色）用黑色描边，文字偏暗用白色描边。")
+            VSelect {
+                objectName: "live-subtitle-outline-color"
+                options: root.outlineColorOptions
+                value: (options.find(o => Number(o.id) === (veyra.preferences.liveSubtitleOutlineColor ?? 0)) ?? options[0]).label
+                onPicked: id => veyra.setPreference("liveSubtitleOutlineColor", Number(id))
+            }
+        }
+        VRow {
             objectName: "live-subtitle-lines-row"
             visible: !root.overlayChosen
             label: qsTr("译文行数上限")
@@ -818,6 +843,8 @@ DialogLayer {
                 veyra.setPreference("liveSubtitleColor", "#ffffff")
                 veyra.setPreference("liveSubtitleShadow", -1)
                 veyra.setPreference("liveSubtitleOutline", -1)
+                veyra.setPreference("liveSubtitleOutlineColor", 0)
+                veyra.setPreference("liveSubtitleSourceColor", false)
                 veyra.setPreference("liveSubtitleLines", 0)
                 veyra.setPreference("liveOverlayFontMode", 0)
                 veyra.setPreference("liveOverlayMaxBlocks", 32)

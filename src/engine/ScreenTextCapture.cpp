@@ -532,6 +532,12 @@ void ScreenTextCapture::State::run(){
         std::vector<screentext::Block> blocks;
         if(o.blocks&&frameWidth&&frameHeight)
             blocks=screentext::groupBlocks(words,screentext::FrameMap{double(left),double(top),double(factor),double(frameWidth),double(frameHeight)},english,o.maxBlocks);
+        // the colour of each block's letters, from the picture the OCR read
+        for(auto& b:blocks){
+            const double sx=double(frameWidth)/std::max(1u,factor),sy=double(frameHeight)/std::max(1u,factor);
+            const double ox=double(left)/std::max(1u,factor),oy=double(top)/std::max(1u,factor);
+            b.hasColor=screentext::estimateTextColor(crop,int(std::floor(b.u0*sx-ox)),int(std::floor(b.v0*sy-oy)),int(std::ceil(b.u1*sx-ox)),int(std::ceil(b.v1*sy-oy)),b.rgb);
+        }
         if(o.centeredOnly&&!words.empty()&&frameWidth){
             auto kept=screentext::centeredWords(words,double(left)/factor,double(frameWidth)/factor);
             if(kept.size()!=words.size())words=std::move(kept);
@@ -978,7 +984,7 @@ ScreenTextStatus ScreenTextCapture::status()const{
     for(const auto& b:s.publishedBlocks){
         ScreenTextBlock block;
         block.id=b.id;block.text=b.text;block.u0=b.u0;block.v0=b.v0;block.u1=b.u1;block.v1=b.v1;
-        block.lines=b.lines;block.lineH=b.lineH;block.missedReads=b.missedReads;
+        block.lines=b.lines;block.lineH=b.lineH;block.missedReads=b.missedReads;block.hasColor=b.hasColor;block.rgb=b.rgb;
         block.recentlyMoving=s.followMoved.count(b.id)>0;
         block.panning=s.followPanning;
         block.pictureChanged=s.publishedChanged.count(b.id)>0;

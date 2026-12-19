@@ -46,6 +46,8 @@ struct SubtitleLine {
     std::optional<double> shadowOffset; // logical pixels. 0 explicitly disables the shadow.
     // Live captions: an opaque black border of this thickness (logical pixels, as seen outside the letters). 0 none; unset: the usual thin one.
     std::optional<double> outlineThickness;
+    // Live captions: the colour of the border (0xRRGGBB); unset: black.
+    std::optional<uint32_t> outlineRgb;
     std::optional<SubtitleAnchor> anchor; // live translation over its source text
 };
 struct SubtitleView {

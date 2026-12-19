@@ -43,6 +43,8 @@ struct ScreenTextBlock {
     float u0=0,v0=0,u1=0,v1=0;
     uint32_t lines=1;
     float lineH=0;          // one line's height as a fraction of the picture's height
+    bool hasColor=false;    // the colour of the letters, estimated from the picture (0xRRGGBB in rgb)
+    uint32_t rgb=0;
     uint32_t missedReads=0; // consecutive reads that did not find it (0: seen in the latest read)
     int64_t unseenMs=0;     // time since it was last seen (0 while seen)
     // Overlay on source: a block that was moving and is no longer found where it went (the character walked off, the camera turned,

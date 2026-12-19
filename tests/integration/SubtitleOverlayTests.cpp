@@ -102,6 +102,18 @@ int wmain(int argc,wchar_t** argv){
         check(none==0,"outline 0: no black border");
         check(thin>200&&thick>thin*1.5,"an outline adds an opaque black border that grows with its thickness");
         check(count([](auto px){return (px>>24)>=250&&(px&0xffffffu)==0xffffffu;})>200,"the white letters are still there on top of the border");
+        // the border colour: white on request (dark letters get a white border), black by default
+        live.style.primary=0xff202020u;live.outlineThickness=4.0;
+        auto whitePx=[](auto px){return (px>>24)>=250&&(px&0xffffffu)==0xffffffu;};
+        live.outlineRgb.reset();
+        updateSubtitleOverlay(overlay,{live},view);
+        const size_t whiteDefault=count(whitePx),blackDefault=count(black);
+        live.outlineRgb=0xFFFFFFu;
+        updateSubtitleOverlay(overlay,{live},view);
+        const size_t whiteBorder=count(whitePx);
+        std::cout<<"outline colour: white pixels default="<<whiteDefault<<" white border="<<whiteBorder<<" (black default="<<blackDefault<<")\n";
+        check(whiteDefault==0&&whiteBorder>200,"outline colour: a white border can be chosen (dark letters stay readable on a dark picture)");
+        live.outlineRgb.reset();live.outlineThickness=0.0;live.style.primary=0xffffffffu;
         live.outlineThickness.reset();
         updateSubtitleOverlay(overlay,{live},view);
         check(count(black)==0,"unset: the usual thin translucent border (not opaque black)");
