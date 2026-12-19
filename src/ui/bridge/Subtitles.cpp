@@ -463,7 +463,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
     // Overlay on source: each translation is drawn over the box its source text was read from
     // (the rasterizer maps it with the current view, so fullscreen, zoom, pan and rotation keep it in place).
     if (!gameSub && liveTranslation_->overlayActive()) {
-        view.overlayBackground = std::clamp(i.prefInt("liveOverlayBackground", 0), 0, 2);
+        view.overlayBackground = std::clamp(i.prefInt("liveOverlayBackground", 0), 0, 3);
         view.overlayOpacity = std::clamp(i.prefInt("liveOverlayBackgroundOpacity", 85), 0, 100);
         view.overlayFontMode = std::clamp(i.prefInt("liveOverlayFontMode", 0), 0, 1);
         view.overlayBlurStrength = std::clamp(i.prefInt("liveOverlayBlurStrength", 50), 10, 100);

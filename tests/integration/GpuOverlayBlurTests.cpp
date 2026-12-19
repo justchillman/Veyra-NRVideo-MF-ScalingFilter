@@ -111,7 +111,7 @@ D3D12_RESOURCE_BARRIER transition(ID3D12Resource* r, D3D12_RESOURCE_STATES a, D3
 
 // Draws the overlay over a checker picture; returns the picture read back (kW x kH, tightly packed).
 std::vector<uint8_t> render(Gpu& gpu, GpuOverlayCompositor& compositor, DXGI_FORMAT format,
-                            const GpuOverlayCompositor::FrameOverlays& overlays, uint32_t slot, bool& drawn) {
+                            const GpuOverlayCompositor::FrameOverlays& overlays, uint32_t slot, bool& drawn, bool smudgeScene = false) {
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC td{};
@@ -134,7 +134,12 @@ std::vector<uint8_t> render(Gpu& gpu, GpuOverlayCompositor& compositor, DXGI_FOR
     upload->Map(0, nullptr, &mapped);
     for (uint32_t y = 0; y < kH; ++y)
         for (uint32_t x = 0; x < kW; ++x)
-            putPixel(static_cast<uint8_t*>(mapped) + size_t(y) * pitch + x * bpp, format, ((x + y) & 1u) ? 1.0f : 0.0f);
+            {
+            // smudge scene: flat 0.3 everywhere except one-pixel noise inside the rectangle that is to be smudged away
+            const bool inside = x >= 32 && x < 96 && y >= 24 && y < 72;
+            const float noise = ((x + y) & 1u) ? 1.0f : 0.0f;
+            putPixel(static_cast<uint8_t*>(mapped) + size_t(y) * pitch + x * bpp, format, smudgeScene ? (inside ? noise : 0.3f) : noise);
+        }
     upload->Unmap(0, nullptr);
 
     gpu.allocator->Reset();
@@ -170,7 +175,7 @@ std::vector<uint8_t> render(Gpu& gpu, GpuOverlayCompositor& compositor, DXGI_FOR
     return out;
 }
 
-std::shared_ptr<GpuOverlayImage> overlayWith(bool blur) {
+std::shared_ptr<GpuOverlayImage> overlayWith(bool blur, uint8_t mode = 0) {
     auto image = std::make_shared<GpuOverlayImage>();
     image->serial = GpuOverlayMailbox::nextSerial();
     image->canvasWidth = kW; image->canvasHeight = kH;
@@ -178,7 +183,7 @@ std::shared_ptr<GpuOverlayImage> overlayWith(bool blur) {
     image->format = OverlayPixelFormat::Rgba8Premultiplied;
     image->pixels.assign(4 * 4 * 4, 0);
     for (size_t i = 0; i < 16; ++i) { image->pixels[i * 4] = 255; image->pixels[i * 4 + 3] = 255; } // opaque red
-    if (blur) image->blurRects.push_back({32.0f, 24.0f, 64.0f, 48.0f, 6.0f});
+    if (blur) image->blurRects.push_back({32.0f, 24.0f, 64.0f, 48.0f, 6.0f, mode});
     return image;
 }
 } // namespace
@@ -225,6 +230,22 @@ int main() {
                 outsideSame = outsideSame && std::abs(at(with, x, y, 0) - at(without, x, y, 0)) < 0.02f;
             }
         check(outsideSame, name + ": nothing outside the rectangle and its feather changes");
+
+        // smudge: noise under the rectangle is replaced by the flat colour around it (the text under it is not used at all)
+        GpuOverlayCompositor::FrameOverlays smudged;
+        smudged.subtitles = overlayWith(true, 1);
+        auto filled = render(gpu, compositor, format, smudged, 2, drawn, true);
+        auto reference = render(gpu, compositor, format, plain, 3, drawn, true);
+        const float around = at(reference, 10, 10, 1);
+        float worst = 0.0f;
+        for (uint32_t y = 28; y < 68; ++y)
+            for (uint32_t x = 36; x < 92; ++x) {
+                if (x >= 58 && x < 66 && y >= 38 && y < 46) continue; // the overlay
+                worst = std::max(worst, std::abs(at(filled, x, y, 1) - around));
+            }
+        check(drawn && worst < 0.03f, name + ": smudge fills the rectangle with the colour around it (largest difference " + std::to_string(worst) + ")");
+        check(std::abs(at(reference, 50, 40, 1) - around) > 0.2f || std::abs(at(reference, 51, 40, 1) - around) > 0.2f, name + ": (the scene does have noise under the rectangle)");
+        check(redDrawn(filled, 61, 41), name + ": the overlay is drawn over the smudge");
         // the edge melts into the picture: just outside the rectangle the blur is only partly there
         float partly = 0.0f;
         for (uint32_t y = 40; y < 56; ++y) partly = std::max(partly, std::abs(at(with, 30, y, 1) - at(without, 30, y, 1)));

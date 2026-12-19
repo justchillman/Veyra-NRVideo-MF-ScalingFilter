@@ -57179,6 +57179,20 @@
    "tr": "En fazla çevrilen satır"
   },
   {
+   "zh": "涂抹",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "塗抹",
+   "en": "Smudge",
+   "ja": "なじませ",
+   "ko": "번짐",
+   "es": "Difuminar con el entorno",
+   "fr": "Fondu avec l’entourage",
+   "de": "Mit Umgebung überstreichen",
+   "pt-BR": "Mesclar com o fundo",
+   "ru": "Размазывание по фону",
+   "tr": "Çevreyle karıştır"
+  },
+  {
    "zh": "模糊",
    "src": "qml/LiveTranslationDialog.qml",
    "zh-TW": "模糊",

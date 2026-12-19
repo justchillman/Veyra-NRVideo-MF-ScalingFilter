@@ -398,6 +398,7 @@ bool GpuOverlayCompositor::drawBlur(ID3D12GraphicsCommandList* list, ID3D12Resou
         list->RSSetScissorRects(1, &scissor);
         table(slotBase + 8u);
         for (const auto& job : jobs) {
+            if (job.smudge) continue; // filled from the colours around it in one pass
             const LONG feather = LONG(std::ceil(blurFeatherPx(job.radius)));
             const LONG reach = LONG(std::ceil(job.radius)) + 2 + feather;
             const LONG x0 = std::max<LONG>(left, job.left - feather), x1 = std::min<LONG>(right, job.right + feather);
@@ -421,16 +422,16 @@ bool GpuOverlayCompositor::drawBlur(ID3D12GraphicsCommandList* list, ID3D12Resou
         const D3D12_RECT scissor{ 0, 0, LONG(bufferWidth), LONG(bufferHeight) };
         list->RSSetViewports(1, &viewport);
         list->RSSetScissorRects(1, &scissor);
-        table(slotBase + 10u);
         list->SetPipelineState(blurFeatherPso_.Get());
         for (const auto& job : jobs) {
             if (job.right <= job.left || job.bottom <= job.top) continue;
+            table(slotBase + (job.smudge ? 8u : 10u)); // smudge reads the copy of the picture, blur the horizontal pass
             const float feather = blurFeatherPx(job.radius);
             // the quad is the rectangle plus the feather (kept inside what was copied); the shader fades the blur out over the feather
             const float x0 = std::max(float(left), float(job.left) - feather), x1 = std::min(float(right), float(job.right) + feather);
             const float y0 = std::max(float(top), float(job.top) - feather), y1 = std::min(float(bottom), float(job.bottom) + feather);
             const float inner[4]{ float(job.left), float(job.top), float(job.right - job.left), float(job.bottom - job.top) };
-            drawQuad(x0, y0, x1 - x0, y1 - y0, float(bufferWidth), float(bufferHeight), float(left), float(top), 5u, job.radius, feather, inner);
+            drawQuad(x0, y0, x1 - x0, y1 - y0, float(bufferWidth), float(bufferHeight), float(left), float(top), job.smudge ? 6u : 5u, job.radius, feather, inner);
         }
     }
     {
@@ -651,7 +652,7 @@ void GpuOverlayCompositor::draw(ID3D12GraphicsCommandList* list, ID3D12Resource*
                 const LONG t = std::clamp<LONG>(LONG(std::floor(r.y * scaleY)), 0, LONG(bufferHeight));
                 const LONG rr = std::clamp<LONG>(LONG(std::ceil((r.x + r.w) * scaleX)), l, LONG(bufferWidth));
                 const LONG b = std::clamp<LONG>(LONG(std::ceil((r.y + r.h) * scaleY)), t, LONG(bufferHeight));
-                if (rr > l && b > t) jobs.push_back({ l, t, rr, b, std::clamp(r.radius * 0.5f * (scaleX + scaleY), 1.0f, kBlurMaxRadiusPx) });
+                if (rr > l && b > t) jobs.push_back({ l, t, rr, b, std::clamp(r.radius * 0.5f * (scaleX + scaleY), 1.0f, kBlurMaxRadiusPx), r.mode == 1 });
             }
         }
         if (!jobs.empty() && !drawBlur(list, targetResource, rtv, bufferWidth, bufferHeight, jobs)) blurFailed_ = true;

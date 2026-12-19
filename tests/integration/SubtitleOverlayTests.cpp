@@ -325,10 +325,18 @@ int wmain(int argc,wchar_t** argv){
             std::shared_ptr<const veyra::engine::GpuOverlayImage> image2;
             raster.rasterize(640,480,96,{line},stronger,image2,same);
             check(image&&image2&&!image2->blurRects.empty()&&image2->blurRects[0].radius>image->blurRects[0].radius,"overlay: a higher blur strength reaches further");
+            auto smudge=ov;smudge.overlayBackground=3;
+            std::shared_ptr<const veyra::engine::GpuOverlayImage> image4;
+            raster.rasterize(640,480,96,{line},smudge,image4,same);
+            check(image4&&image4->blurRects.size()==1&&image4->blurRects[0].mode==1,"overlay: smudge asks the compositor for a smudge rectangle");
             auto fallback=ov;fallback.overlayBlurAvailable=false;
             std::shared_ptr<const veyra::engine::GpuOverlayImage> image3;
             raster.rasterize(640,480,96,{line},fallback,image3,same);
             check(image3&&image3->blurRects.empty(),"overlay: with no blur available the compositor is asked for none");
+            auto smudgeFallback=fallback;smudgeFallback.overlayBackground=3;
+            std::shared_ptr<const veyra::engine::GpuOverlayImage> image5;
+            raster.rasterize(640,480,96,{line},smudgeFallback,image5,same);
+            check(image5&&image5->blurRects.empty(),"overlay: with no blur available smudge asks for nothing either");
             if(image3){
                 const size_t at=(size_t(int(sourceRect.bottom())-4-int(image3->rectY))*image3->rectW+size_t(int(sourceRect.right())-4-int(image3->rectX)))*4;
                 check(image3->rectW*image3->rectH*4>at&&image3->pixels[at+3]>=225,"overlay: with no blur available a mostly opaque box takes its place");

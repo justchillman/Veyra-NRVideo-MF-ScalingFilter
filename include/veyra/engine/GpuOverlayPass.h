@@ -66,7 +66,7 @@ private:
     bool ensureBlurTargets(uint32_t width, uint32_t height);
     // Blurs the given buffer-pixel rectangles of targetResource (RENDER_TARGET on entry and on exit). False: nothing was
     // changed and blur is switched off for good (blurFailed_).
-    struct BlurJob { LONG left, top, right, bottom; float radius; };
+    struct BlurJob { LONG left, top, right, bottom; float radius; bool smudge; };
     bool drawBlur(ID3D12GraphicsCommandList* list, ID3D12Resource* targetResource, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
                   unsigned bufferWidth, unsigned bufferHeight, const std::vector<BlurJob>& jobs);
 

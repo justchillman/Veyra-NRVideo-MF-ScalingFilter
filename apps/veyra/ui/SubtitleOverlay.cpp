@@ -533,8 +533,9 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                 if (view.overlayBackground != 0) {
                     // Blur: the compositor blurs the picture under the box (a faint tint here keeps the text readable);
                     // when it cannot, or for the black box, a box is drawn here (blur falls back to a mostly opaque one).
-                    const bool blur = view.overlayBackground == 1 && view.overlayBlurAvailable;
-                    const int percent = blur ? 0 : std::clamp(view.overlayBackground == 1 ? std::max(view.overlayOpacity, 90) : view.overlayOpacity, 0, 100);
+                    const bool smudge = view.overlayBackground == 3;
+                    const bool blur = (view.overlayBackground == 1 || smudge) && view.overlayBlurAvailable; // the compositor draws both
+                    const int percent = blur ? 0 : std::clamp(view.overlayBackground == 2 ? view.overlayOpacity : std::max(view.overlayOpacity, 90), 0, 100);
                     float feather = 0.0f;
                     if (blur) {
                         // the tint fades out over the same feather as the blur (compositor: blurFeatherPx), as nested layers
@@ -552,7 +553,7 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                         SolidBrush back(Color::MakeARGB(byte(percent * 255 / 100), 0, 0, 0));
                         graphics.FillRectangle(&back, entry.back);
                     }
-                    if (blur) blurRects_.push_back({ entry.back.X, entry.back.Y, entry.back.Width, entry.back.Height, entry.blurRadius });
+                    if (blur) blurRects_.push_back({ entry.back.X, entry.back.Y, entry.back.Width, entry.back.Height, entry.blurRadius, uint8_t(smudge ? 1 : 0) });
                     bgInflate = std::max(0.0f, std::max(entry.bounds.Y - entry.back.Y, entry.back.GetBottom() - entry.bounds.GetBottom()));
                     if (blur) bgInflate += feather;
                 }

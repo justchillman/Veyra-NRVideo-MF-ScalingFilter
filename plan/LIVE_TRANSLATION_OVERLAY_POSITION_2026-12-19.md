@@ -1,6 +1,6 @@
 # แผน: Live Translation — Translation position แบบ "Overlay ทับตำแหน่ง Source"
 
-วันที่: 2026-12-19 · ฐานโค้ด: `main` @ `44bf1386` · สถานะ: **ระยะ 1 (ขั้น 1–4) ทำแล้วบน branch `feature/live-translation-overlay` (ยังไม่ commit) — ระยะ 2 (Blur) และขั้น 6 (ทดสอบกับอุปกรณ์จริง) ยังไม่ทำ — ดูหัวข้อ 8**
+วันที่: 2026-12-19 · ฐานโค้ด: `main` @ `44bf1386` · สถานะ: **ระยะ 1 และระยะ 2 (Blur + Smudge) ทำแล้วบน branch `feature/live-translation-overlay` (commit แล้ว ยังไม่ push) — ขั้น 6 (ตรวจสอบเป็นระบบ/วัดผลกระทบ) ยังไม่ทำ — ดูหัวข้อ 8–9**
 
 ## 1. เป้าหมาย
 
@@ -153,3 +153,15 @@ Branch `feature/live-translation-overlay` จาก `main` @ `44bf1386` · **ย
 - ไม่ได้ตรวจ overlay ของ Recording/Replay/Virtual camera ด้วยไฟล์จริง (ใช้ `PreviewView{}` ตามแผน)
 - Blur ยังไม่มีใน UI (ระยะ 2); pref ค่า 1 ถูกวาดเป็นกล่องทึบแทน
 - ไม่ได้ commit/push; `scripts/release/package-fork-overlay.py` และไฟล์ line-ending noise ไม่ถูกแตะ
+
+## 9. สถานะ — ระยะ 2 (Blur) และ Smudge (2026-12-19)
+
+ทำเสร็จและผู้ใช้ทดสอบกับ Nintendo Switch 2 แล้วรายงานว่าใช้ได้ (Blur และ Smudge เก็บไว้ทั้งคู่). Commit บน `feature/live-translation-overlay` (ยังไม่ push)
+
+- **Blur (GPU)**: `GpuOverlayImage.blurRects`; compositor ก๊อปภาพใต้กล่อง → Gaussian 2 รอบ → ผสมกลับด้วย feather (smoothstep ภายนอกกล่อง ≈ 0.75× รัศมี, 3–24 px); รองรับ SDR / scRGB / HDR10 (เบลอในค่าที่เข้ารหัส); ฟิล์มดำจางซ้อนหลายชั้นแทนกล่องทึบ (ไม่เห็นขอบ); fallback เป็นกล่องดำ ≥90% เมื่อเบลอไม่ได้ (`GpuOverlayMailbox::blurUnavailable`); Recording/Replay/Virtual camera ใช้กล่องดำ. Pref `liveOverlayBlurStrength` 10–100 (ค่าเริ่ม 50)
+- **Smudge** (ตัวเลือกเพิ่ม): เติมกล่องด้วยสีจากแถบนอกขอบทั้งสี่ด้าน ถ่วงน้ำหนักตามระยะ ไม่ใช้พิกเซลตัวอักษร; `liveOverlayBackground` = 0 Text only / 1 Blur / 2 Black box / 3 Smudge
+- **บั๊กที่เจอระหว่างทดสอบจริงและแก้แล้ว**: การอ่าน `liveOverlayBackground` ใน `Subtitles.cpp` ตัดค่าไว้ 0–2 ทำให้ Smudge กลายเป็น Black box (ไม่มีเทสต์ครอบรอยต่อ pref → ตัววาด)
+- **ทดสอบ**: `veyra_gpu_overlay_blur_tests` (compositor + shader จริง: เบลอเรียบในกรอบ, นอกกรอบ/feather ไม่เปลี่ยน, ขอบจางหาย, Smudge ลบนอยซ์ใต้กรอบ, SDR/scRGB/HDR10), SubtitleOverlay (blurRects/fallback/smudge), Preference, i18n, QML, GpuOverlay (109), live_timing — ผ่านหมด
+- **ยังไม่ได้ตรวจ**: ต้นทุน GPU/frame pacing ของเบลอเมื่อมีหลายสิบกล่อง (ไม่ได้วัด; ไม่ได้รัน `frame-pacing-60hz-gate.py` เพราะไม่ได้แก้โมดูลที่ AGENTS.md ล็อก), HDR จริง, VFG/SR เปิดร่วม, ผลบนฉากลายละเอียดสูงนอกที่ผู้ใช้ลอง, เส้นทาง Recording/Virtual camera ด้วยไฟล์จริง
+
+ขั้นตอน 6 (ตรวจสอบจริงอย่างเป็นระบบ: ภาพถ่ายเทียบ, วัดเวลา OCR/แปลต่อรอบ และผลต่อ frame pacing) ยังไม่ทำ

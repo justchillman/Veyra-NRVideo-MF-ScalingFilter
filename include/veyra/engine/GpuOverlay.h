@@ -19,6 +19,7 @@ enum class OverlayPixelFormat : uint8_t {
 struct OverlayBlurRect {
     float x = 0, y = 0, w = 0, h = 0;
     float radius = 0; // canvas pixels: about the height of a line of the text below
+    uint8_t mode = 0; // 0 blur; 1 smudge: the rectangle is filled with the colours around it (the text under it is not used at all)
     bool operator==(const OverlayBlurRect&) const = default;
 };
 

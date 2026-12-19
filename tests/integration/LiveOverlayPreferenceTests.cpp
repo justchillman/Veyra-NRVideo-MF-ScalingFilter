@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
         check(bridge->setPreference(key("liveSubtitleX"), 30) && bridge->setPreference(key("liveSubtitleY"), 70),
               "Custom position coordinates are untouched");
         check(bridge->setPreference(key("liveOverlayBackground"), 0) && bridge->setPreference(key("liveOverlayBackground"), 1) &&
-              bridge->setPreference(key("liveOverlayBackground"), 2) && !bridge->setPreference(key("liveOverlayBackground"), 3) &&
+              bridge->setPreference(key("liveOverlayBackground"), 2) && bridge->setPreference(key("liveOverlayBackground"), 3) && !bridge->setPreference(key("liveOverlayBackground"), 4) &&
               !bridge->setPreference(key("liveOverlayBackground"), -1), "background: text only, blur, black box");
         check(bridge->setPreference(key("liveOverlayBackgroundOpacity"), 0) && bridge->setPreference(key("liveOverlayBackgroundOpacity"), 100) &&
               bridge->setPreference(key("liveOverlayBackgroundOpacity"), 85) && !bridge->setPreference(key("liveOverlayBackgroundOpacity"), 101) &&
