@@ -687,6 +687,79 @@ void overlayChecks(const QString& root) {
     check(!translation.overlayActive(), "disabling stops the overlay");
 }
 
+// Local model choice: other GGUF files the user put in the model folder are offered (never the audited default twice,
+// never anything that is not a GGUF file), the choice is kept by file name, and a name that walks out of the folder is refused.
+void localModelChecks(const QString& root) {
+    const QString folder = QDir(root).filePath(QStringLiteral("live-translation"));
+    QDir().mkpath(folder);
+    auto makeFile = [&](const QString& name, qint64 size, const QByteArray& magic) {
+        QFile file(QDir(folder).filePath(name));
+        if (!file.open(QIODevice::WriteOnly)) { check(false, "a test model file can be written"); return; }
+        file.write(magic);
+        file.resize(size);
+    };
+    makeFile(QStringLiteral("Chinda-Test.Q4_K_M.gguf"), 2 * 1024 * 1024, "GGUF");
+    makeFile(QStringLiteral("another.GGUF"), 2 * 1024 * 1024, "GGUF");
+    makeFile(QStringLiteral("Weird..name.gguf"), 2 * 1024 * 1024, "GGUF");
+    makeFile(QStringLiteral("tiny.gguf"), 1000, "GGUF");
+    makeFile(QStringLiteral("not-a-model.gguf"), 2 * 1024 * 1024, "RIFF");
+    makeFile(QStringLiteral("notes.txt"), 2 * 1024 * 1024, "GGUF");
+    makeFile(QStringLiteral("qwen2.5-1.5b-instruct-q4_k_m.gguf"), 2 * 1024 * 1024, "GGUF"); // the default's own name
+    {
+        LiveTranslation translation(root);
+        check(translation.localModel().isEmpty(), "the audited default is the local model until another is chosen");
+        check(translation.localModels() == QStringList({QStringLiteral("another.GGUF"), QStringLiteral("Chinda-Test.Q4_K_M.gguf"), QStringLiteral("Weird..name.gguf")}),
+              "other GGUF files are offered (not tiny or non-GGUF files, not the default again; a name with two dots is fine)");
+        translation.setLocalModel(QStringLiteral("tiny.gguf"));
+        translation.setLocalModel(QStringLiteral("not-a-model.gguf"));
+        translation.setLocalModel(QStringLiteral("../live-translation/Chinda-Test.Q4_K_M.gguf"));
+        translation.setLocalModel(QStringLiteral("C:/Windows/notepad.exe"));
+        translation.setLocalModel(QStringLiteral("missing.gguf"));
+        check(translation.localModel().isEmpty(), "a file that is not offered, or is not a plain name, is refused");
+        translation.setLocalModel(QStringLiteral("Chinda-Test.Q4_K_M.gguf"));
+        check(translation.localModel() == QStringLiteral("Chinda-Test.Q4_K_M.gguf"), "a model from the folder can be chosen");
+        check(!translation.modelInstalled(), "the runtime is still needed: without it the model is not ready");
+        translation.setLocalModel(QString());
+        check(translation.localModel().isEmpty(), "the default can be chosen again");
+        translation.setLocalModel(QStringLiteral("another.GGUF"));
+    }
+    {
+        LiveTranslation again(root);
+        check(again.localModel() == QStringLiteral("another.GGUF"), "the choice is kept");
+        makeFile(QStringLiteral("added-later.gguf"), 2 * 1024 * 1024, "GGUF");
+        check(!again.localModels().contains(QStringLiteral("added-later.gguf")), "a file added later is not seen until the list is refreshed");
+        again.refreshLocalModels();
+        check(again.localModels().contains(QStringLiteral("added-later.gguf")), "refreshing finds it");
+    }
+    QFile::remove(QDir(folder).filePath(QStringLiteral("another.GGUF")));
+    {
+        LiveTranslation gone(root);
+        check(gone.localModel().isEmpty(), "a chosen file that was removed falls back to the default");
+    }
+}
+
+// With the real runtime and a real model file in `root`/live-translation (run by hand: --local-model-e2e <root> <file name>):
+// the chosen model is started and translates an on-screen line into Thai. Not part of the automatic run.
+void localModelRealChecks(const QString& root, const QString& file) {
+    LiveTranslation translation(root);
+    translation.setRecognitionSource(LiveTranslation::ScreenText);
+    translation.setProvider(LiveTranslation::Local);
+    translation.setTargetLanguage(QStringLiteral("th"));
+    translation.setLocalModel(file);
+    check(translation.localModel() == file && translation.modelInstalled(), "the chosen model file and the runtime are found");
+    translation.setPlayback(1, true, false);
+    translation.setEnabled(true);
+    translation.acceptScreenText(QString(), true, QString());
+    translation.acceptScreenText(QStringLiteral("Switch to Auto Playback"), true, QString());
+    const bool done = QTest::qWaitFor([&] { return !translation.translated().isEmpty(); }, 90000);
+    const QString text = translation.translated();
+    std::printf("Translated by %s: %s\n", qPrintable(file), text.toUtf8().constData());
+    bool thai = false;
+    for (const QChar c : text) thai = thai || (c.unicode() >= 0x0E00 && c.unicode() <= 0x0E7F);
+    check(done && thai, "the chosen local model answers in the content field with Thai text");
+    translation.setEnabled(false);
+}
+
 void localChecks(const QString& root, bool download) {
     LiveTranslation translation(root);
     translation.setRecognitionSource(LiveTranslation::WindowsCaptions);
@@ -749,10 +822,15 @@ int main(int argc, char** argv) {
         recognitionDownloadChecks(args.at(1), args.contains(QStringLiteral("--whisper")));
         return failures ? 1 : 0;
     }
+    if (args.size() == 4 && args[2] == QStringLiteral("--local-model-e2e")) {
+        localModelRealChecks(args.at(1), args.at(3));
+        return failures ? 1 : 0;
+    }
     const auto root = args.at(1);
     screenChecks(QDir(root).filePath(QStringLiteral("screen")));
     secondLineChecks(QDir(root).filePath(QStringLiteral("second-line")));
     overlayChecks(QDir(root).filePath(QStringLiteral("overlay")));
+    localModelChecks(QDir(root).filePath(QStringLiteral("local-model")));
     if (!LiveTranslation::windowsCaptionsSupported()) {
         std::puts("SKIP Live Captions unavailable on this Windows build");
         return failures ? 1 : 0;

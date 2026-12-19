@@ -157,6 +157,9 @@ QByteArray chatRequest(const QString& text, const QStringList& context, const QS
     };
     if (local) {
         request.insert(QStringLiteral("temperature"), 0.0);
+        // Models with a thinking mode (Qwen3.5 based ones such as ChindaMT) would put the translation into reasoning_content and
+        // leave content empty; other chat templates ignore this.
+        request.insert(QStringLiteral("chat_template_kwargs"), QJsonObject{{"enable_thinking", false}});
         request.insert(QStringLiteral("max_tokens"), int(std::min<qsizetype>(160, text.size() * 3 / 2 + 16)));
     }
     return QJsonDocument(request).toJson(QJsonDocument::Compact);
@@ -189,6 +192,9 @@ LiveTranslation::LiveTranslation(const QString& directory, QObject* parent)
     apiModel_ = settings_.value(QStringLiteral("apiModel")).toString();
 
     useGpu_ = settings_.value(QStringLiteral("gpu"), true).toBool();
+    localModels_ = assets_.userModels();
+    localModel_ = settings_.value(QStringLiteral("localModel")).toString();
+    if (!localModels_.contains(localModel_)) localModel_.clear(); // a file that is gone: the default again
     const int legacySource = settings_.value(QStringLiteral("captionSource"), 0).toInt() == 1
         ? ScreenText : WindowsCaptions;
     const int defaultSource = settings_.allKeys().isEmpty() ? VeyraAudio : legacySource;
@@ -295,6 +301,41 @@ bool LiveTranslation::windowsCaptionsSupported() {
     const auto version = QOperatingSystemVersion::current();
     return version >= QOperatingSystemVersion(QOperatingSystemVersion::Windows, 10, 0, 22621) &&
         QFileInfo::exists(windowsSystemExecutable(L"LiveCaptions.exe"));
+}
+
+bool LiveTranslation::modelInstalled() const {
+    if (localModel_.isEmpty()) return assets_.installed();
+    // (answered from what was found when the list was read: this runs every tick; the file itself is checked at start)
+    return assets_.runtimeInstalled() && localModels_.contains(localModel_);
+}
+
+void LiveTranslation::refreshLocalModels() {
+    const auto found = assets_.userModels();
+    if (found == localModels_) return;
+    localModels_ = found;
+    emit changed();
+}
+
+void LiveTranslation::setLocalModel(QString value) {
+    if (value == localModel_) return;
+    refreshLocalModels();
+    // Only the default or a file the folder holds now (a name is never a path).
+    if (!value.isEmpty() && (!TranslationAssets::validUserModelName(value) || !localModels_.contains(value))) return;
+    const bool enabled = enabled_;
+    setEnabled(false); // stops the server running the old model; the next one starts with the new file
+    cancelRequest();   // a reply from the old model must not show up after the switch
+    localModel_ = value;
+    settings_.setValue(QStringLiteral("localModel"), value);
+    serverFailed_ = false;
+    gpuFailed_ = false;
+    configureAsr();
+    setEnabled(enabled);
+    emit changed();
+}
+
+bool LiveTranslation::openModelDirectory() const {
+    const auto path = assets_.modelDirectory();
+    return QDir().mkpath(path) && QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
 bool LiveTranslation::screenTextSupported() {
@@ -427,6 +468,12 @@ void LiveTranslation::setEnabled(bool value) {
     }
     if (value) {
         assets_.refreshInstalled();
+        // the files may have changed since the list was read; a chosen file that is gone means the default again
+        localModels_ = assets_.userModels();
+        if (!localModel_.isEmpty() && !localModels_.contains(localModel_)) {
+            localModel_.clear();
+            settings_.setValue(QStringLiteral("localModel"), QString{});
+        }
         configureAsr();
     }
     asr_.setEnabled(value && recognitionSource_ == VeyraAudio);
@@ -698,7 +745,7 @@ void LiveTranslation::acceptCaption(const QString& text) {
 }
 
 QString LiveTranslation::cacheKey(const QString& language, const QString& text) const {
-    return QString::number(provider_) + u'\n' + language + u'\n' + targetLanguage_ + u'\n' + text;
+    return QString::number(provider_) + (provider_ == Local ? u'#' + localModel_ : QString{}) + u'\n' + language + u'\n' + targetLanguage_ + u'\n' + text;
 }
 
 void LiveTranslation::acceptScreenLine(const QString& text) {
@@ -1023,7 +1070,10 @@ void LiveTranslation::tick() {
     }
     if (provider_ == Local) {
         if (downloading()) return;
-        if (!modelInstalled()) { setStatus(tr("请先下载本地翻译模型")); return; }
+        if (!modelInstalled()) {
+            setStatus(localModel_.isEmpty() ? tr("请先下载本地翻译模型") : tr("所选本地模型文件无效或已被移除"));
+            return;
+        }
         if (serverFailed_) return;
         if (recognitionSource_ == VeyraAudio && !asr_.installed()) return;
         if (!serverPort_ && server_.state() == QProcess::NotRunning) startLocal();
@@ -1113,6 +1163,11 @@ void LiveTranslation::startLocal() {
         setStatus(tr("无法启动本地翻译进程"));
         return;
     }
+    if (!localModel_.isEmpty() && !TranslationAssets::validUserModelFile(assets_.modelPath(localModel_))) {
+        serverFailed_ = true;
+        setStatus(tr("所选本地模型文件无效或已被移除"));
+        return;
+    }
     serverPort_ = endpoint.serverPort();
     endpoint.close();
     serverKey_ = QUuid::createUuid().toRfc4122().toHex();
@@ -1128,10 +1183,10 @@ void LiveTranslation::startLocal() {
     serverStartedAt_ = clock_.elapsed();
     setStatus(tr("正在加载本地翻译模型…"));
     server_.start(QDir(assets_.runtimePath()).filePath(QStringLiteral("llama-server.exe")),
-        {QStringLiteral("--model"), assets_.modelPath(), QStringLiteral("--host"), QStringLiteral("127.0.0.1"),
+        {QStringLiteral("--model"), assets_.modelPath(localModel_), QStringLiteral("--host"), QStringLiteral("127.0.0.1"),
          QStringLiteral("--port"), QString::number(serverPort_), QStringLiteral("--threads"), n,
          QStringLiteral("--threads-batch"), n, QStringLiteral("--parallel"), QStringLiteral("1"),
-         QStringLiteral("--alias"), QString::fromLatin1(localAlias), QStringLiteral("--ctx-size"), QStringLiteral("1024"),
+         QStringLiteral("--alias"), QString::fromLatin1(localAlias), QStringLiteral("--ctx-size"), QString::number(localModel_.isEmpty() ? 1024 : 2048),
          QStringLiteral("--n-gpu-layers"), usingGpu() ? QStringLiteral("99") : QStringLiteral("0"), QStringLiteral("--offline"),
          QStringLiteral("--no-webui"), QStringLiteral("--log-disable")});
 }

@@ -52,6 +52,8 @@ class LiveTranslation final : public QObject {
     Q_PROPERTY(QString caption READ caption NOTIFY captionChanged)
     Q_PROPERTY(QString translated READ translated NOTIFY captionChanged)
     Q_PROPERTY(bool modelInstalled READ modelInstalled NOTIFY changed)
+    Q_PROPERTY(QString localModel READ localModel WRITE setLocalModel NOTIFY changed)
+    Q_PROPERTY(QStringList localModels READ localModels NOTIFY changed)
     Q_PROPERTY(bool downloading READ downloading NOTIFY changed)
     Q_PROPERTY(double downloadProgress READ downloadProgress NOTIFY changed)
     Q_PROPERTY(qint64 downloadBytes READ downloadBytes CONSTANT)
@@ -132,7 +134,13 @@ public:
     std::vector<OverlayCaption> overlayCaptions() const;
     QString caption() const { return displayCaption().original; }
     QString translated() const { return displayCaption().translated; }
-    bool modelInstalled() const { return assets_.installed(); }
+    bool modelInstalled() const;
+    // The local model: "" the audited default (Qwen2.5 1.5B), otherwise the file name of one the user put in the folder.
+    QString localModel() const { return localModel_; }
+    QStringList localModels() const { return localModels_; }
+    void setLocalModel(QString value);
+    Q_INVOKABLE void refreshLocalModels();
+    Q_INVOKABLE bool openModelDirectory() const;
     bool downloading() const { return assets_.downloads.downloading(); }
     double downloadProgress() const { return double(assets_.downloads.received()) / double(downloadBytes()); }
     qint64 downloadBytes() const { return assets_.downloads.totalBytes(); }
@@ -201,7 +209,7 @@ private:
     bool resolveOverlayLocally();
     void tickScreen(qint64 now);
     void serverNotListening(qint64 now);
-    bool usingGpu() const { return useGpu_ && !gpuFailed_ && assets_.vulkanInstalled(); }
+    bool usingGpu() const { return useGpu_ && !gpuFailed_ && assets_.vulkanRuntimeInstalled(); }
     QString cacheKey(const QString& language, const QString& text) const;
     void addSentences(std::vector<LiveSentence> sentences);
     void displayTranslation(const Work& work, QString translation);
@@ -232,6 +240,8 @@ private:
     HANDLE serverJob_ = nullptr;
     bool enabled_ = false, active_ = false, captionsOpen_ = false, serverFailed_ = false, readerStarted_ = false;
     bool showOriginal_ = true, useGpu_ = true, gpuFailed_ = false;
+    QString localModel_;
+    QStringList localModels_;
     int screenRegion_ = BottomSubtitles, screenWords_ = 0, screenRetries_ = 0;
     QRectF customRegion_{0.08, 0.70, 0.84, 0.27};
     QString screenCurrent_, screenReading_, screenError_;

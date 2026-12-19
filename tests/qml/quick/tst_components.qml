@@ -370,6 +370,30 @@ Item {
             dialog.translation.screenRegion = 0
         }
 
+        // Local translation model: the built-in default plus the files found in the folder; the choice is the file name.
+        function test_liveLocalModelChoice() {
+            const host = createTemporaryObject(liveTranslationFixture, root)
+            verify(host !== null)
+            const dialog = findChild(host, "live-translation-dialog")
+            tryCompare(dialog, "shown", true)
+            dialog.translation.provider = 0
+            const select = findChild(dialog, "live-translation-local-model")
+            const refresh = findChild(dialog, "live-translation-local-model-refresh")
+            const folder = findChild(dialog, "live-translation-local-model-folder")
+            verify(select && refresh && folder)
+            compare(select.options.map(o => o.id).join("|"), "|Chinda-Test.Q4_K_M.gguf")
+            compare(select.options[1].label, "Chinda-Test.Q4_K_M")
+            select.picked("Chinda-Test.Q4_K_M.gguf")
+            compare(dialog.translation.localModel, "Chinda-Test.Q4_K_M.gguf")
+            tryCompare(select, "value", "Chinda-Test.Q4_K_M")
+            refresh.clicked()
+            compare(dialog.translation.refreshCount, 1)
+            folder.clicked()
+            compare(dialog.translation.folderOpenCount, 1)
+            select.picked("")
+            compare(dialog.translation.localModel, "")
+        }
+
         function initTestCase() { Theme.reduced = true }   // no waiting on transitions
 
         function test_colour_mixer_design_motion() {

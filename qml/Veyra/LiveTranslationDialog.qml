@@ -69,6 +69,8 @@ DialogLayer {
     readonly property real overlayHold: veyra.preferences.liveOverlayHoldSeconds ?? 0.8
     readonly property var positionOptions: [{id:"0",label:qsTr("自动")},{id:"1",label:qsTr("自定义位置")},
         {id:"2",label:qsTr("覆盖在原文上"),disabled:!overlayAvailable}]
+    readonly property var localModelOptions: [{id: "", label: qsTr("Qwen2.5 1.5B（内置）")}].concat(
+        (translation && translation.localModels ? translation.localModels : []).map(name => ({id: name, label: name.replace(/\.gguf$/i, "")})))
     readonly property var overlayBlockOptions: [{id:"6",label:"6"},{id:"16",label:"16"},{id:"32",label:"32"},{id:"0",label:qsTr("不限")}]
     readonly property var overlayFontOptions: [{id:"0",label:qsTr("与字号设置相同")},{id:"1",label:qsTr("跟随原文大小")}]
     readonly property int overlayBlurStrength: veyra.preferences.liveOverlayBlurStrength ?? 50
@@ -398,6 +400,35 @@ DialogLayer {
                         if (root.translation.downloading) root.translation.cancelModelDownload()
                         else root.translation.downloadModel()
                     }
+                }
+            }
+        }
+        VRow {
+            objectName: "live-translation-local-model-row"
+            label: qsTr("本地翻译模型")
+            hintBelow: true
+            hint: root.translation && root.translation.localModel !== ""
+                ? qsTr("自选模型未经校验，请只使用你信任的来源。支持英语/泰语等 GGUF 对话或翻译模型。")
+                : qsTr("把其他 GGUF 模型文件放进模型文件夹，点“刷新”后即可选择。")
+            RowLayout {
+                VSelect {
+                    objectName: "live-translation-local-model"
+                    implicitWidth: 248
+                    options: root.localModelOptions
+                    value: (options.find(o => o.id === (root.translation ? root.translation.localModel : "")) ?? options[0]).label
+                    onPicked: id => { root.translation.localModel = id }
+                }
+                VButton {
+                    objectName: "live-translation-local-model-refresh"
+                    text: qsTr("刷新")
+                    ghost: true
+                    onClicked: root.translation.refreshLocalModels()
+                }
+                VButton {
+                    objectName: "live-translation-local-model-folder"
+                    text: qsTr("打开模型文件夹")
+                    ghost: true
+                    onClicked: root.translation.openModelDirectory()
                 }
             }
         }

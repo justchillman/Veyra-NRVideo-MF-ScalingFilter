@@ -122,6 +122,12 @@ QtObject {
         property int recognitionThreads: 0
         property int recognitionEffectiveThreads: 3
         property string recognitionStatus: ""
+        property string localModel: ""
+        property var localModels: ["Chinda-Test.Q4_K_M.gguf"]
+        property int refreshCount: 0
+        property int folderOpenCount: 0
+        function refreshLocalModels() { refreshCount += 1 }
+        function openModelDirectory() { folderOpenCount += 1; return true }
         property string recognitionDirectory: "test/live-asr"
         property string recognitionInstallLayout: recognitionModel === 0
             ? "models/parakeet-tdt-0.6b-v2-int8/encoder.int8.onnx"
