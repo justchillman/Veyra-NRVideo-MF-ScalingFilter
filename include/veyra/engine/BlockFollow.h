@@ -55,10 +55,11 @@ int factorFor(int frameWidth);
 class Follower {
 public:
     // Tunables (the defaults are what the engine uses).
-    double maxLeadPx=40;           // the lead is never longer than this
-    double leadSeconds=0.06;       // the box is drawn this far ahead of the last measurement (capture to screen delay)
+    double maxLeadPx=0;            // the box is pinned to the text as last measured: no look-ahead (0).           // the lead is never longer than this
+    double leadSeconds=0.0; // no look-ahead: the box is where the text was found in the newest picture, never where it is guessed to be
+    double leadSecondsUnused=0.06;       // the box is drawn this far ahead of the last measurement (capture to screen delay)
     double panSpeedPx=300;         // px/s: a slide this fast, shared by two or more blocks, is the camera turning
-    int64_t maxPinMs=500;          // a block is carried along with the scenery for at most this long without being found again
+    int64_t maxPinMs=0;            // 0: a block that is not found is not moved at all (it stays where the text was last seen).          // a block is carried along with the scenery for at most this long without being found again
     double minCandScore=0.3;       // a match this good, far from the block, is kept to see whether the other blocks moved the same way
     double minPanScore=0.55;       // only blocks matched this well tell how the scenery slides
     int64_t panHoldMs=700;         // the camera counts as turning this long after the last slide

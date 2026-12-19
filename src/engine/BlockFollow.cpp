@@ -455,6 +455,7 @@ void Follower::endFrame(int64_t at){
         if(t.failedAt!=at)continue;
         const double dt=std::min(0.1,double(at-std::max(t.tPos,t.pinnedAt))/1000.0);
         if(dt<=0)continue;
+        if(maxPinMs<=0)continue; // pinned to the text: a block that is not found is not moved by a guess
         if(t.pinStartMs==0)t.pinStartMs=at;
         if(at-t.pinStartMs>maxPinMs)continue; // carried along long enough without being found: it is lost
         // by the slide of the last picture (not by a speed times a time: the pictures' times jitter by milliseconds); never far from where it was found

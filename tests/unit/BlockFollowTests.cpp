@@ -285,8 +285,8 @@ void cameraFlick(){
     }
     const auto p=f.placed(t);
     check(p.size()==2&&p[0].panning,"two blocks that slid together: the camera is turning");
-    check(!p[0].lost&&p[0].lostForMs==0&&!p[1].lost&&p[1].lostForMs==0,"and the blocks that cannot be matched are carried along, not missing");
-    check(p[0].box.x0<a.bx-60&&p[1].box.x0<b.bx-60,"they moved with the scenery");
+    check(p[0].panning,"(the camera is still judged to be turning, so the presenter does not hide them)");
+    check(!p[0].pinned&&p[0].box.x0>a.bx-140&&p[1].box.x0>b.bx-140,"a block that is not found is not moved by a guess: it stays where its text was last seen");
 }
 
 void limitsAndReset(){
