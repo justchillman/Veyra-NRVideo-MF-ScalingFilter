@@ -27,6 +27,9 @@ class LiveTranslation final : public QObject {
     Q_PROPERTY(bool useGpu READ useGpu WRITE setUseGpu NOTIFY changed)
     Q_PROPERTY(bool windowsCaptionsSupported READ windowsCaptionsSupported CONSTANT)
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY changed)
+    // While held, the translated captions are not drawn on the picture (the source text is all there is to see). Held by the S key
+    // (the "liveSubtitleHide" shortcut) or the button in the Live translation settings; never saved: a restart or a lost focus shows them.
+    Q_PROPERTY(bool captionsHidden READ captionsHidden NOTIFY hiddenChanged)
     Q_PROPERTY(int provider READ provider WRITE setProvider NOTIFY changed)
     Q_PROPERTY(int recognitionSource READ recognitionSource WRITE setRecognitionSource NOTIFY changed)
     Q_PROPERTY(int recognitionModel READ recognitionModel WRITE setRecognitionModel NOTIFY changed)
@@ -113,6 +116,8 @@ public:
         QRectF box;          // fractions (u, v) of the picture the text was read from
         unsigned lines = 1;  // lines of the source text
         double lineHeight = 0; // one line's height, fraction of the picture's height
+        bool hasColor = false; // the colour of the source letters, estimated from the picture
+        quint32 rgb = 0;       // 0xRRGGBB
     };
     struct ScreenBlockInput {
         quint64 id = 0;
@@ -122,12 +127,22 @@ public:
         double lineHeight = 0;
         unsigned missedReads = 0;
         qint64 unseenMs = 0;
+        qint64 movingLostMs = -1; // a block that was moving and is not found now: ms missing; -1 otherwise
+        bool recentlyMoving = false;
+        bool pictureChanged = false;
+        qint64 followLostMs = -1;
+        bool panning = false;
+        bool hasColor = false;
+        quint32 rgb = 0;
     };
     // The on-screen blocks are translated and drawn over their source only when the user chose
     // that and the source is the screen text (inside whatever Area to read is set); otherwise the
     // caption is the usual one (the preference is not changed).
+    bool captionsHidden() const { return captionsHeldHidden_; }
+    Q_INVOKABLE void holdHidden(bool held);
     bool overlayActive() const;
     // maxBlocks: blocks translated at once (0: no limit)
+    // A moving block (a bubble over a running character) that is no longer found goes at once; holdMs only applies to blocks that stood still.
     void setOverlay(bool requested, int holdMs, int maxBlocks = 32);
     int overlayMaxBlocks() const { return overlayMaxBlocks_; }
     void acceptScreenBlocks(const std::vector<ScreenBlockInput>& blocks);
@@ -173,6 +188,7 @@ signals:
     void changed();
     void captionChanged();
     void previewChanged();
+    void hiddenChanged();
 private:
     struct Work {
         quint64 id = 0;
@@ -250,6 +266,7 @@ private:
     CaptionPresenter<DisplayCaption> screenPresenter_;
     OverlayPresenter<QString> overlay_;
     bool overlayRequested_ = false;
+    bool captionsHeldHidden_ = false, restoring_ = false;
     int overlayHoldMs_ = 800, overlayMaxBlocks_ = 32;
     qint64 overlayRetryAt_ = 0, overlayFailureResetAt_ = 0;
     int provider_ = Local;

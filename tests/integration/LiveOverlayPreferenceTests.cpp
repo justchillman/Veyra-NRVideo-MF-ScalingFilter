@@ -58,6 +58,16 @@ int main(int argc, char** argv) {
         check(bridge->setPreference(key("liveOverlayBlurStrength"), 10) && bridge->setPreference(key("liveOverlayBlurStrength"), 100) &&
               bridge->setPreference(key("liveOverlayBlurStrength"), 50) && !bridge->setPreference(key("liveOverlayBlurStrength"), 9) &&
               !bridge->setPreference(key("liveOverlayBlurStrength"), 101), "blur strength 10..100");
+        check(bridge->setPreference(key("liveSubtitleOutline"), -1) && bridge->setPreference(key("liveSubtitleOutline"), 0) && bridge->setPreference(key("liveSubtitleOutline"), 8) &&
+              !bridge->setPreference(key("liveSubtitleOutline"), 9) && !bridge->setPreference(key("liveSubtitleOutline"), -2), "text outline -1 (usual), 0..8");
+        check(bridge->setPreference(key("liveSubtitleOutlineColor"), 0) && bridge->setPreference(key("liveSubtitleOutlineColor"), 2) && !bridge->setPreference(key("liveSubtitleOutlineColor"), 3) &&
+              bridge->setPreference(key("liveSubtitleSourceColor"), true) && bridge->preferences().value(key("liveSubtitleSourceColor")).toBool() &&
+              bridge->setPreference(key("liveSubtitleSourceColor"), false), "outline colour 0..2 (black, white, auto) and use-source-colour");
+        check(bridge->setPreference(key("liveOverlayOcrDetail"), 0) && bridge->setPreference(key("liveOverlayOcrDetail"), 2) &&
+              bridge->setPreference(key("liveOverlayOcrDetail"), 1) && !bridge->setPreference(key("liveOverlayOcrDetail"), 3) &&
+              !bridge->setPreference(key("liveOverlayOcrDetail"), -1), "OCR detail 0, 1 or 2");
+        check(bridge->setPreference(key("liveOverlayFollow"), false) && bridge->preferences().value(key("liveOverlayFollow")).toBool() == false &&
+              bridge->setPreference(key("liveOverlayFollow"), true) && bridge->preferences().value(key("liveOverlayFollow")).toBool(), "follow moving text is a switch");
         check(bridge->setPreference(key("liveOverlayFontMode"), 0) && bridge->setPreference(key("liveOverlayFontMode"), 1) &&
               !bridge->setPreference(key("liveOverlayFontMode"), 2), "font mode 0 or 1");
         check(bridge->setPreference(key("liveOverlayMaxBlocks"), 6) && bridge->setPreference(key("liveOverlayMaxBlocks"), 16) &&
@@ -72,6 +82,7 @@ int main(int argc, char** argv) {
         check(bridge->setPreference(key("liveOverlayHoldSeconds"), 1.26) &&
               std::abs(bridge->preferences().value(key("liveOverlayHoldSeconds")).toDouble() - 1.3) < 1e-9, "hold time moves in steps of 0.1");
         check(bridge->setPreference(key("liveOverlayHoldSeconds"), 2.5), "a hold time is stored");
+        check(bridge->setPreference(key("liveOverlayOcrDetail"), 2) && bridge->setPreference(key("liveOverlayFollow"), false), "OCR detail and follow are stored");
         check(bridge->setPreference(key("liveOverlayBackground"), 2) && bridge->setPreference(key("liveOverlayBackgroundOpacity"), 60) &&
               bridge->setPreference(key("liveOverlayFontMode"), 1), "overlay choices are stored");
     }
@@ -80,7 +91,8 @@ int main(int argc, char** argv) {
         const auto stored = bridge->preferences();
         check(stored.value(key("liveSubtitlePosition")).toInt() == 2 && stored.value(key("liveOverlayBackground")).toInt() == 2 &&
               stored.value(key("liveOverlayBackgroundOpacity")).toInt() == 60 && stored.value(key("liveOverlayFontMode")).toInt() == 1 &&
-              std::abs(stored.value(key("liveOverlayHoldSeconds")).toDouble() - 2.5) < 1e-9, "the choices survive a restart");
+              std::abs(stored.value(key("liveOverlayHoldSeconds")).toDouble() - 2.5) < 1e-9 &&
+              stored.value(key("liveOverlayOcrDetail")).toInt() == 2 && stored.value(key("liveOverlayFollow")).toBool() == false, "the choices survive a restart");
         const auto file = readPrefs(profile);
         check(file.value(key("liveSubtitlePosition")).toInt() == 2 && std::abs(file.value(key("liveOverlayHoldSeconds")).toDouble() - 2.5) < 1e-9,
               "and are in the preference file");

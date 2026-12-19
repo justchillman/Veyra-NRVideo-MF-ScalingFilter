@@ -8,6 +8,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include "veyra/ui/VideoOverlayLayout.h"
+#include "veyra/ui/LiveOverlayLayout.h"
 #include <QDesktopServices>
 #include <QUrl>
 
@@ -175,6 +176,12 @@ void QmlPlayerBridge::tickSubtitles() {
         screenOptions.language = liveTranslation_->screenTextLanguage().toStdWString();
         screenOptions.intervalMs = uint32_t(liveTranslation_->screenTextIntervalMs());
         screenOptions.blocks = liveTranslation_->overlayActive();
+        screenOptions.follow = screenOptions.blocks && i.prefBool("liveOverlayFollow", true);
+        // OCR detail (Overlay on source only): 0 fast (1920 px wide), 1 balanced (2560, default), 2 high (3840: a 4K picture is read as it is)
+        if (screenOptions.blocks) {
+            const int detail = std::clamp(i.prefInt("liveOverlayOcrDetail", 1), 0, 2);
+            screenOptions.maxOcrWidth = detail == 0 ? 1920u : detail == 1 ? 2560u : 3840u;
+        }
         screenOptions.maxBlocks = liveTranslation_->overlayMaxBlocks() == 0 ? 256u : uint32_t(liveTranslation_->overlayMaxBlocks());
     }
     if (screenText != i.screenTextOn || (screenText && !(screenOptions == i.screenTextOptions))) {
@@ -192,7 +199,7 @@ void QmlPlayerBridge::tickSubtitles() {
             blocks.reserve(onScreen.blocks.size());
             for (const auto& b : onScreen.blocks)
                 blocks.push_back({b.id, QString::fromStdWString(b.text), QRectF(b.u0, b.v0, double(b.u1) - b.u0, double(b.v1) - b.v0),
-                                  b.lines, double(b.lineH), b.missedReads, b.unseenMs});
+                                  b.lines, double(b.lineH), b.missedReads, b.unseenMs, b.movingLostMs, b.recentlyMoving, b.pictureChanged, b.followLostMs, b.panning, b.hasColor, b.rgb});
             liveTranslation_->acceptScreenBlocks(blocks);
         }
     }
@@ -459,6 +466,17 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
     const auto liveColor = QColor::fromString(i.prefString("liveSubtitleColor"));
     const uint32_t liveRgb = liveColor.isValid() ? liveColor.rgb() & 0x00ffffffu : 0x00ffffffu;
     const int liveShadow = i.prefInt("liveSubtitleShadow", -1);
+    // Overlay on source: the translation can be black or white by the brightness of its source letters (liveSubtitleSourceColor); the border can be black, white or whichever of the two
+    // contrasts with the letters (dark letters get a white border, light letters a black one).
+    const bool liveSourceColor = i.prefBool("liveSubtitleSourceColor", false);
+    const int liveOutlineColor = std::clamp(i.prefInt("liveSubtitleOutlineColor", 0), 0, 2);
+    const auto outlineFor = [&](uint32_t fillRgb) -> std::optional<uint32_t> {
+        if (liveOutlineColor == 0) return std::nullopt; // black, as before
+        if (liveOutlineColor == 1) return 0xFFFFFFu;
+        const unsigned brightness = (((fillRgb >> 16) & 0xFFu) * 2126u + ((fillRgb >> 8) & 0xFFu) * 7152u + (fillRgb & 0xFFu) * 722u) / 10000u;
+        return brightness >= 128u ? 0x000000u : 0xFFFFFFu;
+    };
+    const int liveOutline = i.prefInt("liveSubtitleOutline", -1); // -1: the usual thin border; 0..8: an opaque black one of this thickness
     const int liveLines = i.prefInt("liveSubtitleLines", 0);
     // Overlay on source: each translation is drawn over the box its source text was read from
     // (the rasterizer maps it with the current view, so fullscreen, zoom, pan and rotation keep it in place).
@@ -474,9 +492,12 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
             line.text = c.translated.toStdWString();
             line.liveCaption = true;
             line.style.alignment = 2;
-            line.style.primary = (0xffu << 24) | liveRgb;
+            const uint32_t fill = liveSourceColor ? sourceLetterRgb(c.hasColor, c.rgb, liveRgb) : liveRgb; // black or white only
+            line.style.primary = (0xffu << 24) | fill;
             line.scaleOverride = liveScale;
             if (liveShadow >= 0) line.shadowOffset = std::min(liveShadow, 8);
+            if (liveOutline >= 0) line.outlineThickness = std::min(liveOutline, 8);
+            line.outlineRgb = outlineFor(fill);
             line.maximumLines = 0; // the translation covers its whole source: no line limit here
             line.anchor = SubtitleAnchor{c.box.left(), c.box.top(), c.box.right(), c.box.bottom(), c.lines, c.lineHeight};
             draw.push_back(std::move(line));
@@ -512,6 +533,8 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
             line.style.primary = (alpha << 24) | liveRgb;
             line.scaleOverride = liveScale * scale;
             if (liveShadow >= 0) line.shadowOffset = std::min(liveShadow, 8);
+            if (liveOutline >= 0) line.outlineThickness = std::min(liveOutline, 8);
+            line.outlineRgb = outlineFor(liveRgb);
             line.maximumLines = lines;
             draw.push_back(std::move(line));
         };
@@ -528,7 +551,14 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
     {
         std::shared_ptr<const engine::GpuOverlayImage> img;
         bool unchanged = true;
-        i.displaySubtitleRasterizer.rasterize(dispW, dispH, dpi, draw, view, img, unchanged);
+        // Held S: the translated captions are not drawn on the picture (the recording and the virtual camera still get them)
+        if (liveTranslation_->captionsHidden()) {
+            std::vector<SubtitleLine> shown;
+            for (const auto& line : draw) if (!line.liveCaption) shown.push_back(line);
+            i.displaySubtitleRasterizer.rasterize(dispW, dispH, dpi, shown, view, img, unchanged);
+        } else {
+            i.displaySubtitleRasterizer.rasterize(dispW, dispH, dpi, draw, view, img, unchanged);
+        }
         if (!unchanged) i.engine.displayOverlays().subtitles.publish(std::move(img));
     }
 

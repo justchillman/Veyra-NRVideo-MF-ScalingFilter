@@ -14,7 +14,9 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QKeyEvent>
 #include <QSignalSpy>
+#include <QWindow>
 #include <QTest>
 #include <cstdio>
 #include <filesystem>
@@ -49,7 +51,7 @@ struct EnhancementHotkeyBridgeTest {
 
     static void defaults(QmlPlayerBridge& bridge) {
         const auto keys = bridge.shortcuts();
-        check(keys.size() == 35, "35 rebindable actions (28 upstream + 7 enhancement)");
+        check(keys.size() == 36, "36 rebindable actions (29 upstream, including the live translation hide key, + 7 enhancement)");
         bool all = true;
         for (int i = 0; i < kIds.size(); ++i) all &= keys.value(kIds[i]).toString() == kKeys[i];
         check(all, "the 7 enhancement actions have their Ctrl+Alt defaults");
@@ -59,10 +61,38 @@ struct EnhancementHotkeyBridgeTest {
         check(parsed, "every default round-trips through PortableText unchanged");
     }
 
+    // Hold S: the live translation is hidden while the key is down (only with the live translation on), shown again on release or
+    // when the program loses focus; auto-repeat of the held key changes nothing.
+    static void holdHide(QmlPlayerBridge& bridge) {
+        QWindow window;
+        auto* live = bridge.liveTranslation();
+        auto press = [&](QEvent::Type type, bool repeat = false) {
+            QKeyEvent event(type, Qt::Key_S, Qt::NoModifier, QString(), repeat);
+            return bridge.eventFilter(&window, &event);
+        };
+        check(!live->property("captionsHidden").toBool(), "hold hide: captions shown at start");
+        check(!press(QEvent::KeyPress) && !live->property("captionsHidden").toBool(), "hold hide: S does nothing while the live translation is off");
+        live->setProperty("enabled", true);
+        check(live->property("enabled").toBool(), "hold hide: the live translation is on");
+        check(press(QEvent::KeyPress) && live->property("captionsHidden").toBool(), "hold hide: S down hides the translation");
+        press(QEvent::KeyPress, true);
+        check(live->property("captionsHidden").toBool(), "hold hide: auto-repeat keeps it hidden");
+        check(press(QEvent::KeyRelease) && !live->property("captionsHidden").toBool(), "hold hide: S up shows it again");
+        press(QEvent::KeyPress);
+        QEvent deactivate(QEvent::ApplicationDeactivate);
+        bridge.eventFilter(&window, &deactivate);
+        check(!live->property("captionsHidden").toBool(), "hold hide: losing focus while held shows it again");
+        press(QEvent::KeyRelease);
+        check(!live->property("captionsHidden").toBool(), "hold hide: the release after that changes nothing");
+        live->setProperty("enabled", false);
+    }
+
     static void rejections(QmlPlayerBridge& bridge) {
         QSignalSpy notices(&bridge, &QmlPlayerBridge::notice);
         check(!bridge.setShortcut("srToggle", "Ctrl+Alt+N") && lastNotice(notices) == QmlPlayerBridge::tr("%1 已用于其他操作").arg("Ctrl+Alt+N"),
               "a key already used by another enhancement action is refused");
+        check(bridge.shortcuts().value("liveSubtitleHide").toString() == "S", "hold S hides the live translation by default");
+        check(!bridge.setShortcut("liveSubtitleHide", "Space") && bridge.shortcuts().value("liveSubtitleHide").toString() == "S", "the hide key cannot take a key another action uses");
         check(!bridge.setShortcut("presetNext", "PgDown") && bridge.shortcuts().value("presetNext").toString() == "Ctrl+Alt+PgDown",
               "a key used by an upstream action (next track) is refused");
         check(!bridge.setShortcut("nrToggle", "F11") && lastNotice(notices) == QmlPlayerBridge::tr("%1 已被固定功能占用").arg("F11"),
@@ -480,6 +510,7 @@ int main(int argc, char** argv) {
     {
         QmlPlayerBridge bridge(*engine, dataDir);
         T::defaults(bridge);
+        T::holdHide(bridge);
         T::rejections(bridge);
         check(bridge.setShortcut("fgToggle", "Ctrl+Alt+Shift+F"), "fgToggle can be rebound");
         T::presets(bridge);

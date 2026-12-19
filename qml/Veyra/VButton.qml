@@ -27,6 +27,8 @@ Rectangle {
     // instance.
     property int fontSize: 0
     signal clicked()
+    // True while the pointer is held down on the button (a hold-to-use button reads it instead of clicked).
+    readonly property bool held: tap.pressed
 
     implicitWidth: icon ? Theme.ctlHeight : (Math.min(label.implicitWidth, maxTextWidth > 0 ? maxTextWidth : label.implicitWidth)
         + (iconName.length ? 25 : 0) + (trailingIcon.length ? 19 : 0) + 24)

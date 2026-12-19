@@ -51,6 +51,8 @@ DialogLayer {
     readonly property color subtitleColor: veyra.preferences.liveSubtitleColor || "#ffffff"
     readonly property real subtitleShadow: (veyra.preferences.liveSubtitleShadow ?? -1) >= 0
         ? veyra.preferences.liveSubtitleShadow : ((veyra.preferences.subtitleOutline ?? 2) > 0 ? 1.8 : 0)
+    // -1: the usual thin border
+    readonly property real subtitleOutline: (veyra.preferences.liveSubtitleOutline ?? -1) >= 0 ? veyra.preferences.liveSubtitleOutline : 1
     readonly property int subtitleLines: Math.min(3, Math.max(1,
         veyra.preferences.liveSubtitleLines || (veyra.preferences.subtitleLines ?? 2)))
     property bool editingColor: false
@@ -72,6 +74,8 @@ DialogLayer {
     readonly property var localModelOptions: [{id: "", label: qsTr("Qwen2.5 1.5B（内置）")}].concat(
         (translation && translation.localModels ? translation.localModels : []).map(name => ({id: name, label: name.replace(/\.gguf$/i, "")})))
     readonly property var overlayBlockOptions: [{id:"6",label:"6"},{id:"16",label:"16"},{id:"32",label:"32"},{id:"0",label:qsTr("不限")}]
+    readonly property var overlayOcrOptions: [{id:"0",label:qsTr("快速")},{id:"1",label:qsTr("均衡")},{id:"2",label:qsTr("高精度")}]
+    readonly property var outlineColorOptions: [{id:"0",label:qsTr("黑色")},{id:"1",label:qsTr("白色")},{id:"2",label:qsTr("自动（与文字反差）")}]
     readonly property var overlayFontOptions: [{id:"0",label:qsTr("与字号设置相同")},{id:"1",label:qsTr("跟随原文大小")}]
     readonly property int overlayBlurStrength: veyra.preferences.liveOverlayBlurStrength ?? 50
     readonly property var overlayBackgroundOptions: [{id:"0",label:qsTr("仅文字")},{id:"1",label:qsTr("模糊")},{id:"3",label:qsTr("涂抹")},{id:"2",label:qsTr("黑色底框")}]
@@ -142,6 +146,21 @@ DialogLayer {
                 enabled: root.supported
                 checked: root.translation ? root.translation.enabled : false
                 onToggled: value => { root.translation.enabled = value }
+            }
+        }
+        VRow {
+            objectName: "live-translation-hide-row"
+            visible: root.supported && root.translation !== null && root.translation.enabled
+            label: qsTr("按住隐藏译文")
+            hintBelow: true
+            hint: qsTr("按住键盘上的 %1 键（或按住右侧按钮），译文暂时从画面上隐藏，只看原文；松开后恢复。录制和虚拟摄像头不受影响。可在「设置 → 快捷键」里改键。")
+                .arg(((veyra.shortcuts && veyra.shortcuts.liveSubtitleHide) || "S").toUpperCase())
+            VButton {
+                id: holdHideButton
+                objectName: "live-translation-hide"
+                text: qsTr("按住隐藏")
+                onHeldChanged: if (root.translation) root.translation.holdHidden(held)
+                Component.onDestruction: if (root.translation && held) root.translation.holdHidden(false)
             }
         }
         VRow {
@@ -622,7 +641,11 @@ DialogLayer {
                 objectName: "live-subtitle-position"
                 options: root.positionOptions
                 value: options[Math.max(0, Math.min(options.length - 1, root.positionMode))].label
-                onPicked: id => veyra.setPreference("liveSubtitlePosition", Number(id))
+                onPicked: id => {
+                    veyra.setPreference("liveSubtitlePosition", Number(id))
+                    // Overlay on source draws the translation on the picture: it only means something with the switch on
+                    if (Number(id) === 2 && root.supported && root.translation && !root.translation.enabled) root.translation.enabled = true
+                }
             }
         }
         VRow {
@@ -650,6 +673,19 @@ DialogLayer {
             }
         }
         VRow {
+            objectName: "live-overlay-ocr-row"
+            visible: root.overlayChosen
+            label: qsTr("文字识别精度")
+            hintBelow: true
+            hint: qsTr("越高越能读清小字、减少读错，但每次识别更慢、占用更多 CPU。均衡：2560 宽画面按原样识别；高精度：4K 画面按原样识别。")
+            VSelect {
+                objectName: "live-overlay-ocr"
+                options: root.overlayOcrOptions
+                value: (options.find(o => Number(o.id) === (veyra.preferences.liveOverlayOcrDetail ?? 1)) ?? options[1]).label
+                onPicked: id => veyra.setPreference("liveOverlayOcrDetail", Number(id))
+            }
+        }
+        VRow {
             objectName: "live-overlay-hold-row"
             visible: root.overlayChosen
             label: qsTr("原文消失后保留译文")
@@ -660,6 +696,30 @@ DialogLayer {
                 valueFromModel: true
                 value: root.overlayHold
                 onMoved: n => veyra.setPreference("liveOverlayHoldSeconds", Math.round(n * 10) / 10)
+            }
+        }
+        VRow {
+            objectName: "live-overlay-source-color-row"
+            visible: root.overlayChosen
+            label: qsTr("按原文明暗自动选黑/白字")
+            hintBelow: true
+            hint: qsTr("原文文字偏亮时译文用白色，偏暗时用黑色（只用黑白，其他颜色更难读）；判断不出时用上面设置的文字颜色。配合“描边颜色：自动”效果最好。")
+            VSwitch {
+                objectName: "live-overlay-source-color"
+                checked: veyra.preferences.liveSubtitleSourceColor ?? false
+                onToggled: value => veyra.setPreference("liveSubtitleSourceColor", value)
+            }
+        }
+        VRow {
+            objectName: "live-overlay-follow-row"
+            visible: root.overlayChosen
+            label: qsTr("跟随移动的文字")
+            hintBelow: true
+            hint: qsTr("原文随角色移动（如头顶的对话气泡）时，译文每帧跟着移动，而不必等下一次识别。关闭可略省 CPU。")
+            VSwitch {
+                objectName: "live-overlay-follow"
+                checked: veyra.preferences.liveOverlayFollow ?? true
+                onToggled: value => veyra.setPreference("liveOverlayFollow", value)
             }
         }
         VRow {
@@ -735,6 +795,32 @@ DialogLayer {
             }
         }
         VRow {
+            objectName: "live-subtitle-outline-row"
+            label: qsTr("文字描边（黑边）")
+            hintBelow: true
+            hint: qsTr("在文字周围加一圈黑色描边：白色译文落在浅色背景上时更清晰。0 为无描边。")
+            value: root.subtitleOutline + " px"
+            VSlider {
+                objectName: "live-subtitle-outline"
+                from: 0; to: 8; stepSize: 1
+                value: root.subtitleOutline
+                valueFromModel: true
+                onMoved: value => veyra.setPreference("liveSubtitleOutline", Math.round(value))
+            }
+        }
+        VRow {
+            objectName: "live-subtitle-outline-color-row"
+            label: qsTr("描边颜色")
+            hintBelow: true
+            hint: qsTr("自动：译文文字偏亮（如白色）用黑色描边，文字偏暗用白色描边。")
+            VSelect {
+                objectName: "live-subtitle-outline-color"
+                options: root.outlineColorOptions
+                value: (options.find(o => Number(o.id) === (veyra.preferences.liveSubtitleOutlineColor ?? 0)) ?? options[0]).label
+                onPicked: id => veyra.setPreference("liveSubtitleOutlineColor", Number(id))
+            }
+        }
+        VRow {
             objectName: "live-subtitle-lines-row"
             visible: !root.overlayChosen
             label: qsTr("译文行数上限")
@@ -756,10 +842,15 @@ DialogLayer {
                 veyra.setPreference("liveSubtitleSize", 0)
                 veyra.setPreference("liveSubtitleColor", "#ffffff")
                 veyra.setPreference("liveSubtitleShadow", -1)
+                veyra.setPreference("liveSubtitleOutline", -1)
+                veyra.setPreference("liveSubtitleOutlineColor", 0)
+                veyra.setPreference("liveSubtitleSourceColor", false)
                 veyra.setPreference("liveSubtitleLines", 0)
                 veyra.setPreference("liveOverlayFontMode", 0)
                 veyra.setPreference("liveOverlayMaxBlocks", 32)
                 veyra.setPreference("liveOverlayHoldSeconds", 0.8)
+                veyra.setPreference("liveOverlayFollow", true)
+                veyra.setPreference("liveOverlayOcrDetail", 1)
                 veyra.setPreference("liveOverlayBackground", 0)
                 veyra.setPreference("liveOverlayBlurStrength", 50)
                 veyra.setPreference("liveOverlayBackgroundOpacity", 85)

@@ -20,6 +20,119 @@ Source src(uint64_t id, const char* text, float u0 = .2f, float v0 = .2f, float 
     return s;
 }
 
+// A bubble that was moving and is no longer found goes after its own short time; a dialogue box that stood still does not.
+void movingBlocksGoAtOnce() {
+    auto lost = [](uint64_t id, int64_t movingLost, uint32_t missed = 0) {
+        Source s = src(id, "Hello", .2f + .4f * float(id - 1), .2f, .5f + .4f * float(id - 1), .25f, missed, missed ? 600 : 0); // blocks side by side
+        s.movingLostMs = movingLost;
+        return s;
+    };
+    Presenter p;
+    p.sync({lost(1, -1), lost(2, -1)}, 2000, 32, 200);
+    p.ready(1, "Hello", "Bonjour");
+    p.ready(2, "Hello", "Salut");
+    check(p.visible().size() == 2, "two translations shown");
+    check(!p.sync({lost(1, 100), lost(2, -1)}, 2000, 32, 200) && p.visible().size() == 2, "a moving block missing for less than its time stays");
+    check(p.sync({lost(1, 250), lost(2, -1)}, 2000, 32, 200) && p.visible().size() == 1, "a moving block missing for its time goes, with no OCR miss and a 2 s hold");
+    check(p.visible()[0].id == 2, "the block that did not move stays");
+    check(!p.ready(1, "Hello", "Bonjour2"), "its late translation is dropped");
+    check(!p.sync({lost(1, 400, 1), lost(2, -1)}, 2000, 32, 200) && p.visible().size() == 1, "still gone while it is missing");
+    check(p.sync({lost(1, -1), lost(2, -1)}, 2000, 32, 200) && p.visible().size() == 2, "it comes back when it is found again");
+    Presenter q;
+    q.sync({lost(1, -1)}, 800, 32, 0);
+    q.ready(1, "Hello", "Bonjour");
+    check(q.sync({lost(1, 1)}, 800, 32, 0) && q.visible().empty(), "a moving time of 0 takes it down as soon as it is missing");
+    // the case from a real test: a bubble that ran and vanished while another block is still seen. It must not wait for five OCR misses.
+    auto ran = [](uint64_t id, uint32_t missed, bool moved) {
+        Source s = src(id, "Hello", .2f + .4f * float(id - 1), .2f, .5f + .4f * float(id - 1), .25f, missed, missed ? 600 : 0);
+        s.recentlyMoving = moved;
+        return s;
+    };
+    Presenter m;
+    m.sync({ran(1, 0, true), ran(2, 0, false)}, 200, 32, 0);
+    m.ready(1, "Hello", "Bonjour");
+    m.ready(2, "Hello", "Salut");
+    check(m.sync({ran(1, 1, true), ran(2, 0, false)}, 200, 32, 0) && m.visible().size() == 1 && m.visible()[0].id == 2,
+          "a moving block is taken down by the first OCR read that misses it, though another block is seen");
+    Presenter n;
+    n.sync({ran(1, 0, false), ran(2, 0, false)}, 200, 32, 0);
+    n.ready(1, "Hello", "Bonjour");
+    n.ready(2, "Hello", "Salut");
+    check(!n.sync({ran(1, 1, false), ran(2, 0, false)}, 200, 32, 0) && n.visible().size() == 2, "a block that stood still still waits (other blocks are seen)");
+    Presenter r; // a standing dialogue box: only the OCR debounce and the hold apply
+    r.sync({lost(1, -1)}, 800, 32, 200);
+    r.ready(1, "Hello", "Bonjour");
+    check(!r.sync({lost(1, -1, 1)}, 800, 32, 200) && r.visible().size() == 1, "a standing block is kept by the debounce");
+}
+
+// A window that closed (a menu panel) while other blocks stay: the OCR misses its blocks once and the picture under them changed.
+// With a hold of 0 they go at that read, not after five misses (about three seconds); small text that merely blinks stays.
+void closedWindowGoesAtOnce() {
+    auto blk = [](uint64_t id, uint32_t missed, bool changed, int64_t lostMs = -1) {
+        Source s = src(id, "Details", .1f, .1f + .1f * float(id), .2f, .15f + .1f * float(id), missed, missed ? 600 : 0);
+        s.pictureChanged = changed;
+        s.followLostMs = lostMs;
+        return s;
+    };
+    auto setup = [&](Presenter& p) {
+        p.sync({blk(1, 0, false), blk(2, 0, false), blk(3, 0, false)}, 0);
+        for (uint64_t id = 1; id <= 3; ++id) p.ready(id, "Details", "Translated");
+    };
+    Presenter p;
+    setup(p);
+    check(p.visible().size() == 3, "three translations shown");
+    check(p.sync({blk(1, 0, false), blk(2, 1, true), blk(3, 1, true)}, 0) && p.visible().size() == 1, "missed once and the picture changed: gone at once with a hold of 0");
+    Presenter q;
+    setup(q);
+    check(!q.sync({blk(1, 0, false), blk(2, 1, false), blk(3, 1, false)}, 0) && q.visible().size() == 3, "missed once with nothing else to show it: an OCR blink, kept");
+    Presenter r;
+    setup(r);
+    check(r.sync({blk(1, 0, false), blk(2, 1, false, 300), blk(3, 1, false)}, 0) && r.visible().size() == 2, "missed once and the follower lost it: gone");
+    Presenter h;
+    setup(h);
+    check(!h.sync({blk(1, 0, false), blk(2, 1, true), blk(3, 1, true)}, 5000) && h.visible().size() == 3, "the hold time still applies to a block that stood still");
+    check(h.sync({blk(1, 0, false), blk(2, 3, true), blk(3, 3, true)}, 5000) == false && h.visible().size() == 3, "...until it has passed");
+    Presenter b;
+    setup(b);
+    check(!b.sync({blk(1, 0, true), blk(2, 0, false), blk(3, 0, false)}, 0) && b.visible().size() == 3, "a changed picture alone (block still read) hides nothing");
+}
+
+// The camera turns (the follower sees blocks slide together): the picture under the text changes, the text blurs and the follower cannot
+// match it for a moment. None of that says a block is gone; the usual rules apply again when the camera stops.
+void cameraTurns() {
+    auto blk = [](uint64_t id, uint32_t missed, bool panning) {
+        Source s = src(id, "Hello", .1f + .3f * float(id - 1), .2f, .3f + .3f * float(id - 1), .25f, missed, missed ? 600 : 0);
+        s.pictureChanged = missed > 0; s.followLostMs = missed ? 80 : -1; s.recentlyMoving = true; s.movingLostMs = missed ? 80 : -1; s.panning = panning;
+        return s;
+    };
+    Presenter p;
+    p.sync({blk(1, 0, false), blk(2, 0, false)}, 0, 32, 0);
+    p.ready(1, "Hello", "A"); p.ready(2, "Hello", "B");
+    check(!p.sync({blk(1, 1, true), blk(2, 1, true)}, 0, 32, 0) && p.visible().size() == 2, "while the camera turns, a miss with a changed picture and a lost follower hides nothing");
+    check(p.sync({blk(1, 1, false), blk(2, 1, false)}, 0, 32, 0) && p.visible().empty(), "the camera stopped and they are still missing: gone");
+    Presenter q;
+    q.sync({blk(1, 0, false)}, 0, 32, 0);
+    q.ready(1, "Hello", "A");
+    for (int i = 1; i <= 4; ++i) q.sync({blk(1, uint32_t(i), true)}, 0, 32, 0);
+    check(q.visible().size() == 1, "...even over several missed reads");
+}
+
+void sourceColour() {
+    Source s = src(1, "Hello");
+    s.hasColor = true; s.rgb = 0x2D2417;
+    Presenter p;
+    p.sync({s}, 800);
+    p.ready(1, "Hello", "Bonjour");
+    check(p.visible().size() == 1 && p.visible()[0].hasColor && p.visible()[0].rgb == 0x2D2417, "the colour of the source text reaches the shown block");
+    s.rgb = 0xF0F0F0;
+    check(p.sync({s}, 800) && p.visible()[0].rgb == 0xF0F0F0, "and follows it when the reader reports another");
+    Source n = src(2, "Other");
+    Presenter q;
+    q.sync({n}, 800);
+    q.ready(2, "Other", "Autre");
+    check(!q.visible()[0].hasColor, "no colour is made up when the reader has none");
+}
+
 void showAndHide() {
     Presenter p;
     check(!p.sync({src(1, "Hello")}, 800) && p.visible().empty(), "nothing is shown before its translation is there");
@@ -167,7 +280,12 @@ void choosing() {
 } // namespace
 
 int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);
     showAndHide();
+    movingBlocksGoAtOnce();
+    cameraTurns();
+    sourceColour();
+    closedWindowGoesAtOnce();
     blinks();
     staysGone();
     movingAndChanging();

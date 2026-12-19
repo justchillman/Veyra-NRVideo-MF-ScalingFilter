@@ -122,7 +122,16 @@ struct Block {
     uint32_t lines=1;
     uint32_t words=0;
     float lineH=0; // height of one line of text, as a fraction of the frame's height (median word height)
+    bool hasColor=false; // the colour of the letters, estimated from the picture (the OCR does not report one)
+    uint32_t rgb=0;      // 0xRRGGBB
 };
+// The colour of the letters inside a box of the crop (crop pixels, x1/y1 exclusive): the pixels of the box are split into two groups by brightness
+// (Otsu); the letters are the smaller group (a box is mostly background) and the colour is the mean of its purest pixels (not the blended
+// edges). False when the two groups are not clearly apart (no contrast, a photo) or the box is too small.
+bool estimateTextColor(const Crop& crop,int x0,int y0,int x1,int y1,uint32_t& rgb);
+// Relative brightness 0..255 of 0xRRGGBB (Rec. 709 weights on the encoded values).
+int colorBrightness(uint32_t rgb);
+int colorDistance(uint32_t a,uint32_t b); // largest difference of one channel
 // Words -> blocks. Lines are the OCR's lines (split where a wide gap separates two columns);
 // lines stacked closely, of alike height and overlapping horizontally, form one block.
 // Blocks with no real text (numbers, scores, noise, scripts misread as Latin) are dropped.
@@ -131,6 +140,12 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
 // Larger and nearer the middle of the picture first.
 double blockPriority(const Block& block);
 float blockIou(const Block& a,const Block& b);
+// A read that caught only part of a line ("This way for all you" of "This way for all your smithing needs!"): clearly shorter than
+// the whole, and its words are words of the whole. Its box is that of the part, not of the text, so it must not move or resize the block.
+bool partialOf(const std::wstring& part,const std::wstring& whole);
+// A block of the read that is one piece of a followed block: partialOf by its text, or lying inside the followed block's box with a word
+// of it (the OCR splits a long line in two and misreads half of one: "sr-ithng needs:" for "smithing needs!").
+bool fragmentOf(const Block& part,const std::wstring& wholeText,float u0,float v0,float u1,float v1);
 
 // One block followed over time: it is shown once its text was read alike for stableMs
 // (three times as long when unsure), may move without being read anew, and is kept for
@@ -141,6 +156,8 @@ struct TrackedBlock {
     float u0=0,v0=0,u1=0,v1=0;
     uint32_t lines=1;
     float lineH=0;
+    bool hasColor=false;
+    uint32_t rgb=0;
     uint32_t missedReads=0; // consecutive reads without it; 0: seen in the latest read
     int64_t lastSeenMs=0;
 };
@@ -155,11 +172,14 @@ public:
     bool feed(const std::vector<Block>& blocks,bool sure,int64_t nowMs,const StillThere& stillThere={});
     // Settled blocks only, in the order they appeared.
     std::vector<TrackedBlock> shown()const;
+    // Where a followed block is now (it moved since it was read): the next read is matched against this box.
+    void relocate(uint64_t id,float u0,float v0,float u1,float v1);
     void reset();
 private:
     struct Entry {
         TrackedBlock block;
         std::wstring candidate;
+        std::vector<float> lineHs; // the line heights of the latest reads: the block's line height is their median
         int64_t candidateSince=-1;
         bool settled=false;
         bool pending=false;

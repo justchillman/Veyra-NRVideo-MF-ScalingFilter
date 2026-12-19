@@ -110,6 +110,8 @@ QtObject {
     function openMoonlightDialog() { homeOpenAction = "moonlight" }
     function openXboxDialog() { homeOpenAction = "xbox" }
     property QtObject liveTranslation: QtObject {
+        property bool captionsHidden: false
+        function holdHidden(held) { captionsHidden = held }
         property bool supported: true
         property bool screenTextSupported: true
         property int screenRegion: 0

@@ -708,6 +708,98 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
     return out;
 }
 
+int colorBrightness(uint32_t rgb){
+    return int((((rgb>>16)&0xFFu)*2126u+((rgb>>8)&0xFFu)*7152u+(rgb&0xFFu)*722u)/10000u);
+}
+int colorDistance(uint32_t a,uint32_t b){
+    int d=0;
+    for(int s:{0,8,16})d=std::max(d,std::abs(int((a>>s)&0xFFu)-int((b>>s)&0xFFu)));
+    return d;
+}
+
+bool estimateTextColor(const Crop& crop,int x0,int y0,int x1,int y1,uint32_t& rgb){
+    x0=std::max(x0,0);y0=std::max(y0,0);x1=std::min(x1,int(crop.w));y1=std::min(y1,int(crop.h));
+    if(x1-x0<6||y1-y0<4||crop.rgba.size()<size_t(crop.w)*crop.h*4)return false;
+    // at most ~6000 pixels, in a regular grid
+    const int step=std::max(1,int(std::sqrt(double(x1-x0)*double(y1-y0)/6000.0)));
+    struct P{uint8_t r,g,b,l;};
+    std::vector<P> px;
+    int hist[256]={};
+    for(int y=y0;y<y1;y+=step)for(int x=x0;x<x1;x+=step){
+        const uint8_t* p=&crop.rgba[(size_t(y)*crop.w+size_t(x))*4];
+        const uint8_t l=uint8_t((p[0]*2126u+p[1]*7152u+p[2]*722u)/10000u);
+        px.push_back({p[0],p[1],p[2],l});++hist[l];
+    }
+    const int total=int(px.size());
+    if(total<30)return false;
+    // Otsu
+    double sumAll=0;for(int i=0;i<256;++i)sumAll+=double(i)*hist[i];
+    double wB=0,sumB=0,best=-1;int thr=128;
+    for(int t=0;t<256;++t){
+        wB+=hist[t];if(wB<=0)continue;
+        const double wF=total-wB;if(wF<=0)break;
+        sumB+=double(t)*hist[t];
+        const double mB=sumB/wB,mF=(sumAll-sumB)/wF;
+        const double between=wB*wF*(mB-mF)*(mB-mF);
+        if(between>best){best=between;thr=t;}
+    }
+    double lowSum=0,highSum=0;int lowN=0,highN=0;
+    for(const auto& p:px){if(p.l<=thr){lowSum+=p.l;++lowN;}else{highSum+=p.l;++highN;}}
+    if(lowN<total/12||highN<total/12)return false; // one group is only noise
+    const double lowMean=lowSum/lowN,highMean=highSum/highN;
+    if(highMean-lowMean<50)return false;            // no contrast: nothing to tell the letters from
+    const bool lettersBright=highN<=lowN;           // the smaller group is the letters
+    // the purest pixels of the letters' group: beyond the middle of the group, away from the threshold
+    const double mid=lettersBright?highMean:lowMean;
+    unsigned r=0,g=0,b=0,n=0;
+    for(const auto& p:px){
+        if(lettersBright?(p.l>=mid):(p.l<=mid)){r+=p.r;g+=p.g;b+=p.b;++n;}
+    }
+    if(!n)return false;
+    rgb=((r/n)<<16)|((g/n)<<8)|(b/n);
+    return true;
+}
+
+bool partialOf(const std::wstring& part,const std::wstring& whole){
+    if(part.size()<3||part.size()*5>=whole.size()*4)return false;
+    auto words=[](const std::wstring& t){
+        std::vector<std::wstring> out;std::wstring cur;
+        for(wchar_t c:t){if(iswspace(c)){if(!cur.empty())out.push_back(std::move(cur));cur.clear();}else cur.push_back(c);}
+        if(!cur.empty())out.push_back(std::move(cur));
+        return out;
+    };
+    const auto p=words(part),w=words(whole);
+    if(p.empty())return false;
+    size_t found=0;
+    for(const auto& a:p){
+        for(const auto& b:w)if(similarAtLeast(a,b,0.7)){++found;break;}
+    }
+    return double(found)>=0.7*double(p.size());
+}
+
+bool fragmentOf(const Block& part,const std::wstring& wholeText,float u0,float v0,float u1,float v1){
+    if(partialOf(part.text,wholeText))return true;
+    if(part.text.size()*5>=wholeText.size()*4)return false; // a read of the whole text is the block's, whatever its box (the box jitters)
+    const double areaPart=double(std::max(0.0f,part.u1-part.u0))*std::max(0.0f,part.v1-part.v0);
+    const double areaWhole=double(std::max(0.0f,u1-u0))*std::max(0.0f,v1-v0);
+    if(areaPart<=0||areaWhole<=0||areaPart>0.8*areaWhole)return false;
+    const double ix=std::min(part.u1,u1)-std::max(part.u0,u0),iy=std::min(part.v1,v1)-std::max(part.v0,v0);
+    if(ix<=0||iy<=0||ix*iy<0.8*areaPart)return false;
+    // inside the box: a fragment when it shares a word with the whole (new text in the same place is not)
+    std::vector<std::wstring> pw,ww;
+    auto split=[](const std::wstring& t,std::vector<std::wstring>& out){
+        std::wstring cur;
+        for(wchar_t c:t){if(iswspace(c)){if(!cur.empty())out.push_back(cur);cur.clear();}else cur.push_back(c);}
+        if(!cur.empty())out.push_back(cur);
+    };
+    split(part.text,pw);split(wholeText,ww);
+    for(const auto& a:pw){
+        if(a.size()<3)continue;
+        for(const auto& b:ww)if(similarAtLeast(a,b,0.6))return true;
+    }
+    return false;
+}
+
 bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,const StillThere& stillThere){
     bool changed=false;
     struct Pair{float score;size_t block,entry;};
@@ -727,6 +819,12 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         blockTaken[p.block]=entryTaken[p.entry]=true;
         const auto& b=blocks[p.block];
         auto& e=entries_[p.entry];
+        // A read of only part of the line says nothing new about where the block is, how big it is or what it says: it only shows
+        // that the block is still there. (Taking its box made the box shrink and jump from read to read.)
+        if(e.settled&&fragmentOf(b,e.block.text,e.block.u0,e.block.v0,e.block.u1,e.block.v1)){
+            e.block.missedReads=0;e.block.lastSeenMs=now;
+            continue;
+        }
         // OCR boxes jitter from read to read (a word more or less at an end, a misread letter taller than the rest).
         // A small change is taken only when two reads in a row agree on it; a big move (scrolling, a new page) at once.
         const float tolV=std::max(0.006f,0.8f*b.lineH),tolU=std::max(0.008f,0.5625f*b.lineH); // across: about one line height (the frame is wider than it is tall)
@@ -743,8 +841,24 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         }else e.pending=false;
         // the line height is the median word height of a read and moves by a pixel or two between reads: it only changes
         // with a real change (the font size follows it)
-        if(e.block.lineH<=0||std::fabs(b.lineH-e.block.lineH)>0.15f*e.block.lineH)e.block.lineH=b.lineH;
+        // (the median of the latest reads: one read a pixel or two off does not change the font size)
+        if(b.lineH>0){
+            e.lineHs.push_back(b.lineH);
+            if(e.lineHs.size()>9)e.lineHs.erase(e.lineHs.begin());
+            auto sorted=e.lineHs;
+            std::sort(sorted.begin(),sorted.end());
+            const float median=sorted[sorted.size()/2];
+            if(e.block.lineH<=0||std::fabs(median-e.block.lineH)>0.12f*e.block.lineH)e.block.lineH=median;
+            // a real change (another font size): two reads in a row that agree and are far from the current value are taken at once
+            const size_t n=e.lineHs.size();
+            if(n>=2){
+                const float x=e.lineHs[n-1],y=e.lineHs[n-2];
+                if(std::fabs(x-y)<=0.1f*x&&std::fabs(x-e.block.lineH)>0.25f*e.block.lineH)e.block.lineH=(x+y)/2;
+            }
+        }
         e.block.lines=b.lines;
+        // the colour of the letters: kept while the reads agree, changed when one is clearly another colour (a different text, a highlight)
+        if(b.hasColor&&(!e.block.hasColor||colorDistance(b.rgb,e.block.rgb)>70)){e.block.hasColor=true;e.block.rgb=b.rgb;}
         e.block.missedReads=0;e.block.lastSeenMs=now;
         // The OCR reads small outlined text a little differently every time ("Switch to Auto Playback" / "Switöt AL to Playöac"):
         // reads this alike are one text, and the cleanest of them is kept until it settles.
@@ -781,6 +895,8 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
     });
     for(size_t b=0;b<blocks.size();++b){
         if(blockTaken[b])continue;
+        // the other piece of a line whose first piece was matched above: not a block of its own
+        if(std::any_of(entries_.begin(),entries_.end(),[&](const Entry& e){return e.settled&&fragmentOf(blocks[b],e.block.text,e.block.u0,e.block.v0,e.block.u1,e.block.v1);}))continue;
         if(entries_.size()>=maxBlocks){
             // A scene change: blocks that left the picture give their place to the ones that came, the longest gone first.
             auto gone=entries_.end();
@@ -794,8 +910,39 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         e.block.id=nextId_++;
         e.block.u0=blocks[b].u0;e.block.v0=blocks[b].v0;e.block.u1=blocks[b].u1;e.block.v1=blocks[b].v1;
         e.block.lines=blocks[b].lines;e.block.lineH=blocks[b].lineH;e.block.lastSeenMs=now;
+        e.block.hasColor=blocks[b].hasColor;e.block.rgb=blocks[b].rgb;
+        e.lineHs.assign(1,blocks[b].lineH);
         e.candidate=blocks[b].text;e.candidateSince=now;
         entries_.push_back(std::move(e));
+    }
+    // A piece of a line that was read (and settled) before the whole line was, kept as a block of its own beside it: the whole line has
+    // it inside its box and its words, so only the whole stays (two blocks on one line cover it half each and pile up their translations).
+    std::vector<bool> piece(entries_.size(),false);
+    for(size_t i=0;i<entries_.size();++i){
+        if(!entries_[i].settled)continue;
+        const auto& whole=entries_[i].block;
+        for(size_t j=0;j<entries_.size();++j){
+            if(i==j||piece[i]||piece[j])continue;
+            const auto& part=entries_[j].block;
+            const std::wstring& partText=entries_[j].settled?part.text:entries_[j].candidate;
+            if(partText.size()*5>=whole.text.size()*4)continue;
+            Block pb;pb.text=partText;pb.u0=part.u0;pb.v0=part.v0;pb.u1=part.u1;pb.v1=part.v1;
+            if(!fragmentOf(pb,whole.text,whole.u0,whole.v0,whole.u1,whole.v1))continue;
+            // really on that line: most of the piece lies inside the whole's box
+            const double ix=std::min(part.u1,whole.u1)-std::max(part.u0,whole.u0),iy=std::min(part.v1,whole.v1)-std::max(part.v0,whole.v0);
+            const double area=double(std::max(0.0f,part.u1-part.u0))*std::max(0.0f,part.v1-part.v0);
+            if(ix<=0||iy<=0||area<=0||ix*iy<0.8*area)continue;
+            piece[j]=true;
+        }
+    }
+    {
+        size_t k=0;
+        for(size_t j=0;j<entries_.size();++j){
+            if(piece[j]){if(entries_[j].settled)changed=true;continue;}
+            if(k!=j)entries_[k]=std::move(entries_[j]);
+            ++k;
+        }
+        entries_.resize(k);
     }
     return changed;
 }
@@ -807,6 +954,13 @@ std::vector<TrackedBlock> BlockTracker::shown()const{
     std::vector<TrackedBlock> out;
     for(const auto* e:settled)out.push_back(e->block);
     return out;
+}
+
+void BlockTracker::relocate(uint64_t id,float u0,float v0,float u1,float v1){
+    for(auto& e:entries_)if(e.block.id==id){
+        e.block.u0=u0;e.block.v0=v0;e.block.u1=u1;e.block.v1=v1;e.pending=false;
+        return;
+    }
 }
 
 void BlockTracker::reset(){entries_.clear();orderCounter_=0;}

@@ -1,3 +1,4 @@
+#include <chrono>
 #include <windows.h>
 #include <vector>
 #include <iostream>
@@ -83,6 +84,41 @@ int wmain(int argc,wchar_t** argv){
     live.shadowOffset=0.0;
     updateSubtitleOverlay(overlay,{live},view);
     check(pixels==withoutShadow,"zero shadow returns to the same native raster");
+    {
+        // The outline option: white letters get an opaque black border of the chosen thickness; 0 draws none; the border grows with the thickness.
+        auto count=[&](auto pred){size_t n=0;for(auto px:pixels)if(pred(px))++n;return n;};
+        auto black=[](auto px){return (px>>24)>=250&&(px&0xffffffu)==0;};
+        live.style.primary=0xffffffffu;live.shadowOffset=0.0;
+        live.outlineThickness=0.0;
+        updateSubtitleOverlay(overlay,{live},view);
+        const size_t none=count(black);
+        live.outlineThickness=2.0;
+        updateSubtitleOverlay(overlay,{live},view);
+        const size_t thin=count(black);
+        live.outlineThickness=5.0;
+        updateSubtitleOverlay(overlay,{live},view);
+        const size_t thick=count(black);
+        std::cout<<"outline: opaque black pixels 0 px="<<none<<" 2 px="<<thin<<" 5 px="<<thick<<'\n';
+        check(none==0,"outline 0: no black border");
+        check(thin>200&&thick>thin*1.5,"an outline adds an opaque black border that grows with its thickness");
+        check(count([](auto px){return (px>>24)>=250&&(px&0xffffffu)==0xffffffu;})>200,"the white letters are still there on top of the border");
+        // the border colour: white on request (dark letters get a white border), black by default
+        live.style.primary=0xff202020u;live.outlineThickness=4.0;
+        auto whitePx=[](auto px){return (px>>24)>=250&&(px&0xffffffu)==0xffffffu;};
+        live.outlineRgb.reset();
+        updateSubtitleOverlay(overlay,{live},view);
+        const size_t whiteDefault=count(whitePx),blackDefault=count(black);
+        live.outlineRgb=0xFFFFFFu;
+        updateSubtitleOverlay(overlay,{live},view);
+        const size_t whiteBorder=count(whitePx);
+        std::cout<<"outline colour: white pixels default="<<whiteDefault<<" white border="<<whiteBorder<<" (black default="<<blackDefault<<")\n";
+        check(whiteDefault==0&&whiteBorder>200,"outline colour: a white border can be chosen (dark letters stay readable on a dark picture)");
+        live.outlineRgb.reset();live.outlineThickness=0.0;live.style.primary=0xffffffffu;
+        live.outlineThickness.reset();
+        updateSubtitleOverlay(overlay,{live},view);
+        check(count(black)==0,"unset: the usual thin translucent border (not opaque black)");
+        live.style.primary=0xff32dafa;
+    }
     {
         // The 16:9 picture occupies y=60..419 in our 640x480 overlay.
         SubtitleView gs; gs.gameSub=GameSubAppearance{2,GameSubPosition::BelowOfficial}; gs.liveX=.5; gs.liveY=1;
@@ -380,6 +416,22 @@ int wmain(int argc,wchar_t** argv){
                 if(gg>60&&gg>2*rr){g.top=std::min<LONG>(g.top,y);g.bottom=std::max<LONG>(g.bottom,y);}
             }
             check(r.bottom>=r.top&&g.bottom>=g.top&&r.bottom<g.top,"overlay: blocks that would overlap are moved apart");
+        }
+        // Boxes that follow moving text are drawn again every frame they move: six blocks on a 1080p canvas must cost
+        // far less than a frame.
+        {
+            resize(1920,1080);
+            SubtitleView moving=ov;moving.overlayBackground=2;moving.overlayOpacity=85;
+            const int rounds=120;
+            const auto begin=std::chrono::steady_clock::now();
+            for(int i=0;i<rounds;++i){
+                std::vector<SubtitleLine> lines;
+                for(int k=0;k<6;++k)lines.push_back(anchored(L"HHHH HHHH HHHH",0xff0000,.05+.14*k+.0004*i,.2+.1*k,.17+.14*k+.0004*i,.25+.1*k,1));
+                updateSubtitleOverlay(overlay,lines,moving);
+            }
+            const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count()/rounds;
+            std::cout<<"overlay: six moving boxes at 1080p: "<<ms<<" ms per redraw\n";
+            check(ms<12.0,"overlay: redrawing six moving boxes costs well under a 60 Hz frame");
         }
         // an ordinary caption next to an overlay one is untouched by the anchor pass
         {

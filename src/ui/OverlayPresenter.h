@@ -41,8 +41,25 @@ public:
         Box box;
         uint32_t lines = 1;
         float lineH = 0;
+        bool hasColor = false; // the colour of the source letters (0xRRGGBB in rgb), estimated by the screen text reader
+        uint32_t rgb = 0;
         uint32_t missedReads = 0;
         int64_t unseenMs = 0;
+        // A block that was moving (followed frame by frame) and is not found any more: ms it has been missing, else -1.
+        // It is taken down at once (movingHoldMs, 0 in the app) without waiting for the OCR to miss it (a bubble over a character who walked away
+        // or left the picture), whereas a block that stood still (a dialogue box) keeps the OCR debounce and holdMs.
+        int64_t movingLostMs = -1;
+        // It moved a moment ago: the first OCR read that does not find it takes it down (no debounce, no hold, nothing waits for
+        // other blocks to be seen). A block that stood still keeps the debounce and the hold.
+        bool recentlyMoving = false;
+        // Evidence that a block the OCR missed is really gone, not a read that blinked (small text drops out of the OCR for a few
+        // reads while it is still there): the picture where it was changed a lot, or the follower no longer finds it.
+        // One missed read with such evidence takes it down after holdMs, without the debounce.
+        bool pictureChanged = false;
+        int64_t followLostMs = -1;
+        // The camera is turning (the follower sees blocks slide together): the picture changes and the text blurs for a moment, so a missed
+        // read, a changed picture or a block the follower cannot match say nothing about the block being gone.
+        bool panning = false;
     };
     struct Item {
         uint64_t id = 0;
@@ -50,13 +67,16 @@ public:
         Box box;
         uint32_t lines = 1;
         float lineH = 0;
+        bool hasColor = false;
+        uint32_t rgb = 0;
         bool operator==(const Item&) const = default;
     };
 
     // The blocks the screen text reader follows now. True when what is visible changed.
-    bool sync(const std::vector<Source>& sources, int64_t holdMs, size_t maxBlocks = defaultMaxBlocks) {
+    bool sync(const std::vector<Source>& sources, int64_t holdMs, size_t maxBlocks = defaultMaxBlocks, int64_t movingHoldMs = 0) {
         const auto before = visible();
         holdMs = std::clamp<int64_t>(holdMs, 0, 5000);
+        movingHoldMs = std::clamp<int64_t>(movingHoldMs, 0, 5000);
         std::vector<Entry> next;
         size_t seenNow = 0;
         for (const auto& s : sources) if (s.missedReads == 0) ++seenNow;
@@ -74,9 +94,12 @@ public:
             e.box = s.box;
             e.lines = s.lines;
             e.lineH = s.lineH;
+            e.hasColor = s.hasColor;
+            e.rgb = s.rgb;
             // Once a block was taken down it stays down until it is seen again: new blocks appearing (a new scene after a
             // dialogue closed) must not lift the longer wait for blocks that are missing and bring the old translation back.
-            e.gone = s.missedReads != 0 && (wasGone || (s.missedReads >= needMissed && s.unseenMs >= holdMs));
+            const bool movingGone = !s.panning && ((s.movingLostMs >= 0 && s.movingLostMs >= movingHoldMs) || (s.recentlyMoving && s.missedReads >= 1));
+            e.gone = movingGone || (s.missedReads != 0 && (wasGone || (!s.panning && (s.missedReads >= needMissed || s.pictureChanged || s.followLostMs >= 0) && s.unseenMs >= holdMs)));
             e.missed = s.missedReads;
             next.push_back(std::move(e));
         }
@@ -122,7 +145,7 @@ public:
             if (e.eligible && !e.gone && e.failures < maxFailures && !hasTranslation(e)) todo.push_back(&e);
         std::stable_sort(todo.begin(), todo.end(), [](const Entry* a, const Entry* b) { return priority(a->box) > priority(b->box); });
         std::vector<Item> out;
-        for (const auto* e : todo) out.push_back({e->id, e->source, Text{}, e->box, e->lines, e->lineH});
+        for (const auto* e : todo) out.push_back({e->id, e->source, Text{}, e->box, e->lines, e->lineH, e->hasColor, e->rgb});
         return out;
     }
     // The block to translate next.
@@ -135,7 +158,7 @@ public:
     std::vector<Item> visible() const {
         std::vector<Item> out;
         for (const auto& e : entries_)
-            if (e.eligible && !e.gone && hasTranslation(e)) out.push_back({e.id, e.source, e.translation, e.box, e.lines, e.lineH});
+            if (e.eligible && !e.gone && hasTranslation(e)) out.push_back({e.id, e.source, e.translation, e.box, e.lines, e.lineH, e.hasColor, e.rgb});
         return out;
     }
     void clear() { entries_.clear(); }
@@ -162,6 +185,8 @@ private:
         Box box;
         uint32_t lines = 1;
         float lineH = 0;
+        bool hasColor = false;
+        uint32_t rgb = 0;
         int failures = 0;
         uint32_t missed = 0;
         bool gone = false, eligible = false;

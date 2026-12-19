@@ -2,6 +2,7 @@
 // (ocr.rs), plus the pass selection and line timing with a scripted OCR engine.
 #include "veyra/engine/ScreenText.h"
 
+#include <algorithm>
 #include <clocale>
 #include <cstdio>
 #include <string>
@@ -209,6 +210,142 @@ Block blk(const wchar_t* text, float u0, float v0, float u1, float v1) {
     Block b; b.text = text; b.u0 = u0; b.v0 = v0; b.u1 = u1; b.v1 = v1; return b;
 }
 
+// Two bubbles that say the same thing (two characters, one "Hello!") are told apart by where each is being followed.
+// A read that caught only part of a line must not shrink or move the block, and one read with a line height a pixel or two off
+// must not change the font size (seen in a real test: the translated box went from 0.17 to 0.06 wide and back, the font pulsed).
+// The colour of the letters, estimated from the picture: the smaller of two brightness groups, the mean of its purest pixels.
+Crop paint(int w, int h, uint32_t back, uint32_t letters, int blend = 0) {
+    Crop c; c.w = uint32_t(w); c.h = uint32_t(h); c.rgba.resize(size_t(w) * size_t(h) * 4);
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+        // letter strokes: 2 px wide vertical bars every 6 px over the middle rows (about a third of the box)
+        const bool ink = y >= h / 4 && y < 3 * h / 4 && (x % 6) < 2;
+        // `blend` > 0: the first pixel of every bar is only half letter (an antialiased edge)
+        const bool edge = ink && (x % 6) == 0 && blend > 0;
+        uint32_t px = ink ? letters : back;
+        uint8_t* o = &c.rgba[(size_t(y) * size_t(w) + size_t(x)) * 4];
+        for (int ch = 0; ch < 3; ++ch) {
+            const int a = int((letters >> (16 - 8 * ch)) & 255), b = int((back >> (16 - 8 * ch)) & 255), v = int((px >> (16 - 8 * ch)) & 255);
+            o[ch] = uint8_t(edge ? (a + b) / 2 : v);
+        }
+        o[3] = 255;
+    }
+    return c;
+}
+void textColors() {
+    uint32_t rgb = 0;
+    auto white = paint(120, 24, 0x202428, 0xF2F2F0);
+    check(estimateTextColor(white, 0, 0, 120, 24, rgb) && colorDistance(rgb, 0xF2F2F0) <= 6 && colorBrightness(rgb) > 200, "white letters on a dark box are white");
+    auto dark = paint(120, 24, 0xE8DCC8, 0x2D2417);
+    check(estimateTextColor(dark, 0, 0, 120, 24, rgb) && colorDistance(rgb, 0x2D2417) <= 6 && colorBrightness(rgb) < 80, "dark brown letters on paper are dark brown");
+    auto yellow = paint(120, 24, 0x101010, 0xFFD030);
+    check(estimateTextColor(yellow, 0, 0, 120, 24, rgb) && colorDistance(rgb, 0xFFD030) <= 6, "a yellow caption keeps its colour");
+    auto soft = paint(120, 24, 0x202428, 0xF2F2F0, 1);
+    check(estimateTextColor(soft, 0, 0, 120, 24, rgb) && colorDistance(rgb, 0xF2F2F0) <= 12, "blended edge pixels do not wash the colour out");
+    auto flat = paint(120, 24, 0x808080, 0x888888);
+    check(!estimateTextColor(flat, 0, 0, 120, 24, rgb), "no contrast: no colour is claimed");
+    check(!estimateTextColor(white, 0, 0, 4, 3, rgb), "a box too small to tell is not guessed");
+    check(estimateTextColor(white, -50, -50, 400, 400, rgb) && colorBrightness(rgb) > 200, "a box partly outside the picture is cut to it");
+    check(colorBrightness(0xFFFFFF) == 255 && colorBrightness(0x000000) == 0 && colorBrightness(0x00FF00) > colorBrightness(0xFF0000) && colorBrightness(0xFF0000) > colorBrightness(0x0000FF), "brightness weights green most, blue least");
+    // the tracker keeps a settled colour through small differences between reads, and takes a clearly different one
+    BlockTracker t;
+    Block b = blk(L"Welcome to the shop!", .2f, .2f, .5f, .25f);
+    b.hasColor = true; b.rgb = 0xF0F0F0;
+    t.feed({b}, true, 0); t.feed({b}, true, 600);
+    b.rgb = 0xE4E6E4; t.feed({b}, true, 1200);
+    check(t.shown().size() == 1 && t.shown()[0].hasColor && t.shown()[0].rgb == 0xF0F0F0, "a slightly different colour in the next read does not change it");
+    b.rgb = 0x303030; t.feed({b}, true, 1800);
+    check(t.shown()[0].rgb == 0x303030, "a clearly different colour does");
+    b.hasColor = false; t.feed({b}, true, 2400);
+    check(t.shown()[0].hasColor && t.shown()[0].rgb == 0x303030, "a read that could not tell the colour keeps the last one");
+}
+
+void partialReads() {
+    check(partialOf(L"This way for all you", L"This way for all your smithing needs!"), "part of a line");
+    check(partialOf(L"for all your smithing", L"This way for all your smithing needs!"), "the middle of a line");
+    check(!partialOf(L"This way for all your smithing needs", L"This way for all your smithing needs!"), "nearly the whole is not a part");
+    check(!partialOf(L"Get in the car now", L"This way for all your smithing needs!"), "another text is not a part");
+    check(!partialOf(L"Ok", L"This way for all your smithing needs!"), "too short to tell");
+    BlockTracker t;
+    const wchar_t* full = L"This way for all your smithing needs!";
+    Block a = blk(full, .40f, .30f, .575f, .32f); a.lineH = .0167f;
+    t.feed({a}, true, 0);
+    t.feed({a}, true, 600);
+    check(t.shown().size() == 1 && std::fabs(t.shown()[0].u1 - .575) < 1e-4, "settled block");
+    const auto id = t.shown()[0].id;
+    Block part = blk(L"This way for all you", .40f, .30f, .497f, .32f); part.lineH = .0194f;
+    t.feed({part}, true, 1200);
+    check(t.shown().size() == 1 && t.shown()[0].id == id && std::fabs(t.shown()[0].u1 - .575) < 1e-4 && t.shown()[0].text == full &&
+          t.shown()[0].missedReads == 0 && t.shown()[0].lastSeenMs == 1200, "a partial read keeps the box and the text, and counts as seen");
+    Block mid = blk(L"for all your smithing", .46f, .30f, .54f, .32f);
+    t.feed({mid}, true, 1800);
+    check(t.shown().size() == 1 && std::fabs(t.shown()[0].u0 - .40) < 1e-4 && std::fabs(t.shown()[0].u1 - .575) < 1e-4, "so does a read of the middle");
+    // the OCR splits a long line in two blocks and misreads one of them (real log: "tis way for all" + "sr-ithng needs:")
+    BlockTracker split;
+    Block whole = blk(full, .40f, .30f, .575f, .32f); whole.lineH = .0167f;
+    split.feed({whole}, true, 0);
+    split.feed({whole}, true, 600);
+    const auto sid = split.shown()[0].id;
+    Block left = blk(L"tis way for all", .404f, .30f, .469f, .32f), right = blk(L"sr-ithng needs:", .498f, .30f, .571f, .32f);
+    left.lineH = .0153f; right.lineH = .0194f;
+    split.feed({right, left}, true, 1200);
+    split.feed({left, right}, true, 1800);
+    Block garbled = blk(L"thinc nccds!", .517f, .30f, .575f, .32f);
+    split.feed({garbled, left}, true, 2400);
+    check(split.shown().size() == 1 && split.shown()[0].id == sid && std::fabs(split.shown()[0].u0 - .40) < 1e-4 && std::fabs(split.shown()[0].u1 - .575) < 1e-4,
+          "the pieces of a split, misread line neither move the box nor make blocks of their own");
+    // a piece that settled before the whole line was read goes when the whole line settles
+    BlockTracker late;
+    Block piece = blk(L"Th way for al your", .78f, .30f, .852f, .32f); piece.lineH = .0153f;
+    late.feed({piece}, true, 0);
+    late.feed({piece}, true, 600);
+    check(late.shown().size() == 1, "a piece alone settles (nothing else is known)");
+    Block all = blk(full, .758f, .30f, .932f, .32f); all.lineH = .0167f;
+    late.feed({all, piece}, true, 1200);
+    late.feed({all, piece}, true, 1800);
+    check(late.shown().size() == 1 && late.shown()[0].text == full, "...and goes when the whole line has settled beside it");
+    Block far = blk(L"Th way for al your", .10f, .60f, .172f, .62f); far.lineH = .0153f;
+    BlockTracker two;
+    two.feed({all, far}, true, 0); two.feed({all, far}, true, 600);
+    check(two.shown().size() == 2, "the same words elsewhere on the screen are another block");
+    // ...but new text inside the old box is not a fragment
+    Block fresh = blk(L"Come back soon!", .45f, .30f, .55f, .32f); fresh.lineH = .0167f;
+    check(!fragmentOf(fresh, full, .40f, .30f, .575f, .32f), "new text in the same place is not a fragment");
+    // line height: the median of the latest reads
+    float lh[] = {.0194f, .0153f, .0208f, .0167f, .0236f, .0181f, .0167f, .0194f, .0153f};
+    float lo = 1, hi = 0;
+    int64_t now = 2400;
+    for (float h : lh) {
+        Block b = blk(full, .40f, .30f, .575f, .32f); b.lineH = h;
+        t.feed({b}, true, now); now += 600;
+        lo = std::min(lo, t.shown()[0].lineH); hi = std::max(hi, t.shown()[0].lineH);
+    }
+    std::printf("  line height over noisy reads: %.4f .. %.4f\n", lo, hi);
+    check(hi - lo < 0.0035f, "the line height follows the median of the reads, not each read");
+    // a real change of text is still taken
+    Block next = blk(L"Come back tomorrow, friend.", .40f, .30f, .60f, .32f); next.lineH = .0167f;
+    t.feed({next}, true, now); now += 600;
+    t.feed({next}, true, now);
+    check(t.shown().size() == 1 && t.shown()[0].text == L"Come back tomorrow, friend." && t.shown()[0].id == id, "a new, shorter text is still taken");
+}
+
+void blockRelocate() {
+    BlockTracker t;
+    t.feed({blk(L"Hello there!", .20f, .30f, .30f, .33f), blk(L"Hello there!", .70f, .30f, .80f, .33f)}, true, 0);
+    t.feed({blk(L"Hello there!", .20f, .30f, .30f, .33f), blk(L"Hello there!", .70f, .30f, .80f, .33f)}, true, 600);
+    const auto shown = t.shown();
+    check(shown.size() == 2, "two blocks with the same text");
+    const auto left = shown[0].id, right = shown[1].id;
+    // the left one ran to the right, the right one to the left: they swapped places between the reads
+    t.relocate(left, .60f, .30f, .70f, .33f);
+    t.relocate(right, .30f, .30f, .40f, .33f);
+    t.feed({blk(L"Hello there!", .62f, .30f, .72f, .33f), blk(L"Hello there!", .28f, .30f, .38f, .33f)}, true, 1200);
+    const auto after = t.shown();
+    check(after.size() == 2 && after[0].id == left && after[0].u0 > .55f && after[1].id == right && after[1].u0 < .35f,
+          "a block that was followed is matched where it is now, not where it was read");
+    t.relocate(9999, .1f, .1f, .2f, .2f);
+    check(t.shown().size() == 2, "relocating an unknown block does nothing");
+}
+
 void blockTracker() {
     BlockTracker t;
     check(!t.feed({blk(L"Go to the guard.", .2f, .2f, .5f, .25f)}, true, 0) && t.shown().empty(), "first sight is not shown yet");
@@ -267,6 +404,7 @@ void blockTracker() {
     check(near(lh.shown()[0].lineH, 0.0250), "a small change of the line height is ignored");
     sized.lineH = 0.0340f;
     lh.feed({sized}, true, 1800);
+    lh.feed({sized}, true, 2400); // two reads agree: taken at once
     check(near(lh.shown()[0].lineH, 0.0340), "a real change of the line height is taken");
     // a dialogue typed out letter by letter: the block settles with the whole text and the whole box
     BlockTracker typed;
@@ -365,5 +503,8 @@ int main() {
     tracker();
     blocks();
     blockTracker();
+    blockRelocate();
+    partialReads();
+    textColors();
     return failures ? 1 : 0;
 }

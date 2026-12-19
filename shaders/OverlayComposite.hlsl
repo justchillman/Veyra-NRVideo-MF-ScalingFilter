@@ -44,14 +44,43 @@ float3 srgbToLinear(float3 c)
 }
 
 #ifdef VEYRA_OVERLAY_BLUR
-// Average of a short strip just outside one edge of the rectangle: three rows deep, five samples along the edge.
+// Average of a short strip just outside one edge of the rectangle: three rows deep, nine samples along the edge.
 float3 edgeColor(int2 origin, int2 outward, int2 along, int spread, int2 maxCoord)
 {
     float3 sum = 0.0;
     for (int j = 0; j < 3; ++j)
-        for (int i = -2; i <= 2; ++i)
+        for (int i = -4; i <= 4; ++i)
             sum += overlayTex.Load(int3(clamp(origin + outward * (1 + 2 * j) + along * (i * spread), int2(0, 0), maxCoord), 0)).rgb;
-    return sum / 15.0;
+    return sum / 27.0;
+}
+
+// The colour of one side of the rectangle (0 left, 1 right, 2 top, 3 bottom) at the pixel p, smooth along the side: it is sampled at a few FIXED
+// places (each averaged over its whole cell) and interpolated between them. Sampled at the pixel's own column, the fine detail of whatever lies
+// along the edge (the ornament of a panel, a fence) was pulled into the rectangle as streaks.
+float3 edgeSmooth(int2 corner0, int2 corner1, int side, int2 p, int spread, int2 maxCoord)
+{
+    const bool horizontal = side >= 2;
+    const int len = max(horizontal ? corner1.x - corner0.x : corner1.y - corner0.y, 1);
+    const int start = horizontal ? corner0.x : corner0.y;
+    const int pos = horizontal ? p.x - corner0.x : p.y - corner0.y;
+    const int anchors = 12;
+    const float cell = float(len) / float(anchors);
+    const float t = (float(pos) + 0.5) / cell - 0.5;
+    const int k0 = int(floor(t));
+    const float f = saturate(t - float(k0));
+    const int alongSpread = max(1, int(cell / 8.0)); // nine samples cover a cell and a little more (spread, the radius, is not used along the edge)
+    float3 sum = 0.0;
+    for (int n = 0; n < 2; ++n) {
+        const int k = clamp(k0 + n, 0, anchors - 1);
+        const int a = start + int((float(k) + 0.5) * cell);
+        int2 origin, outward, along;
+        if (side == 0)      { origin = int2(corner0.x, a);     outward = int2(-1, 0); along = int2(0, 1); }
+        else if (side == 1) { origin = int2(corner1.x - 1, a); outward = int2(1, 0);  along = int2(0, 1); }
+        else if (side == 2) { origin = int2(a, corner0.y);     outward = int2(0, -1); along = int2(1, 0); }
+        else                { origin = int2(a, corner1.y - 1); outward = int2(0, 1);  along = int2(1, 0); }
+        sum += edgeColor(origin, outward, along, alongSpread, maxCoord) * (n == 0 ? 1.0 - f : f);
+    }
+    return sum;
 }
 
 // Separable Gaussian over overlayTex (a copy of the picture under the overlay), one direction per pass:
@@ -72,10 +101,10 @@ float4 psMain(VSOut input) : SV_Target
         const int2 corner1 = int2(floor(innerRect.xy + innerRect.zw - bgOrigin + 0.5));
         const int2 p = clamp(base, corner0, corner1 - 1);
         const int spread = max(1, int(radius * 0.25));
-        const float3 left = edgeColor(int2(corner0.x, p.y), int2(-1, 0), int2(0, 1), spread, maxCoord);
-        const float3 right = edgeColor(int2(corner1.x - 1, p.y), int2(1, 0), int2(0, 1), spread, maxCoord);
-        const float3 top = edgeColor(int2(p.x, corner0.y), int2(0, -1), int2(1, 0), spread, maxCoord);
-        const float3 bottom = edgeColor(int2(p.x, corner1.y - 1), int2(0, 1), int2(1, 0), spread, maxCoord);
+        const float3 left = edgeSmooth(corner0, corner1, 0, p, spread, maxCoord);
+        const float3 right = edgeSmooth(corner0, corner1, 1, p, spread, maxCoord);
+        const float3 top = edgeSmooth(corner0, corner1, 2, p, spread, maxCoord);
+        const float3 bottom = edgeSmooth(corner0, corner1, 3, p, spread, maxCoord);
         const float wl = 1.0 / pow(float(p.x - corner0.x) + 1.0, 2.0), wr = 1.0 / pow(float(corner1.x - p.x), 2.0);
         const float wt = 1.0 / pow(float(p.y - corner0.y) + 1.0, 2.0), wb = 1.0 / pow(float(corner1.y - p.y), 2.0);
         filled = (left * wl + right * wr + top * wt + bottom * wb) / (wl + wr + wt + wb);

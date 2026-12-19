@@ -401,10 +401,10 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
         {"gameSubPolicePosition", {0, 1}},
         {"gameSubLyricsSize", {0, 2}}, {"gameSubLyricsEnabled", {0, 1}}, {"gameSubLyricsPosition", {0, 3}},
         {"liveSubtitlePosition", {0, 2}}, {"liveSubtitleX", {0, 100}}, {"liveSubtitleY", {0, 100}},
-        {"liveSubtitleSize", {0, 56}}, {"liveSubtitleShadow", {-1, 8}}, {"liveSubtitleLines", {0, 3}},
+        {"liveSubtitleSize", {0, 56}}, {"liveSubtitleShadow", {-1, 8}}, {"liveSubtitleOutline", {-1, 8}}, {"liveSubtitleOutlineColor", {0, 2}}, {"liveSubtitleLines", {0, 3}},
         // Live translation, "Overlay on source" (liveSubtitlePosition 2): background 0 text only / 1 blur / 2 black box / 3 smudge,
         // its opacity (percent), and the text size: 0 the Font size above, 1 follows the source text.
-        {"liveOverlayBackground", {0, 3}}, {"liveOverlayBackgroundOpacity", {0, 100}}, {"liveOverlayFontMode", {0, 1}}, {"liveOverlayMaxBlocks", {0, 32}}, {"liveOverlayBlurStrength", {10, 100}},
+        {"liveOverlayBackground", {0, 3}}, {"liveOverlayBackgroundOpacity", {0, 100}}, {"liveOverlayFontMode", {0, 1}}, {"liveOverlayMaxBlocks", {0, 32}}, {"liveOverlayBlurStrength", {10, 100}}, {"liveOverlayOcrDetail", {0, 2}},
         // 列表模式 parameter panel width (ProPage splitter); QML clamps it to the window.
         {"listInspectorWidth", {376, 4000}},
         {"controllerPanelWidth", {380, 520}},
@@ -438,7 +438,9 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
                                    "sourcePresetMemory", "playlistPinned", "fgBorderGuard", "fgAntiFlicker", "amdFlowPyramid", "amdFlowObject",
                                    "vfgPerfOptimized", "fsr4Win10Unlock", "autoWindowsHdr", "proMetersCollapsed",
                                    // Node canvas: left-drag pan for a keyboard or trackpad with no middle button.
-                                   "nodeHandPan", "presentationUpscalingEnabled", "captureDeband"};
+                                   "nodeHandPan", "presentationUpscalingEnabled", "captureDeband",
+                                   // Live translation overlay: the boxes follow text that moves between two OCR reads
+                                   "liveOverlayFollow", "liveSubtitleSourceColor"};
     QVariant stored;
     if (ranges.contains(key)) {
         bool ok = false; const int n = value.toInt(&ok);
@@ -890,6 +892,7 @@ const QVariantMap& shortcutDefaults() {
         {"volumeUp", "Up"}, {"volumeDown", "Down"}, {"mute", "M"},
         {"prevTrack", "PgUp"}, {"nextTrack", "PgDown"},
         {"rotateVideo", "Ctrl+R"},
+        {"liveSubtitleHide", "S"}, // held: the live translation is not drawn on the picture
         {"subtitleToggle", "B"}, {"subtitleDelayBack", "Z"}, {"subtitleDelayForward", "X"},
         {"subtitleCyclePrimary", "T"}, {"subtitleCycleSecondary", "Y"},
         {"openFile", "Ctrl+O"}, {"openUrl", "Ctrl+U"}, {"exportPage", "Ctrl+E"},
@@ -1107,9 +1110,21 @@ bool QmlPlayerBridge::eventFilter(QObject* watched, QEvent* event) {
             if (type == QEvent::KeyRelease && impl_->holdKeyDown && key->key() == QKeySequence(hold)[0].key()) {
                 impl_->holdKeyDown = false; holdOriginal(false);
             }
+            // Held: hide the live translation to see only the source text. Released: it is drawn again.
+            const QKeySequence hide(shortcuts().value("liveSubtitleHide").toString(), QKeySequence::PortableText);
+            if (!hide.isEmpty() && hide[0].toCombined() == pressed && !typing && !onboarding && liveTranslation_->enabled()) {
+                const bool down = type == QEvent::KeyPress;
+                if (down != impl_->liveHideKeyDown) { impl_->liveHideKeyDown = down; liveTranslation_->holdHidden(down); }
+                return true;
+            }
+            if (type == QEvent::KeyRelease && impl_->liveHideKeyDown && !hide.isEmpty() && key->key() == hide[0].key()) {
+                impl_->liveHideKeyDown = false; liveTranslation_->holdHidden(false);
+            }
         }
-    } else if (type == QEvent::ApplicationDeactivate && impl_->holdKeyDown) {
-        impl_->holdKeyDown = false; holdOriginal(false);
+    } else if (type == QEvent::ApplicationDeactivate) {
+        if (impl_->holdKeyDown) { impl_->holdKeyDown = false; holdOriginal(false); }
+        // a key released in another window would leave the translation hidden
+        if (impl_->liveHideKeyDown || liveTranslation_->captionsHidden()) { impl_->liveHideKeyDown = false; liveTranslation_->holdHidden(false); }
     }
     return QObject::eventFilter(watched, event);
 }
