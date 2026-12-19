@@ -1,6 +1,8 @@
 #include "veyra/engine/BlockFollow.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cmath>
 
 namespace veyra::engine::follow {
@@ -10,6 +12,7 @@ constexpr size_t kMaxTemplateCells=30000; // keeps the int32 sums of a correlati
 constexpr double kMinTemplateDeviation=3.0; // a template flatter than this (brightness units) cannot be followed
 constexpr int64_t kHistoryMs=2000;
 constexpr int kLostFrames=15;
+constexpr int kWideAfterLost=6;
 constexpr int64_t kStaleMs=1500;
 }
 
@@ -103,9 +106,23 @@ Follower::Match Follower::correlateImpl(const Track& t,const Gray& win,int step)
         return cov/(std::sqrt(var)*t.tnorm);
     };
     int bi=i0,bj=j0;double bs=-2;
+    const int rw=i1-i0+1;
+    thread_local std::vector<float> all;
+    all.assign(size_t(rw)*size_t(j1-j0+1),-2.0f);
     for(int j=j0;j<=j1;++j)for(int i=i0;i<=i1;++i){
         const double s=score(i,j);
+        all[size_t(j-j0)*size_t(rw)+size_t(i-i0)]=float(s);
         if(s>bs){bs=s;bi=i;bj=j;}
+    }
+    {
+        const int sepx=std::max(tw/2,4),sepy=std::max(th/2,3);
+        double s2=-2;int x2=0,y2=0;
+        for(int j=j0;j<=j1;++j)for(int i=i0;i<=i1;++i){
+            if(std::abs(i-bi)<sepx&&std::abs(j-bj)<sepy)continue;
+            const double s=all[size_t(j-j0)*size_t(rw)+size_t(i-i0)];
+            if(s>s2){s2=s;x2=i;y2=j;}
+        }
+        best.score2=s2;best.x2=x2;best.y2=y2;
     }
     best.x=bi;best.y=bj;best.score=bs;best.fx=bi;best.fy=bj;best.ok=bs>-2;
     // sub-cell position from the peak's neighbours (a parabola through three scores)
@@ -170,7 +187,6 @@ void Follower::seed(int64_t t0,const std::vector<Seed>& seeds,const std::vector<
     // it would not match the sharp pictures that follow. The blocks already followed keep what they have.
     const bool blurred=panStartMs_>0&&t0>=panStartMs_-100&&t0<=panLastMs_+250;
     for(const auto& s:seeds){
-        if(blurred&&find(s.id))continue;
         Track fresh;
         fresh.id=s.id;fresh.tmpl=s.tmpl;
         if(!prepare(fresh)){
@@ -185,6 +201,7 @@ void Follower::seed(int64_t t0,const std::vector<Seed>& seeds,const std::vector<
             const double kcx=ox+old->relX+old->boxW/2,kcy=oy+old->relY+old->boxH/2;
             const double tolX=std::max(4.0*factor_,1.5*s.box.h()),tolY=std::max(3.0*factor_,1.0*s.box.h());
             if(std::fabs(ocx-kcx)<=tolX&&std::fabs(ocy-kcy)<=tolY){
+                if(blurred)continue; // the follower is where the read says: keep its sharp template
                 // Still the block that was followed: where it is now is where the new template is, plus what it moved since the read.
                 const double nx=double(s.tx)+(old->x-ox),ny=double(s.ty)+(old->y-oy);
                 const double sizeChange=std::fabs(s.box.w()-old->boxW)/std::max(1.0,old->boxW);
@@ -223,13 +240,16 @@ std::vector<Window> Follower::windows(int64_t now)const{
         const double px=t.x+t.vx*dt,py=t.y+t.vy*dt;
         const double tw=double(t.tmpl.w)*F,th=double(t.tmpl.h)*F;
         double mx,my;
-        if(t.acquire){mx=0.15*frameW_+0.1*std::fabs(t.vx);my=0.08*frameH_+0.1*std::fabs(t.vy);}
+        // not found for a tenth of a second (a camera flick took it further than the window reaches): look over a wide area until it is found
+        const bool wide=t.lost>=kWideAfterLost;
+        if(wide){mx=0.28*frameW_;my=0.14*frameH_;}
+        else if(t.acquire){mx=0.15*frameW_+0.1*std::fabs(t.vx);my=0.08*frameH_+0.1*std::fabs(t.vy);}
         else{
             const double widen=1.0+std::min(t.lost,6);
             mx=std::min(0.15*frameW_,(std::max(6.0*F,0.012*frameW_)+0.1*std::fabs(t.vx))*widen);
             my=std::min(0.08*frameH_,(std::max(4.0*F,0.008*frameH_)+0.1*std::fabs(t.vy))*widen);
             // the camera is turning: the scenery may slide further between two pictures than a still block ever moves
-            if(now<panUntilMs_){mx=std::min(0.15*frameW_,mx+0.08*frameW_+0.06*std::fabs(groupVx_));my=std::min(0.08*frameH_,my+0.02*frameH_+0.06*std::fabs(groupVy_));}
+            if(now<panUntilMs_){mx=std::min(0.15*frameW_,mx+0.04*frameW_+0.06*std::fabs(groupVx_));my=std::min(0.08*frameH_,my+0.02*frameH_+0.06*std::fabs(groupVy_));}
         }
         const int x0=std::max(0,int(std::floor((px-mx)/F))*F),y0=std::max(0,int(std::floor((py-my)/F))*F);
         const int x1=std::min(maxX,int(std::ceil((px+tw+mx)/F))*F),y1=std::min(maxY,int(std::ceil((py+th+my)/F))*F);
@@ -251,37 +271,77 @@ std::vector<Window> Follower::windows(int64_t now)const{
     return out;
 }
 
+void Follower::commitFound(Track& t,double nx,double ny,double score,int64_t at){
+    const double dt=double(at-t.tPos)/1000.0;
+    t.lastScore=score;t.pinStartMs=0;
+    if(t.goodMs>0){t.frameDx=nx-t.goodX;t.frameDy=ny-t.goodY;t.frameDt=double(at-t.goodMs)/1000.0;}
+    else t.frameDt=0;
+    t.goodX=nx;t.goodY=ny;t.goodMs=at;t.foundAt=at;
+    // Speed: over the last ~200 ms (a game at 30 fps shows every picture twice: a single step is 0 or double)
+    // and, right after a read, over the time since the picture the read took.
+    const Hist* base=nullptr;
+    for(const auto& h:t.hist)if(at-h.t<=200&&at-h.t>=60){base=&h;break;}
+    if(dt>1.0){t.vx=t.vy=0;}
+    else if(base){
+        const double span=double(at-base->t)/1000.0;
+        t.vx=std::clamp((nx-base->x)/span,-6000.0,6000.0);t.vy=std::clamp((ny-base->y)/span,-6000.0,6000.0);
+    }else if(dt>0.002){
+        const double ix=std::clamp((nx-t.x)/dt,-6000.0,6000.0),iy=std::clamp((ny-t.y)/dt,-6000.0,6000.0);
+        if(t.acquire){t.vx=ix;t.vy=iy;}
+        else{t.vx=0.5*t.vx+0.5*ix;t.vy=0.5*t.vy+0.5*iy;}
+    }
+    if(std::hypot(t.vx,t.vy)>=moveThresholdPx)t.lastMovingMs=at;
+    t.x=nx;t.y=ny;t.tPos=at;t.lost=0;t.acquire=false;t.lastGoodMs=at;
+    t.hist.push_back({at,nx,ny});
+}
+
+bool Follower::onAnotherBlock(const Track& t,double nx,double ny,int64_t at)const{
+    const double bw=std::max(1.0,t.boxW),bh=std::max(1.0,t.boxH);
+    const double ax0=nx+t.relX,ay0=ny+t.relY,ax1=ax0+bw,ay1=ay0+bh;
+    for(const auto& o:tracks_){
+        if(o.id==t.id||o.lost>0||at-o.foundAt>100||o.foundAt==0)continue;
+        const double bx0=o.x+o.relX,by0=o.y+o.relY,bx1=bx0+std::max(1.0,o.boxW),by1=by0+std::max(1.0,o.boxH);
+        const double ix=std::min(ax1,bx1)-std::max(ax0,bx0),iy=std::min(ay1,by1)-std::max(ay0,by0);
+        if(ix<=0||iy<=0)continue;
+        const double inter=ix*iy,uni=bw*bh+(bx1-bx0)*(by1-by0)-inter;
+        if(uni>0&&inter/uni>0.3)return true;
+    }
+    return false;
+}
+
 bool Follower::feed(const Window& window,const Gray& pixels,int64_t at){
     Track* t=find(window.id);
     if(!t||pixels.empty())return false;
     if(at<=t->tPos)return false; // an older frame than the last measurement
-    const int step=(t->acquire&&int64_t(pixels.w-t->tmpl.w+1)*int64_t(pixels.h-t->tmpl.h+1)>3000)?2:1;
-    const Match m=correlateImpl(*t,pixels,step);
-    const double need=t->acquire?minAcquireScore:minScore;
-    const bool panning=at<panUntilMs_;
-    // while the camera turns the picture is blurred and a match is weaker, but the place is where the scenery took it
-    if(!m.ok||m.score<(panning&&!t->acquire?need*0.75:need)){if(t->lost==0)t->lostSinceMs=at;++t->lost;t->failedAt=at;return false;}
-    const double nx=double(window.x)+m.fx*factor_,ny=double(window.y)+m.fy*factor_;
+    const int step=((t->acquire||t->lost>=kWideAfterLost)&&int64_t(pixels.w-t->tmpl.w+1)*int64_t(pixels.h-t->tmpl.h+1)>3000)?2:1;
+    Match m=correlateImpl(*t,pixels,step);
+    const bool wide=t->lost>=kWideAfterLost;
+    const double need=(t->acquire||wide)?minAcquireScore:minScore;
     const double dt=double(at-t->tPos)/1000.0;
-    if(t->goodMs>0){t->frameDx=nx-t->goodX;t->frameDy=ny-t->goodY;t->frameDt=double(at-t->goodMs)/1000.0;}
-    else t->frameDt=0;
-    t->goodX=nx;t->goodY=ny;t->goodMs=at;t->foundAt=at;
-    // Speed: over the last ~200 ms (a game at 30 fps shows every picture twice: a single step is 0 or double)
-    // and, right after a read, over the time since the picture the read took.
-    const Hist* base=nullptr;
-    for(const auto& h:t->hist)if(at-h.t<=200&&at-h.t>=60){base=&h;break;}
-    if(dt>1.0){t->vx=t->vy=0;}
-    else if(base){
-        const double span=double(at-base->t)/1000.0;
-        t->vx=std::clamp((nx-base->x)/span,-6000.0,6000.0);t->vy=std::clamp((ny-base->y)/span,-6000.0,6000.0);
-    }else if(dt>0.002){
-        const double ix=std::clamp((nx-t->x)/dt,-6000.0,6000.0),iy=std::clamp((ny-t->y)/dt,-6000.0,6000.0);
-        if(t->acquire){t->vx=ix;t->vy=iy;}
-        else{t->vx=0.5*t->vx+0.5*ix;t->vy=0.5*t->vy+0.5*iy;}
+    // Where the block should be by its own speed: of two matches that fit about as well, the one near it is the block, the other is a bubble that looks alike.
+    const double predX=t->x+t->vx*std::clamp(dt,0.0,0.5),predY=t->y+t->vy*std::clamp(dt,0.0,0.5);
+    if(!t->acquire&&m.ok&&m.score2>=need&&m.score-m.score2<0.25){
+        const double d1=std::hypot(double(window.x)+m.fx*factor_-predX,double(window.y)+m.fy*factor_-predY);
+        const double d2=std::hypot(double(window.x)+m.x2*factor_-predX,double(window.y)+m.y2*factor_-predY);
+        if(d1>0.06*frameW_&&d2<0.5*d1){m.x=m.x2;m.y=m.y2;m.fx=m.x2;m.fy=m.y2;m.score=m.score2;}
     }
-    if(std::hypot(t->vx,t->vy)>=moveThresholdPx)t->lastMovingMs=at;
-    t->x=nx;t->y=ny;t->tPos=at;t->lost=0;t->acquire=false;t->lastGoodMs=at;
-    t->hist.push_back({at,nx,ny});
+    const double nx=double(window.x)+m.fx*factor_,ny=double(window.y)+m.fy*factor_;
+    // A match far from where the block must be, and not a very good one, may be another bubble that looks alike (a dark box with white letters in
+    // it). It is not taken now: it waits (endFrame) for another block to have moved by the same amount, as every block does when the camera turns.
+    const double jump=std::hypot(nx-(t->x+t->vx*std::clamp(dt,0.0,0.5)),ny-(t->y+t->vy*std::clamp(dt,0.0,0.5)));
+    const bool lookalike=!t->acquire&&!wide&&jump>0.12*frameW_&&m.score<0.8;
+    // A far match waits for the other blocks even when it is weak (a blurred picture): it is believed only if they moved the same way.
+    const bool farMatch=!t->acquire&&!wide&&jump>0.12*frameW_;
+    if(m.ok&&farMatch&&m.score>=minCandScore){
+        t->nCands=0;t->candAt=at;
+        t->cands[t->nCands++]={nx,ny,m.score};
+        if(m.score2>=minCandScore)t->cands[t->nCands++]={double(window.x)+m.x2*factor_,double(window.y)+m.y2*factor_,m.score2};
+    }
+    // On another block that is followed well: it has matched the bubble next to it, not itself.
+    const bool onNeighbour=m.ok&&m.score>=need&&!lookalike&&!t->acquire&&onAnotherBlock(*t,nx,ny,at);
+    if(m.ok&&m.score>=need){if(lookalike)++counters_.lookalike;else if(onNeighbour)++counters_.neighbour;}
+    if(!m.ok||m.score<need||lookalike||onNeighbour){if(t->lost==0)t->lostSinceMs=at;++t->lost;t->failedAt=at;return false;}
+    commitFound(*t,nx,ny,m.score,at);
     // The block's look changes as it moves (a see-through bubble over passing scenery, perspective): while it is found
     // well, the template is taken anew from where it was found, so it does not wear out between two reads. The box does
     // not jump: only which pixels count as the template's origin changes (by under a cell).
@@ -310,10 +370,54 @@ bool Follower::feed(const Window& window,const Gray& pixels,int64_t at){
 void Follower::endFrame(int64_t at){
     const double dtFrame=lastEndMs_>0?std::clamp(double(at-lastEndMs_)/1000.0,0.001,0.1):0.016;
     lastEndMs_=at;
-    std::vector<double> vx,vy;
+    // Blocks whose matches were far from where they were: believed only when two or more moved by the same amount (the whole picture slid).
+    // Each block brings its two best matches (one may be a bubble that looks alike); the amount most blocks agree on is the slide.
+    {
+        std::vector<Track*> far;
+        for(auto& t:tracks_)if(t.candAt==at&&t.failedAt==at&&t.nCands>0)far.push_back(&t);
+        if(far.size()>=2){
+            auto disp=[](const Track& t,int k){return std::pair<double,double>{t.cands[k].x-t.x,t.cands[k].y-t.y};};
+            auto near=[](std::pair<double,double> a,std::pair<double,double> b){
+                return std::hypot(a.first-b.first,a.second-b.second)<=std::max(30.0,0.15*std::hypot(a.first,a.second));
+            };
+            int bestCount=0;std::pair<double,double> centre{0,0};
+            for(size_t i=0;i<far.size();++i)for(int a=0;a<far[i]->nCands;++a){
+                int count=0;
+                for(size_t j=0;j<far.size();++j){
+                    if(i==j)continue;
+                    for(int b2=0;b2<far[j]->nCands;++b2)if(near(disp(*far[i],a),disp(*far[j],b2))){++count;break;}
+                }
+                if(count>bestCount){bestCount=count;centre=disp(*far[i],a);}
+            }
+            if(bestCount>=1){
+                for(auto* tp:far){
+                    Track& t=*tp;
+                    int pick=-1;double pd=1e18;
+                    for(int k=0;k<t.nCands;++k){
+                        const auto d=disp(t,k);
+                        if(!near(centre,d))continue;
+                        const double dd=std::hypot(d.first-centre.first,d.second-centre.second);
+                        if(dd<pd){pd=dd;pick=k;}
+                    }
+                    if(pick<0)continue;
+                    if(onAnotherBlock(t,t.cands[pick].x,t.cands[pick].y,at))continue;
+                    t.failedAt=0;
+                    commitFound(t,t.cands[pick].x,t.cands[pick].y,t.cands[pick].score,at);
+                    if(at>=panUntilMs_)panStartMs_=at;
+                    const double sp=std::hypot(t.frameDx,t.frameDy)/std::max(0.001,t.frameDt),cap=8000.0;
+                    const double k=sp>cap?cap/sp:1.0;
+                    groupVx_=t.frameDx/std::max(0.001,t.frameDt)*k;groupVy_=t.frameDy/std::max(0.001,t.frameDt)*k;
+                    panUntilMs_=at+panHoldMs;panLastMs_=at;
+                }
+            }
+        }
+    }
+    std::vector<double> vx,vy,sx,sy;
     for(const auto& t:tracks_){
-        if(t.foundAt!=at||t.frameDt<=0.002||t.frameDt>0.2)continue;
+        if(t.foundAt!=at||t.frameDt<=0.002||t.frameDt>0.2||t.lastScore<minPanScore)continue;
         vx.push_back(t.frameDx/t.frameDt);vy.push_back(t.frameDy/t.frameDt);
+        // the step of one picture (not of a block that was found again after a while): what the scenery slid between two pictures
+        if(t.frameDt<=2.5*dtFrame){sx.push_back(t.frameDx);sy.push_back(t.frameDy);}
     }
     auto median=[](std::vector<double> v){std::sort(v.begin(),v.end());return v[v.size()/2];};
     bool fresh=false;
@@ -324,9 +428,10 @@ void Follower::endFrame(int64_t at){
         for(size_t i=0;i<vx.size();++i)
             if(std::hypot(vx[i]-mx,vy[i]-my)<=std::max(100.0,0.33*std::hypot(mx,my)))++agree;
         if(agree>=2&&std::hypot(mx,my)>=panSpeedPx){
-            if(at>=panUntilMs_)panStartMs_=at; // a new slide, not the tail of the last
+            if(at>=panUntilMs_){panStartMs_=at;++counters_.pans;} // a new slide, not the tail of the last
             const double cap=8000.0,sp=std::hypot(mx,my);
             groupVx_=sp>cap?mx*cap/sp:mx;groupVy_=sp>cap?my*cap/sp:my;panUntilMs_=at+panHoldMs;panLastMs_=at;fresh=true;
+            if(sx.size()>=2){stepX_=median(sx);stepY_=median(sy);}else{stepX_=groupVx_*dtFrame;stepY_=groupVy_*dtFrame;}
         }
     }
     // Several blocks that were found a moment ago are all missing now, at once: the scenery slid so fast that the pictures are blurred and the
@@ -345,12 +450,17 @@ void Follower::endFrame(int64_t at){
     }
     if(at>=panUntilMs_)return;
     // the blocks not found in this picture go with the scenery: the speed it was found to slide at, kept (and fading) when none was found now
-    if(!fresh){groupVx_*=0.9;groupVy_*=0.9;}
+    if(!fresh){groupVx_*=0.9;groupVy_*=0.9;stepX_*=0.9;stepY_*=0.9;}
     for(auto& t:tracks_){
         if(t.failedAt!=at)continue;
         const double dt=std::min(0.1,double(at-std::max(t.tPos,t.pinnedAt))/1000.0);
         if(dt<=0)continue;
-        t.x+=groupVx_*dt;t.y+=groupVy_*dt;
+        if(t.pinStartMs==0)t.pinStartMs=at;
+        if(at-t.pinStartMs>maxPinMs)continue; // carried along long enough without being found: it is lost
+        // by the slide of the last picture (not by a speed times a time: the pictures' times jitter by milliseconds); never far from where it was found
+        const double nxp=t.x+stepX_,nyp=t.y+stepY_;
+        if(std::hypot(nxp-t.goodX,nyp-t.goodY)>0.18*frameW_)continue;
+        t.x=nxp;t.y=nyp;++counters_.carried;
         t.pinnedAt=at;t.tPos=at;
         t.hist.push_back({at,t.x,t.y});
         while(t.hist.size()>2&&at-t.hist.front().t>kHistoryMs)t.hist.pop_front();

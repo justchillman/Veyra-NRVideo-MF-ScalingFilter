@@ -57,7 +57,10 @@ public:
     // Tunables (the defaults are what the engine uses).
     double maxLeadPx=40;           // the lead is never longer than this
     double leadSeconds=0.06;       // the box is drawn this far ahead of the last measurement (capture to screen delay)
-    double panSpeedPx=150;         // px/s: a slide this fast, shared by two or more blocks, is the camera turning
+    double panSpeedPx=300;         // px/s: a slide this fast, shared by two or more blocks, is the camera turning
+    int64_t maxPinMs=500;          // a block is carried along with the scenery for at most this long without being found again
+    double minCandScore=0.3;       // a match this good, far from the block, is kept to see whether the other blocks moved the same way
+    double minPanScore=0.55;       // only blocks matched this well tell how the scenery slides
     int64_t panHoldMs=700;         // the camera counts as turning this long after the last slide
     int64_t recentlyMovingMs=2500; // a block that moved within this time counts as a moving one
     double moveThresholdPx=40;     // below this speed (px/s) a block counts as still
@@ -96,10 +99,15 @@ public:
     // nowMs: the same clock as the frames' times
     std::vector<Placed> placed(int64_t nowMs);
     size_t size()const{return tracks_.size();}
+    // Counts for the diagnostics line (since the last call): matches thrown out as lookalikes / as lying on a neighbour, blocks carried along, camera turns seen.
+    struct Counters{unsigned lookalike=0,neighbour=0,carried=0,pans=0;};
+    Counters takeCounters(){auto c=counters_;counters_={};return c;}
     void reset();
 
     // Normalised cross-correlation of the template over `win` (exposed for tests): best offset in cells, score.
-    struct Match {int x=0,y=0;double fx=0,fy=0,score=-1;bool ok=false;};
+    // The best match, and the best one somewhere else (more than half a template away): a bubble that looks alike can fit better than the block
+    // when the picture is blurred.
+    struct Match {int x=0,y=0;double fx=0,fy=0,score=-1;bool ok=false;int x2=0,y2=0;double score2=-2;};
     static Match correlate(const Gray& tmpl,const Gray& win,int step=1);
 
 private:
@@ -117,6 +125,10 @@ private:
         bool acquire=true;
         int lost=0;
         int64_t lastGoodMs=0,refreshedMs=0,lostSinceMs=0,lastMovingMs=0;
+        struct Cand{double x=0,y=0,score=0;};
+        Cand cands[2];int nCands=0;int64_t candAt=0;         // matches far from where it must be, waiting for another block to agree
+        double lastScore=0;                      // how well the latest match fitted
+        int64_t pinStartMs=0;                    // when it began to be carried along (0: not carried)
         int64_t foundAt=0,failedAt=0,pinnedAt=0; // the time of the picture the block was last found / not found in / last carried along
         double frameDx=0,frameDy=0,frameDt=0;    // the latest step it was found to take (px, seconds since it was last found)
         double goodX=0,goodY=0;int64_t goodMs=0; // where and when it was last found (a block carried along is not 'found' there)
@@ -125,11 +137,16 @@ private:
         bool pubValid=false;
     };
     static bool prepare(Track& track);
+    void commitFound(Track& track,double nx,double ny,double score,int64_t atMs);
+    // True when `track` placed at (nx,ny) would lie on another block that is being followed well: it has matched the neighbour's bubble.
+    bool onAnotherBlock(const Track& track,double nx,double ny,int64_t atMs)const;
     static Match correlateImpl(const Track& track,const Gray& win,int step);
     static bool positionAt(const Track& track,int64_t t,double& x,double& y);
     Track* find(uint64_t id);
     const Track* find(uint64_t id)const;
     int frameW_=0,frameH_=0,factor_=1;
+    Counters counters_;
+    double stepX_=0,stepY_=0;     // px: how far the scenery slid between the last two pictures (what a block that is not found is moved by)
     double groupVx_=0,groupVy_=0; // px/s: how the scenery slides (median of the blocks that were found), kept while the camera is judged to turn
     int64_t panUntilMs_=0,lastEndMs_=0,panStartMs_=0,panLastMs_=0; // panStartMs_..panLastMs_: when the camera was last seen to slide
     std::vector<Track> tracks_;

@@ -744,6 +744,11 @@ void ScreenTextCapture::State::runFollow(){
         }
         // publish: where the blocks are now, and what to copy next
         const auto placed=follower.placed(nowMs());
+        if(debugEnabled()&&steps%3==0&&!placed.empty()){
+            std::string line;
+            for(const auto& p:placed)line+=std::format(" [id{} x={:.0f} y={:.0f} lostFor={} lost={} pin={} pan={}]",p.id,p.box.x0,p.box.y0,p.lostForMs,int(p.lost),int(p.pinned),int(p.panning));
+            log::info("follow-debug",std::format("step={} windows={}{}",steps,follower.windows(nowMs()).size(),line));
+        }
         {
             std::lock_guard lock(mutex);
             followBoxes.clear();followMovingLost.clear();followMoved.clear();followLostAny.clear();
@@ -768,7 +773,8 @@ void ScreenTextCapture::State::runFollow(){
         ++steps;
         if(nowMs()-summaryAt>=60000){
             // timing and counts only, never the text
-            if(fed)log::info("screen-text",std::format("follow windows={} found={} avgStepMs={:.2f} followed={}",fed,found,steps?stepMs/double(steps):0.0,follower.size()));
+            const auto c=follower.takeCounters();
+            if(fed)log::info("screen-text",std::format("follow windows={} found={} avgStepMs={:.2f} followed={} lookalike={} onNeighbour={} carried={} cameraTurns={}",fed,found,steps?stepMs/double(steps):0.0,follower.size(),c.lookalike,c.neighbour,c.carried,c.pans));
             summaryAt=nowMs();steps=fed=found=0;stepMs=0;
         }
     }

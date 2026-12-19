@@ -58,11 +58,16 @@ struct Bubble {
     std::vector<uint8_t> sprite;  // BGRA premultiplied
     int w = 0, h = 0;
 };
-Bubble gBubbles[3] = {
-    {L"This way for all your smithing needs!", 560, 300},
-    {L"It's a conundrum.", 1000, 380},
-    {L"What to choose, what to choose...", 1320, 330},
+// Bubbles 0-2 are the ones whose boxes are measured; the others are dark boxes with white letters of the same make, close by (in the real
+// scene a neighbouring bubble was taken for the block whenever the search reached it).
+Bubble gBubbles[5] = {
+    {L"This way for all your smithing needs!", 300, 300},
+    {L"It's a conundrum.", 900, 230},
+    {L"Come back tomorrow, friend.", 1150, 470},
+    {L"What to choose, what to choose...", 780, 380},         // right next to the first bubble, of the same make
+    {L"This way for all your smithing needs!", 1250, 330},   // the same words as the first (two NPCs saying the same thing)
 };
+constexpr int kMeasured = 3;
 
 uint32_t hash(uint32_t a, uint32_t b) {
     uint32_t h = a * 374761393u + b * 668265263u;
@@ -156,43 +161,39 @@ bool build() {
     return true;
 }
 
-// One picture: the scenery slid by `cx` (blurred along the slide by `blur` pixels), the bubbles with it, the player in place.
+// One picture: the scenery slid by `cx` (blurred along the slide by `blur` pixels: three samples), the bubbles with it, the player in place.
 void draw(uint8_t* out, uint32_t pitch, double cx, double blur) {
     const int base = 600;                         // the scenery column that is at x = 0 when the camera is at 0
-    const int taps = blur >= 6 ? 5 : 1;
+    const bool blurred = blur >= 6;
+    const int half = int(std::lround(blur / 2));
+    const int c0 = base + int(std::lround(cx));
+    auto column = [&](int offset) { return std::clamp(c0 + offset, 0, kWorldW - W); };
     for (int y = 0; y < H; ++y) {
         uint8_t* row = out + size_t(y) * pitch;
-        if (taps == 1) {
-            const int sx = std::clamp(base + int(std::lround(cx)), 0, kWorldW - W);
-            std::memcpy(row, &gWorld[(size_t(y) * kWorldW + size_t(sx)) * 4], size_t(W) * 4);
+        const uint8_t* world = &gWorld[size_t(y) * kWorldW * 4];
+        if (!blurred) {
+            std::memcpy(row, world + size_t(column(0)) * 4, size_t(W) * 4);
         } else {
-            for (int x = 0; x < W; ++x) {
-                unsigned a[3] = {0, 0, 0};
-                for (int k = 0; k < taps; ++k) {
-                    const double off = (double(k) / (taps - 1) - 0.5) * blur;
-                    const int sx = std::clamp(base + int(std::lround(cx + off)) + x, 0, kWorldW - 1);
-                    const uint8_t* p = &gWorld[(size_t(y) * kWorldW + size_t(sx)) * 4];
-                    a[0] += p[0]; a[1] += p[1]; a[2] += p[2];
-                }
-                uint8_t* d = row + size_t(x) * 4;
-                d[0] = uint8_t(a[0] / taps); d[1] = uint8_t(a[1] / taps); d[2] = uint8_t(a[2] / taps); d[3] = 255;
-            }
+            const uint8_t* a = world + size_t(column(-half)) * 4;
+            const uint8_t* b = world + size_t(column(0)) * 4;
+            const uint8_t* c = world + size_t(column(half)) * 4;
+            for (int i = 0; i < W * 4; ++i) row[i] = uint8_t((unsigned(a[i]) + b[i] + c[i]) / 3u);
+            for (int x = 0; x < W; ++x) row[x * 4 + 3] = 255;
         }
     }
-    for (const auto& b : gBubbles) {
-        const int bx = b.worldX - int(std::lround(cx));
-        for (int sy = 0; sy < b.h; ++sy) {
-            const int y = b.y + sy;
-            for (int sx = 0; sx < b.w; ++sx) {
+    for (const auto& bub : gBubbles) {
+        const int bx = bub.worldX - int(std::lround(cx));
+        for (int sy = 0; sy < bub.h; ++sy) {
+            const int y = bub.y + sy;
+            for (int sx = 0; sx < bub.w; ++sx) {
                 const int x = bx + sx;
                 if (x < 0 || x >= W) continue;
-                // the same slide blurs the bubble: average the sprite along x
                 unsigned s[4] = {0, 0, 0, 0};
-                const int n = taps == 1 ? 1 : 5;
+                const int n = blurred ? 3 : 1;
                 for (int k = 0; k < n; ++k) {
-                    const int ox = n == 1 ? 0 : int(std::lround((double(k) / (n - 1) - 0.5) * blur));
-                    const int px = std::clamp(sx + ox, 0, b.w - 1);
-                    const uint8_t* p = &b.sprite[(size_t(sy) * b.w + size_t(px)) * 4];
+                    const int ox = !blurred ? 0 : (k - 1) * half;
+                    const int px = std::clamp(sx + ox, 0, bub.w - 1);
+                    const uint8_t* p = &bub.sprite[(size_t(sy) * bub.w + size_t(px)) * 4];
                     for (int c = 0; c < 4; ++c) s[c] += p[c];
                 }
                 uint8_t* d = out + size_t(y) * pitch + size_t(x) * 4;
@@ -250,15 +251,20 @@ int main(int argc, char** argv) {
     capture.start(options);
 
     Presenter presenter;
-    Stats stats[3];
+    Stats stats[kMeasured];
     const auto begin = Clock::now();
     uint64_t frame = 0;
+    std::vector<uint8_t> stage(size_t(pitch) * H);
+    double msDraw = 0, msGpu = 0, msRest = 0;
     std::vector<std::string> translated; // text -> shown
     for (;;) {
         const double t = std::chrono::duration<double>(Clock::now() - begin).count();
         if (t > kTotal) break;
         const double c = cam(t);
-        draw(static_cast<uint8_t*>(mapped), pitch, c, camSpeed(t) * 0.008);
+        const auto tp0 = Clock::now();
+        draw(stage.data(), pitch, c, camSpeed(t) * 0.008);
+        std::memcpy(mapped, stage.data(), stage.size()); // the upload heap is write-combined: drawn in ordinary memory, copied in one go
+        const auto tp1 = Clock::now();
         gpu.reset();
         D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
         dst.pResource = texture.Get(); dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -276,6 +282,7 @@ int main(int argc, char** argv) {
         } else {
             gpu.list->Close();
         }
+        const auto tp2 = Clock::now();
         ++frame;
         const auto status = capture.status();
         if (status.failed || (!status.ready && t > 4.0)) { std::puts("SKIP no OCR engine for English on this machine"); return 0; }
@@ -295,7 +302,7 @@ int main(int argc, char** argv) {
         for (const auto& item : presenter.pending()) presenter.ready(item.id, item.source, "T");
         const auto shown = presenter.visible();
         if (t > kSettle - 0.3) {
-            for (int k = 0; k < 3; ++k) {
+            for (int k = 0; k < kMeasured; ++k) {
                 auto& st = stats[k];
                 const double truthX = double(gBubbles[k].worldX) - c;
                 const double truthY = double(gBubbles[k].y);
@@ -307,6 +314,9 @@ int main(int argc, char** argv) {
                     const double d = std::hypot(cx - tx, cy - ty);
                     if (d < best) { best = d; match = &item; }
                 }
+                if (std::getenv("PAN_TRACE") && k == 0 && frame % 2 == 0)
+                    std::printf("  [trace] t=%.2f cam=%.0f truthX=%.0f shown=%s%.0f dist=%.0f\n", t, c, truthX + gBubbles[0].w / 2.0, match ? "" : "none ",
+                                match ? (double(match->box.u0) + match->box.u1) / 2 * W : 0.0, best);
                 ++st.samples;
                 const bool visible = match && best < 400;
                 if (visible) {
@@ -330,6 +340,8 @@ int main(int argc, char** argv) {
                 st.was = visible;
             }
         }
+        const auto tp3 = Clock::now();
+        msDraw += std::chrono::duration<double, std::milli>(tp1 - tp0).count(); msGpu += std::chrono::duration<double, std::milli>(tp2 - tp1).count(); msRest += std::chrono::duration<double, std::milli>(tp3 - tp2).count();
         const double next = double(frame) / 60.0;
         const double now = std::chrono::duration<double>(Clock::now() - begin).count();
         if (next > now) std::this_thread::sleep_for(std::chrono::duration<double>(next - now));
@@ -337,11 +349,13 @@ int main(int argc, char** argv) {
     capture.stop();
     upload->Unmap(0, nullptr);
 
+    std::printf("per frame: draw %.1f ms, gpu %.1f ms, status+presenter %.1f ms\n", msDraw / frame, msGpu / frame, msRest / frame);
+    std::printf("frames presented: %llu in %.1f s = %.0f fps (blur frames are slow to draw on the CPU)\n", (unsigned long long)frame, kTotal, double(frame) / kTotal);
     std::printf("camera flicks: %zu, scenery slides up to %.0f px/s; follow %s\n", sizeof(kFlicks) / sizeof(kFlicks[0]),
                 [&] { double m = 0; for (double t = 0; t < kTotal; t += 0.004) m = std::max(m, camSpeed(t)); return m; }(), follow ? "on" : "off");
     int totalDown = 0, totalWrong = 0, totalShown = 0, totalSamples = 0;
     double worst = 0;
-    for (int k = 0; k < 3; ++k) {
+    for (int k = 0; k < kMeasured; ++k) {
         const auto& st = stats[k];
         std::printf("  bubble %d: shown %.0f%% of the time, taken down %d times, off the text by more than 80 px in %.1f%% of the time, worst %.0f px\n", k + 1,
                     st.samples ? 100.0 * st.shown / st.samples : 0.0, st.takenDown, st.samples ? 100.0 * st.wrong / st.samples : 0.0, st.worst);
