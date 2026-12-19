@@ -97,6 +97,26 @@ void closedWindowGoesAtOnce() {
     check(!b.sync({blk(1, 0, true), blk(2, 0, false), blk(3, 0, false)}, 0) && b.visible().size() == 3, "a changed picture alone (block still read) hides nothing");
 }
 
+// The camera turns (the follower sees blocks slide together): the picture under the text changes, the text blurs and the follower cannot
+// match it for a moment. None of that says a block is gone; the usual rules apply again when the camera stops.
+void cameraTurns() {
+    auto blk = [](uint64_t id, uint32_t missed, bool panning) {
+        Source s = src(id, "Hello", .1f + .3f * float(id - 1), .2f, .3f + .3f * float(id - 1), .25f, missed, missed ? 600 : 0);
+        s.pictureChanged = missed > 0; s.followLostMs = missed ? 80 : -1; s.recentlyMoving = true; s.movingLostMs = missed ? 80 : -1; s.panning = panning;
+        return s;
+    };
+    Presenter p;
+    p.sync({blk(1, 0, false), blk(2, 0, false)}, 0, 32, 0);
+    p.ready(1, "Hello", "A"); p.ready(2, "Hello", "B");
+    check(!p.sync({blk(1, 1, true), blk(2, 1, true)}, 0, 32, 0) && p.visible().size() == 2, "while the camera turns, a miss with a changed picture and a lost follower hides nothing");
+    check(p.sync({blk(1, 1, false), blk(2, 1, false)}, 0, 32, 0) && p.visible().empty(), "the camera stopped and they are still missing: gone");
+    Presenter q;
+    q.sync({blk(1, 0, false)}, 0, 32, 0);
+    q.ready(1, "Hello", "A");
+    for (int i = 1; i <= 4; ++i) q.sync({blk(1, uint32_t(i), true)}, 0, 32, 0);
+    check(q.visible().size() == 1, "...even over several missed reads");
+}
+
 void showAndHide() {
     Presenter p;
     check(!p.sync({src(1, "Hello")}, 800) && p.visible().empty(), "nothing is shown before its translation is there");
@@ -247,6 +267,7 @@ int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     showAndHide();
     movingBlocksGoAtOnce();
+    cameraTurns();
     closedWindowGoesAtOnce();
     blinks();
     staysGone();

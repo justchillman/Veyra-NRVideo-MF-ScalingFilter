@@ -129,6 +129,7 @@ public:
         bool recentlyMoving = false;
         bool pictureChanged = false;
         qint64 followLostMs = -1;
+        bool panning = false;
     };
     // The on-screen blocks are translated and drawn over their source only when the user chose
     // that and the source is the screen text (inside whatever Area to read is set); otherwise the

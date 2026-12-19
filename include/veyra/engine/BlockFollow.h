@@ -55,7 +55,10 @@ int factorFor(int frameWidth);
 class Follower {
 public:
     // Tunables (the defaults are what the engine uses).
+    double maxLeadPx=40;           // the lead is never longer than this
     double leadSeconds=0.06;       // the box is drawn this far ahead of the last measurement (capture to screen delay)
+    double panSpeedPx=150;         // px/s: a slide this fast, shared by two or more blocks, is the camera turning
+    int64_t panHoldMs=700;         // the camera counts as turning this long after the last slide
     int64_t recentlyMovingMs=2500; // a block that moved within this time counts as a moving one
     double moveThresholdPx=40;     // below this speed (px/s) a block counts as still
     double minScore=0.4;           // correlation needed to accept a move while following
@@ -71,6 +74,10 @@ public:
     // An OCR read, taken at t0Ms (when its picture was copied): the blocks it found that are followed
     // and the ones that are not followed any more (every id not in `seeds` and not in `keep` is forgotten).
     void seed(int64_t t0Ms,const std::vector<Seed>& seeds,const std::vector<uint64_t>& keep);
+    // One picture's windows have all been fed (they share the time `atMs`): the blocks that were found tell whether the camera is turning
+    // (two or more slid the same way: the scenery is sliding under the player), and the blocks that were not found (the picture is blurred by
+    // the slide, the template cannot be matched) are carried along with the scenery instead of staying where they were.
+    void endFrame(int64_t atMs);
     // What to copy for a frame taken now (empty: nothing is followed).
     std::vector<Window> windows(int64_t nowMs)const;
     // The window's brightness, taken at tMs. True when the block was found there.
@@ -82,6 +89,8 @@ public:
         bool lost=false;    // not found for a while: the box stays where it was last found
         int64_t lostForMs=0;        // 0: found in the latest picture; else how long it has not been found
         bool recentlyMoving=false;  // it was moving a moment ago (a bubble over a running character, not a dialogue box standing still)
+        bool pinned=false;          // not found in the latest pictures but carried along with the scene while the camera turns (its box is a guess)
+        bool panning=false;         // the camera is turning: several followed blocks slid the same way a moment ago
     };
     // The followed blocks' boxes. A box moves only by a pixel or more, so a still block's overlay is not redrawn.
     // nowMs: the same clock as the frames' times
@@ -108,6 +117,9 @@ private:
         bool acquire=true;
         int lost=0;
         int64_t lastGoodMs=0,refreshedMs=0,lostSinceMs=0,lastMovingMs=0;
+        int64_t foundAt=0,failedAt=0,pinnedAt=0; // the time of the picture the block was last found / not found in / last carried along
+        double frameDx=0,frameDy=0,frameDt=0;    // the latest step it was found to take (px, seconds since it was last found)
+        double goodX=0,goodY=0;int64_t goodMs=0; // where and when it was last found (a block carried along is not 'found' there)
         std::deque<Hist> hist;
         double pubX=0,pubY=0;     // published top-left of the box
         bool pubValid=false;
@@ -118,6 +130,8 @@ private:
     Track* find(uint64_t id);
     const Track* find(uint64_t id)const;
     int frameW_=0,frameH_=0,factor_=1;
+    double groupVx_=0,groupVy_=0; // px/s: how the scenery slides (median of the blocks that were found), kept while the camera is judged to turn
+    int64_t panUntilMs_=0,lastEndMs_=0,panStartMs_=0,panLastMs_=0; // panStartMs_..panLastMs_: when the camera was last seen to slide
     std::vector<Track> tracks_;
 };
 

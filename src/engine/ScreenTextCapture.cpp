@@ -416,6 +416,7 @@ struct ScreenTextCapture::State {
     std::unordered_map<uint64_t,std::array<float,4>> followBoxes; // under `mutex`: where each followed block is now (u0,v0,u1,v1)
     std::unordered_map<uint64_t,int64_t> followMovingLost;        // under `mutex`: blocks that were moving and are not found now -> ms missing
     std::unordered_set<uint64_t> followMoved;                      // under `mutex`: blocks that moved recently
+    bool followPanning=false;                                      // under `mutex`: the camera is turning
     std::unordered_map<uint64_t,int64_t> followLostAny;            // under `mutex`: any followed block that is not found now -> ms missing
     std::thread followWorker;
     // Engine thread only.
@@ -737,6 +738,7 @@ void ScreenTextCapture::State::runFollow(){
                 }
                 const D3D12_RANGE none{0,0};
                 slot.buffer->Unmap(0,&none);
+                follower.endFrame(slot.capturedMs);
             }
             slot.state.store(0,std::memory_order_release);
         }
@@ -745,9 +747,11 @@ void ScreenTextCapture::State::runFollow(){
         {
             std::lock_guard lock(mutex);
             followBoxes.clear();followMovingLost.clear();followMoved.clear();followLostAny.clear();
+            followPanning=false;
             const double fw=std::max(1,follower.frameWidth()),fh=std::max(1,follower.frameHeight());
             if(epoch.load()==generation)
                 for(const auto& p:placed){
+                    if(p.panning)followPanning=true;
                     if(p.lostForMs>0)followLostAny[p.id]=p.lostForMs;
                     if(p.recentlyMoving)followMoved.insert(p.id);
                     if(p.lostForMs>0&&p.recentlyMoving)followMovingLost[p.id]=p.lostForMs;
@@ -970,6 +974,7 @@ ScreenTextStatus ScreenTextCapture::status()const{
         block.id=b.id;block.text=b.text;block.u0=b.u0;block.v0=b.v0;block.u1=b.u1;block.v1=b.v1;
         block.lines=b.lines;block.lineH=b.lineH;block.missedReads=b.missedReads;
         block.recentlyMoving=s.followMoved.count(b.id)>0;
+        block.panning=s.followPanning;
         block.pictureChanged=s.publishedChanged.count(b.id)>0;
         if(const auto any=s.followLostAny.find(b.id);any!=s.followLostAny.end())block.followLostMs=any->second;
         if(const auto lost=s.followMovingLost.find(b.id);lost!=s.followMovingLost.end())block.movingLostMs=lost->second;

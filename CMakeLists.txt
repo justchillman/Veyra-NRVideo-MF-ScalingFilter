@@ -2380,6 +2380,13 @@ target_link_options(veyra_hdr_tuning_tests PRIVATE /STACK:33554432)
   target_compile_options(veyra_screen_text_follow_tests PRIVATE /utf-8)
   target_compile_definitions(veyra_screen_text_follow_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   target_link_libraries(veyra_screen_text_follow_tests PRIVATE veyra_engine d3d12 dxgi gdiplus)
+
+  # Overlay on source while the camera turns (scenery and bubbles slide together, the player stays): the boxes must stay on their text.
+  add_executable(veyra_screen_text_pan_tests tests/integration/ScreenTextPanTests.cpp)
+  target_compile_features(veyra_screen_text_pan_tests PRIVATE cxx_std_20)
+  target_compile_options(veyra_screen_text_pan_tests PRIVATE /utf-8)
+  target_compile_definitions(veyra_screen_text_pan_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_link_libraries(veyra_screen_text_pan_tests PRIVATE veyra_engine d3d12 dxgi gdiplus)
   add_executable(veyra_subtitle_overlay_tests tests/integration/SubtitleOverlayTests.cpp)
   target_compile_features(veyra_subtitle_overlay_tests PRIVATE cxx_std_20)
   target_compile_options(veyra_subtitle_overlay_tests PRIVATE /utf-8)

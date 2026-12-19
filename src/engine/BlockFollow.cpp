@@ -166,7 +166,11 @@ void Follower::seed(int64_t t0,const std::vector<Seed>& seeds,const std::vector<
         for(uint64_t id:keep)if(id==t.id)return false;
         return true;
     });
+    // A picture taken while the scenery slid is blurred: what the OCR made of it says little about where the text is, and a template cut from
+    // it would not match the sharp pictures that follow. The blocks already followed keep what they have.
+    const bool blurred=panStartMs_>0&&t0>=panStartMs_-100&&t0<=panLastMs_+250;
     for(const auto& s:seeds){
+        if(blurred&&find(s.id))continue;
         Track fresh;
         fresh.id=s.id;fresh.tmpl=s.tmpl;
         if(!prepare(fresh)){
@@ -200,7 +204,7 @@ void Follower::seed(int64_t t0,const std::vector<Seed>& seeds,const std::vector<
         fresh.x=double(s.tx);fresh.y=double(s.ty);fresh.tPos=t0;
         fresh.relX=s.box.x0-double(s.tx);fresh.relY=s.box.y0-double(s.ty);
         fresh.boxW=s.box.w();fresh.boxH=s.box.h();
-        fresh.acquire=true;fresh.lastGoodMs=t0;
+        fresh.acquire=true;fresh.lastGoodMs=t0;fresh.goodX=fresh.x;fresh.goodY=fresh.y;fresh.goodMs=t0;
         fresh.hist.push_back({t0,fresh.x,fresh.y});
         if(old)*old=std::move(fresh);
         else tracks_.push_back(std::move(fresh));
@@ -224,6 +228,8 @@ std::vector<Window> Follower::windows(int64_t now)const{
             const double widen=1.0+std::min(t.lost,6);
             mx=std::min(0.15*frameW_,(std::max(6.0*F,0.012*frameW_)+0.1*std::fabs(t.vx))*widen);
             my=std::min(0.08*frameH_,(std::max(4.0*F,0.008*frameH_)+0.1*std::fabs(t.vy))*widen);
+            // the camera is turning: the scenery may slide further between two pictures than a still block ever moves
+            if(now<panUntilMs_){mx=std::min(0.15*frameW_,mx+0.08*frameW_+0.06*std::fabs(groupVx_));my=std::min(0.08*frameH_,my+0.02*frameH_+0.06*std::fabs(groupVy_));}
         }
         const int x0=std::max(0,int(std::floor((px-mx)/F))*F),y0=std::max(0,int(std::floor((py-my)/F))*F);
         const int x1=std::min(maxX,int(std::ceil((px+tw+mx)/F))*F),y1=std::min(maxY,int(std::ceil((py+th+my)/F))*F);
@@ -252,9 +258,14 @@ bool Follower::feed(const Window& window,const Gray& pixels,int64_t at){
     const int step=(t->acquire&&int64_t(pixels.w-t->tmpl.w+1)*int64_t(pixels.h-t->tmpl.h+1)>3000)?2:1;
     const Match m=correlateImpl(*t,pixels,step);
     const double need=t->acquire?minAcquireScore:minScore;
-    if(!m.ok||m.score<need){if(t->lost==0)t->lostSinceMs=at;++t->lost;return false;}
+    const bool panning=at<panUntilMs_;
+    // while the camera turns the picture is blurred and a match is weaker, but the place is where the scenery took it
+    if(!m.ok||m.score<(panning&&!t->acquire?need*0.75:need)){if(t->lost==0)t->lostSinceMs=at;++t->lost;t->failedAt=at;return false;}
     const double nx=double(window.x)+m.fx*factor_,ny=double(window.y)+m.fy*factor_;
     const double dt=double(at-t->tPos)/1000.0;
+    if(t->goodMs>0){t->frameDx=nx-t->goodX;t->frameDy=ny-t->goodY;t->frameDt=double(at-t->goodMs)/1000.0;}
+    else t->frameDt=0;
+    t->goodX=nx;t->goodY=ny;t->goodMs=at;t->foundAt=at;
     // Speed: over the last ~200 ms (a game at 30 fps shows every picture twice: a single step is 0 or double)
     // and, right after a read, over the time since the picture the read took.
     const Hist* base=nullptr;
@@ -296,6 +307,57 @@ bool Follower::feed(const Window& window,const Gray& pixels,int64_t at){
     return true;
 }
 
+void Follower::endFrame(int64_t at){
+    const double dtFrame=lastEndMs_>0?std::clamp(double(at-lastEndMs_)/1000.0,0.001,0.1):0.016;
+    lastEndMs_=at;
+    std::vector<double> vx,vy;
+    for(const auto& t:tracks_){
+        if(t.foundAt!=at||t.frameDt<=0.002||t.frameDt>0.2)continue;
+        vx.push_back(t.frameDx/t.frameDt);vy.push_back(t.frameDy/t.frameDt);
+    }
+    auto median=[](std::vector<double> v){std::sort(v.begin(),v.end());return v[v.size()/2];};
+    bool fresh=false;
+    if(vx.size()>=2){
+        const double mx=median(vx),my=median(vy);
+        // blocks that slid together: how many are within a third (or 100 px/s) of the median
+        size_t agree=0;
+        for(size_t i=0;i<vx.size();++i)
+            if(std::hypot(vx[i]-mx,vy[i]-my)<=std::max(100.0,0.33*std::hypot(mx,my)))++agree;
+        if(agree>=2&&std::hypot(mx,my)>=panSpeedPx){
+            if(at>=panUntilMs_)panStartMs_=at; // a new slide, not the tail of the last
+            const double cap=8000.0,sp=std::hypot(mx,my);
+            groupVx_=sp>cap?mx*cap/sp:mx;groupVy_=sp>cap?my*cap/sp:my;panUntilMs_=at+panHoldMs;panLastMs_=at;fresh=true;
+        }
+    }
+    // Several blocks that were found a moment ago are all missing now, at once: the scenery slid so fast that the pictures are blurred and the
+    // blocks are further away than a window reaches. It is a camera turning (or a scene change): look further, and do not take them for gone.
+    if(!fresh){
+        size_t missing=0,wereThere=0;
+        for(const auto& t:tracks_){
+            if(t.goodMs<=0)continue;
+            if(t.failedAt==at&&at-t.goodMs<=250){++missing;}
+            if(at-t.goodMs<=250)++wereThere;
+        }
+        if(missing>=2&&missing*2>=wereThere){
+            if(at>=panUntilMs_)panStartMs_=at;
+            panUntilMs_=std::max(panUntilMs_,at+400);panLastMs_=at;
+        }
+    }
+    if(at>=panUntilMs_)return;
+    // the blocks not found in this picture go with the scenery: the speed it was found to slide at, kept (and fading) when none was found now
+    if(!fresh){groupVx_*=0.9;groupVy_*=0.9;}
+    for(auto& t:tracks_){
+        if(t.failedAt!=at)continue;
+        const double dt=std::min(0.1,double(at-std::max(t.tPos,t.pinnedAt))/1000.0);
+        if(dt<=0)continue;
+        t.x+=groupVx_*dt;t.y+=groupVy_*dt;
+        t.pinnedAt=at;t.tPos=at;
+        t.hist.push_back({at,t.x,t.y});
+        while(t.hist.size()>2&&at-t.hist.front().t>kHistoryMs)t.hist.pop_front();
+    }
+    (void)dtFrame;
+}
+
 std::vector<Follower::Placed> Follower::placed(int64_t nowMs){
     std::vector<Placed> out;
     for(auto& t:tracks_){
@@ -304,17 +366,26 @@ std::vector<Follower::Placed> Follower::placed(int64_t nowMs){
         const bool moving=speed>=moveThresholdPx&&t.lost==0;
         // the lead fades in with the speed (a block that slows down must not jump back by the whole lead)
         const double lead=t.lost==0?std::clamp((speed-moveThresholdPx*0.5)/moveThresholdPx,0.0,1.0):0.0;
-        bx+=t.vx*leadSeconds*lead;by+=t.vy*leadSeconds*lead;
+        // (never further than a block's own few pixels: the speed is an average of the last 200 ms, and a camera flick that stops in a tenth
+        // of a second would otherwise throw the box hundreds of pixels past its text)
+        double lx=t.vx*leadSeconds*lead,ly=t.vy*leadSeconds*lead;
+        const double leadLen=std::hypot(lx,ly);
+        if(leadLen>maxLeadPx){lx*=maxLeadPx/leadLen;ly*=maxLeadPx/leadLen;}
+        bx+=lx;by+=ly;
         if(!t.pubValid||std::fabs(bx-t.pubX)>=1.0||std::fabs(by-t.pubY)>=1.0){t.pubX=bx;t.pubY=by;t.pubValid=true;}
         Placed p;
         p.id=t.id;
         p.box={t.pubX,t.pubY,t.pubX+t.boxW,t.pubY+t.boxH};
         p.moving=moving;
+        const bool pinned=t.pinnedAt>0&&nowMs-t.pinnedAt<=400&&nowMs<panUntilMs_+400;
         // two pictures in a row without it (one noisy picture does not take a translation down)
-        p.lostForMs=t.lost>=2?std::max<int64_t>(1,nowMs-t.lostSinceMs):0;
+        // carried along with the scenery while the camera turns: not missing, whatever the template says
+        p.lostForMs=(t.lost>=2&&!pinned)?std::max<int64_t>(1,nowMs-t.lostSinceMs):0;
         p.recentlyMoving=t.lastMovingMs>0&&nowMs-t.lastMovingMs<=recentlyMovingMs;
         // not found for a while, or no picture has reached it for a while (its window is off the picture, the copies stopped)
-        p.lost=t.lost>=kLostFrames||nowMs-t.lastGoodMs>kStaleMs;
+        p.pinned=pinned;
+        p.panning=nowMs<panUntilMs_;
+        p.lost=(t.lost>=kLostFrames||nowMs-t.lastGoodMs>kStaleMs)&&!pinned;
         out.push_back(p);
     }
     return out;

@@ -250,6 +250,45 @@ void movingThenMissing(){
     check(g.placed(u)[0].lostForMs==0,"found again: not missing");
 }
 
+// Two bubbles slide together at 2600 px/s (the camera turns under a player standing still): the pictures are blurred and the templates
+// are not matched. The blocks are carried along with the scenery and keep their place; and they are not missing.
+void cameraFlick(){
+    Follower f;f.setFrame(W,H);
+    Scene a;a.bx=500;a.by=300;
+    Scene b;b.bx=1100;b.by=380;
+    auto both=[&](double dx){
+        Scene sa=a,sb=b;sa.bx-=dx;sb.bx-=dx;
+        return std::pair<Scene,Scene>{sa,sb};
+    };
+    // the scene is drawn with two bubbles: a Scene holds one, so feed each block its own picture
+    f.seed(0,{seedFor(1,a,f.factor()),seedFor(2,b,f.factor())},{});
+    int64_t t=16;
+    for(int i=0;i<30;++i,t+=16){
+        for(const auto& w:f.windows(t)){
+            const Scene& s=w.id==1?a:b;
+            f.feed(w,cut(s,w.x,w.y,w.w,w.h,f.factor()),t);
+        }
+        f.endFrame(t);
+    }
+    check(f.placed(t)[0].lostForMs==0&&!f.placed(t)[0].panning,"standing blocks: found, the camera is not turning");
+    // the flick: 6 pictures that slide 44 px each (2600 px/s); the pictures cannot be matched (a blurred smear)
+    double slid=0;
+    Scene smear=a;smear.bubble=false;
+    for(int i=0;i<6;++i,t+=16){
+        slid+=44;
+        const bool seen=i<2; // the first two pictures are still sharp enough: the blocks are found, sliding
+        for(const auto& w:f.windows(t)){
+            Scene sa=w.id==1?a:b;sa.bx-=slid;
+            f.feed(w,cut(seen?sa:smear,w.x,w.y,w.w,w.h,f.factor()),t);
+        }
+        f.endFrame(t);
+    }
+    const auto p=f.placed(t);
+    check(p.size()==2&&p[0].panning,"two blocks that slid together: the camera is turning");
+    check(!p[0].lost&&p[0].lostForMs==0&&!p[1].lost&&p[1].lostForMs==0,"and the blocks that cannot be matched are carried along, not missing");
+    check(p[0].box.x0<a.bx-60&&p[1].box.x0<b.bx-60,"they moved with the scenery");
+}
+
 void limitsAndReset(){
     Follower f;f.setFrame(W,H);
     Scene s;s.bx=800;s.by=500;
@@ -278,6 +317,7 @@ int main(){
     readsMovingBlockKeepsFollowing();
     lostAndGone();
     movingThenMissing();
+    cameraFlick();
     limitsAndReset();
     std::printf("%s\n",failures?"FAILED":"OK");
     return failures?1:0;
