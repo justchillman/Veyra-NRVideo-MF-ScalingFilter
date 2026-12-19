@@ -57473,6 +57473,34 @@
    "tr": "Kaynak metin hareket ettiğinde (koşan bir karakterin üstündeki konuşma balonu), çeviri bir sonraki okumayı beklemeden kareden kareye onu izler. Biraz CPU tasarrufu için kapatın."
   },
   {
+   "zh": "按原文明暗自动选黑/白字",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "按原文明暗自動選黑/白字",
+   "en": "Black or white text by the source's brightness",
+   "ja": "原文の明暗で黒／白の文字を自動選択",
+   "ko": "원문 밝기에 따라 검정/흰색 글자 자동 선택",
+   "es": "Texto negro o blanco según el brillo del original",
+   "fr": "Texte noir ou blanc selon la luminosité de la source",
+   "de": "Schwarzer oder weißer Text nach Helligkeit des Originals",
+   "pt-BR": "Texto preto ou branco conforme o brilho do original",
+   "ru": "Чёрный или белый текст по яркости оригинала",
+   "tr": "Kaynağın parlaklığına göre siyah veya beyaz metin"
+  },
+  {
+   "zh": "原文文字偏亮时译文用白色，偏暗时用黑色（只用黑白，其他颜色更难读）；判断不出时用上面设置的文字颜色。配合“描边颜色：自动”效果最好。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "原文文字偏亮時譯文用白色，偏暗時用黑色（只用黑白，其他顏色更難讀）；判斷不出時用上面設定的文字顏色。配合「描邊顏色：自動」效果最好。",
+   "en": "Light source text gives white translation text, dark source text gives black (only black and white: other colours are harder to read). When it cannot be told, the text colour set above is used. Works best with Outline colour: Auto.",
+   "ja": "原文が明るければ白、暗ければ黒の翻訳文字にします（他の色は読みにくいため白黒のみ）。判定できない場合は上で設定した文字色を使います。「縁取りの色：自動」との併用がおすすめです。",
+   "ko": "원문이 밝으면 흰색, 어두우면 검은색 번역 글자를 사용합니다(다른 색은 읽기 어려워 흑백만). 판단할 수 없으면 위에서 설정한 글자 색을 사용합니다. '외곽선 색: 자동'과 함께 쓰면 가장 좋습니다.",
+   "es": "Un original claro da texto blanco y uno oscuro, texto negro (solo blanco y negro: otros colores son más difíciles de leer). Si no se puede determinar, se usa el color de texto de arriba. Funciona mejor con Color del contorno: Automático.",
+   "fr": "Un texte source clair donne une traduction blanche, un texte sombre une traduction noire (noir et blanc seulement : les autres couleurs se lisent mal). Si c'est indéterminé, la couleur choisie plus haut est utilisée. Fonctionne mieux avec Couleur du contour : Auto.",
+   "de": "Heller Originaltext ergibt weiße, dunkler schwarze Übersetzung (nur Schwarz und Weiß: andere Farben sind schwerer lesbar). Lässt es sich nicht bestimmen, gilt die oben eingestellte Textfarbe. Am besten mit Konturfarbe: Automatisch.",
+   "pt-BR": "Original claro dá tradução branca e escuro dá preta (só preto e branco: outras cores são mais difíceis de ler). Se não der para saber, vale a cor de texto definida acima. Funciona melhor com Cor do contorno: Automático.",
+   "ru": "Светлый исходный текст даёт белый перевод, тёмный — чёрный (только чёрный и белый: другие цвета хуже читаются). Если определить нельзя, используется цвет текста, заданный выше. Лучше всего вместе с «Цвет контура: Авто».",
+   "tr": "Açık kaynak metin beyaz, koyu kaynak metin siyah çeviri verir (yalnızca siyah ve beyaz: diğer renkler zor okunur). Belirlenemezse yukarıda ayarlanan metin rengi kullanılır. En iyi sonucu Dış çizgi rengi: Otomatik ile verir."
+  },
+  {
    "zh": "自动（与文字反差）",
    "src": "qml/LiveTranslationDialog.qml",
    "zh-TW": "自動（與文字反差）",
@@ -57513,34 +57541,6 @@
    "pt-BR": "Automático: texto claro (como branco) recebe borda preta e texto escuro, borda branca.",
    "ru": "Авто: светлый текст (например, белый) получает чёрную обводку, тёмный — белую.",
    "tr": "Otomatik: açık renkli metin (ör. beyaz) siyah, koyu metin beyaz kenar alır."
-  },
-  {
-   "zh": "译文使用原文颜色",
-   "src": "qml/LiveTranslationDialog.qml",
-   "zh-TW": "譯文使用原文顏色",
-   "en": "Use the source text's colour",
-   "ja": "原文の色を使う",
-   "ko": "원문 글자 색 사용",
-   "es": "Usar el color del texto original",
-   "fr": "Utiliser la couleur du texte source",
-   "de": "Farbe des Originaltexts verwenden",
-   "pt-BR": "Usar a cor do texto original",
-   "ru": "Использовать цвет исходного текста",
-   "tr": "Kaynak metnin rengini kullan"
-  },
-  {
-   "zh": "从画面估计每段原文的文字颜色，译文用同样的颜色显示；估计不出时用上面设置的文字颜色。",
-   "src": "qml/LiveTranslationDialog.qml",
-   "zh-TW": "從畫面估計每段原文的文字顏色，譯文用同樣的顏色顯示；估計不出時用上面設定的文字顏色。",
-   "en": "The colour of each source text is estimated from the picture and the translation is shown in it; when it cannot be told, the text colour set above is used.",
-   "ja": "画面から各原文の文字色を推定して翻訳に使います。推定できない場合は上で設定した文字色を使います。",
-   "ko": "화면에서 각 원문의 글자 색을 추정해 번역에 사용합니다. 추정할 수 없으면 위에서 설정한 글자 색을 사용합니다.",
-   "es": "El color de cada texto original se estima de la imagen y la traducción se muestra con él; si no se puede determinar, se usa el color de texto de arriba.",
-   "fr": "La couleur de chaque texte source est estimée à partir de l'image et la traduction l'utilise ; si elle ne peut pas être déterminée, la couleur choisie plus haut est utilisée.",
-   "de": "Die Farbe jedes Originaltexts wird aus dem Bild geschätzt und für die Übersetzung verwendet; lässt sie sich nicht bestimmen, gilt die oben eingestellte Textfarbe.",
-   "pt-BR": "A cor de cada texto original é estimada pela imagem e a tradução a usa; se não der para saber, vale a cor de texto definida acima.",
-   "ru": "Цвет каждого исходного текста оценивается по картинке и применяется к переводу; если определить его не удаётся, используется цвет текста, заданный выше.",
-   "tr": "Her kaynak metnin rengi görüntüden tahmin edilir ve çeviri bu renkle gösterilir; belirlenemezse yukarıda ayarlanan metin rengi kullanılır."
   },
   {
    "zh": "文字描边（黑边）",

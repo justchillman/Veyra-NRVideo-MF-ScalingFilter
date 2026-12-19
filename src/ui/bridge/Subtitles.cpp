@@ -8,6 +8,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include "veyra/ui/VideoOverlayLayout.h"
+#include "veyra/ui/LiveOverlayLayout.h"
 #include <QDesktopServices>
 #include <QUrl>
 
@@ -465,7 +466,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
     const auto liveColor = QColor::fromString(i.prefString("liveSubtitleColor"));
     const uint32_t liveRgb = liveColor.isValid() ? liveColor.rgb() & 0x00ffffffu : 0x00ffffffu;
     const int liveShadow = i.prefInt("liveSubtitleShadow", -1);
-    // Overlay on source: the translation can use the colour its source letters have; the border can be black, white or whichever of the two
+    // Overlay on source: the translation can be black or white by the brightness of its source letters (liveSubtitleSourceColor); the border can be black, white or whichever of the two
     // contrasts with the letters (dark letters get a white border, light letters a black one).
     const bool liveSourceColor = i.prefBool("liveSubtitleSourceColor", false);
     const int liveOutlineColor = std::clamp(i.prefInt("liveSubtitleOutlineColor", 0), 0, 2);
@@ -491,7 +492,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
             line.text = c.translated.toStdWString();
             line.liveCaption = true;
             line.style.alignment = 2;
-            const uint32_t fill = liveSourceColor && c.hasColor ? (c.rgb & 0x00ffffffu) : liveRgb;
+            const uint32_t fill = liveSourceColor ? sourceLetterRgb(c.hasColor, c.rgb, liveRgb) : liveRgb; // black or white only
             line.style.primary = (0xffu << 24) | fill;
             line.scaleOverride = liveScale;
             if (liveShadow >= 0) line.shadowOffset = std::min(liveShadow, 8);

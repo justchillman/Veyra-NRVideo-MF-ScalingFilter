@@ -18,6 +18,12 @@ static bool nearRect(const ui::OverlayRect& r, float x, float y, float w, float 
 }
 
 int main() {
+    // black or white letters from the source text's colour
+    check(ui::sourceLetterRgb(true, 0xF2F2F0, 0x123456) == 0xFFFFFFu && ui::sourceLetterRgb(true, 0xD4DAD7, 0x123456) == 0xFFFFFFu, "light source letters: white translation");
+    check(ui::sourceLetterRgb(true, 0x2D2417, 0x123456) == 0x000000u && ui::sourceLetterRgb(true, 0x000000, 0x123456) == 0x000000u, "dark source letters: black translation");
+    check(ui::sourceLetterRgb(true, 0xFFD030, 0) == 0xFFFFFFu && ui::sourceLetterRgb(true, 0x2040C0, 0xFFFFFF) == 0x000000u, "any other colour is only judged light or dark");
+    check(ui::sourceLetterRgb(false, 0xFFFFFF, 0x123456) == 0x123456u, "an unknown source colour keeps the chosen colour");
+
     const ui::OverlayUv box{.25f, .5f, .75f, .6f}; // a block in the middle band of the picture
     engine::PreviewView view;
 

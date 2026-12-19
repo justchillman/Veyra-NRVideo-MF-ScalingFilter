@@ -701,9 +701,9 @@ DialogLayer {
         VRow {
             objectName: "live-overlay-source-color-row"
             visible: root.overlayChosen
-            label: qsTr("译文使用原文颜色")
+            label: qsTr("按原文明暗自动选黑/白字")
             hintBelow: true
-            hint: qsTr("从画面估计每段原文的文字颜色，译文用同样的颜色显示；估计不出时用上面设置的文字颜色。")
+            hint: qsTr("原文文字偏亮时译文用白色，偏暗时用黑色（只用黑白，其他颜色更难读）；判断不出时用上面设置的文字颜色。配合“描边颜色：自动”效果最好。")
             VSwitch {
                 objectName: "live-overlay-source-color"
                 checked: veyra.preferences.liveSubtitleSourceColor ?? false

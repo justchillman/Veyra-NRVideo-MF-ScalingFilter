@@ -106,4 +106,12 @@ inline std::vector<OverlayRect> overlaySeparate(std::vector<OverlayRect> rects, 
     return rects;
 }
 
+// The translation's letters in black or white only, whichever the source text is not: light source letters (brightness >= 128 of 255) give
+// white, dark ones black. Other colours make a translation hard to read. `fallback` (0xRRGGBB) when the source colour is not known.
+inline uint32_t sourceLetterRgb(bool hasColor, uint32_t sourceRgb, uint32_t fallback) {
+    if (!hasColor) return fallback;
+    const uint32_t brightness = (((sourceRgb >> 16) & 0xFFu) * 2126u + ((sourceRgb >> 8) & 0xFFu) * 7152u + (sourceRgb & 0xFFu) * 722u) / 10000u;
+    return brightness >= 128u ? 0xFFFFFFu : 0x000000u;
+}
+
 } // namespace veyra::ui
