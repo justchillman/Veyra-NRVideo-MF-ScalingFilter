@@ -270,12 +270,12 @@ std::vector<Word> dropTallWords(std::vector<Word> words){
     return words;
 }
 
-bool similar(const std::wstring& a0,const std::wstring& b0){
+bool similarAtLeast(const std::wstring& a0,const std::wstring& b0,double threshold){
     if(a0.empty()||b0.empty())return false;
     const auto a=lowered(a0),b=lowered(b0);
     const size_t la=a.size(),lb=b.size(),longest=std::max(la,lb);
     // the edit distance is at least the difference in length: too different without working it out
-    if((la>lb?la-lb:lb-la)*20>=longest*3)return false;
+    if(double(la>lb?la-lb:lb-la)>=double(longest)*(1.0-threshold))return false;
     std::vector<size_t> prev(lb+1),cur(lb+1);
     std::iota(prev.begin(),prev.end(),size_t(0));
     for(size_t i=1;i<=la;++i){
@@ -286,7 +286,21 @@ bool similar(const std::wstring& a0,const std::wstring& b0){
         }
         std::swap(prev,cur);
     }
-    return 1.0-double(prev[lb])/double(longest)>0.85;
+    return 1.0-double(prev[lb])/double(longest)>threshold;
+}
+
+bool similar(const std::wstring& a0,const std::wstring& b0){return similarAtLeast(a0,b0,0.85);}
+
+// How clean a reading of English text looks: ordinary words score, odd letters and punctuation inside words cost.
+int textScore(const std::wstring& text){
+    int score=0;
+    for(size_t i=0;i<text.size();++i){
+        const wchar_t c=text[i];
+        if(asciiAlpha(c))++score;
+        else if(c>=128&&isLetter(c))score-=4;
+        else if(contains(L".,;:'",c)&&i>0&&i+1<text.size()&&asciiAlnum(text[i-1])&&asciiAlnum(text[i+1]))score-=3;
+    }
+    return score;
 }
 
 bool agree(const std::wstring& a,const std::wstring& b){
@@ -557,5 +571,244 @@ bool LineTracker::feed(const std::wstring& text,bool sure,int64_t now){
 }
 
 void LineTracker::reset(){candidate_.clear();current_.clear();candidateSince_=lastSeen_=-1;}
+
+
+// ---- Text blocks ----
+namespace {
+struct LineBox {
+    std::vector<size_t> words; // indices into the input, left to right
+    double x0=0,y0=0,x1=0,y1=0,h=0;
+    size_t tokens=0; // words on the line
+};
+double clamp01(double v){return v<0?0:v>1?1:v;}
+} // namespace
+
+float blockIou(const Block& a,const Block& b){
+    const float ix=std::min(a.u1,b.u1)-std::max(a.u0,b.u0),iy=std::min(a.v1,b.v1)-std::max(a.v0,b.v0);
+    if(ix<=0||iy<=0)return 0;
+    const float inter=ix*iy;
+    const float uni=(a.u1-a.u0)*(a.v1-a.v0)+(b.u1-b.u0)*(b.v1-b.v0)-inter;
+    return uni>0?inter/uni:0;
+}
+
+double blockPriority(const Block& block){
+    const double area=std::max(0.0,double(block.u1-block.u0))*std::max(0.0,double(block.v1-block.v0));
+    const double cu=(double(block.u0)+block.u1)/2-0.5,cv=(double(block.v0)+block.v1)/2-0.5;
+    return area*(1.5-std::min(1.0,std::sqrt(cu*cu+cv*cv)));
+}
+
+std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& map,bool english,size_t maxBlocks){
+    if(words.empty()||!(map.frameW>0)||!(map.frameH>0)||!(map.scale>0)||!maxBlocks)return {};
+    std::map<uint32_t,std::vector<size_t>> byLine;
+    for(size_t i=0;i<words.size();++i){
+        const auto t=trimSpace(words[i].text);
+        if(t.empty()||words[i].rect.h==0)continue;
+        // a button icon read as a letter ("A", "Y"), a bullet or a compass mark is not text: it would stretch the block
+        if(english&&t.size()==1&&t!=L"I"&&t!=L"a"&&!asciiDigit(t[0]))continue;
+        byLine[words[i].line].push_back(i);
+    }
+    // lines; a wide gap inside an OCR line is two columns, not one line
+    std::vector<LineBox> lines;
+    for(auto& [number,members]:byLine){
+        std::stable_sort(members.begin(),members.end(),[&](size_t a,size_t b){return words[a].rect.x<words[b].rect.x;});
+        std::vector<uint32_t> hs;
+        for(size_t i:members)hs.push_back(words[i].rect.h);
+        const double gap=std::max(2.5*double(median(hs)),12.0);
+        LineBox cur;
+        auto flush=[&]{
+            if(cur.words.empty())return;
+            std::vector<uint32_t> h2;
+            for(size_t i:cur.words)h2.push_back(words[i].rect.h);
+            cur.h=median(h2);
+            // the line's top and bottom are the middle of its words' tops and bottoms: one tall misread word (a letter
+            // read as a lamp or a sign) must not stretch the line into the next one
+            std::vector<uint32_t> tops,bottoms;
+            for(size_t i:cur.words){tops.push_back(words[i].rect.y);bottoms.push_back(words[i].rect.y+words[i].rect.h);}
+            cur.y0=median(tops);cur.y1=median(bottoms);
+            for(size_t i:cur.words)cur.tokens+=std::max<size_t>(1,splitWhitespace(words[i].text).size());
+            lines.push_back(std::move(cur));
+            cur=LineBox{};
+        };
+        for(size_t i:members){
+            const auto& r=words[i].rect;
+            const double x0=r.x,x1=double(r.x)+r.w,y0=r.y,y1=double(r.y)+r.h;
+            if(!cur.words.empty()&&x0>cur.x1+gap)flush();
+            if(cur.words.empty()){cur.x0=x0;cur.x1=x1;cur.y0=y0;cur.y1=y1;}
+            else{cur.x0=std::min(cur.x0,x0);cur.x1=std::max(cur.x1,x1);cur.y0=std::min(cur.y0,y0);cur.y1=std::max(cur.y1,y1);}
+            cur.words.push_back(i);
+        }
+        flush();
+    }
+    if(lines.empty())return {};
+    std::stable_sort(lines.begin(),lines.end(),[](const LineBox& a,const LineBox& b){return a.y0<b.y0;});
+    // union-find over lines stacked closely, alike in height and overlapping horizontally
+    std::vector<size_t> parent(lines.size());
+    std::iota(parent.begin(),parent.end(),size_t(0));
+    auto root=[&](size_t i){while(parent[i]!=i){parent[i]=parent[parent[i]];i=parent[i];}return i;};
+    for(size_t i=0;i<lines.size();++i)for(size_t j=i+1;j<lines.size();++j){
+        const auto& a=lines[i];const auto& b=lines[j];
+        const double smaller=std::min(a.h,b.h),larger=std::max(a.h,b.h);
+        if(larger>smaller*1.8)continue;
+        const double gapY=b.y0-a.y1;
+        if(gapY>1.3*smaller||gapY<-0.8*smaller)continue;
+        // A paragraph's lines are sentences; a list (a menu's labels, a stats table) is short entries one under the other.
+        const size_t fewer=std::min(a.tokens,b.tokens),more=std::max(a.tokens,b.tokens);
+        if(!((fewer>=2&&more>=3)||more>=6))continue;
+        const double overlap=std::min(a.x1,b.x1)-std::max(a.x0,b.x0);
+        if(overlap<0.25*std::min(a.x1-a.x0,b.x1-b.x0))continue;
+        parent[root(j)]=root(i);
+    }
+    std::map<size_t,std::vector<size_t>> groups;
+    for(size_t i=0;i<lines.size();++i)groups[root(i)].push_back(i);
+    std::vector<Block> out;
+    for(const auto& [id,members]:groups){
+        (void)id;
+        std::vector<Word> ordered; // top to bottom, left to right
+        double x0=1e18,y0=1e18,x1=-1e18,y1=-1e18;
+        for(size_t li:members){
+            for(size_t wi:lines[li].words){
+                ordered.push_back(words[wi]);
+                const auto& r=words[wi].rect;
+                x0=std::min(x0,double(r.x));
+                x1=std::max(x1,double(r.x)+r.w);
+            }
+            y0=std::min(y0,lines[li].y0);y1=std::max(y1,lines[li].y1);
+        }
+        if(english){
+            // Small outlined text is read with stray marks ("Playöac", "F.layoac"): a model told to translate that makes
+            // something up ("Hello, customer"). Words with a foreign letter in them are left out; what remains must still be a text.
+            std::erase_if(ordered,[](const Word& w){
+                return std::any_of(w.text.begin(),w.text.end(),[](wchar_t c){return c>=128&&isLetter(c);});
+            });
+            if(ordered.empty())continue;
+        }
+        auto text=clean(ordered,english);
+        if(text.empty()||(english&&!looksLikeWords(text)))continue;
+        const size_t letters=size_t(std::count_if(text.begin(),text.end(),isLetter));
+        const size_t tokens=splitWhitespace(text).size();
+        if(english&&tokens<2&&letters<6)continue; // a lone short word: a HUD label, not a sentence
+        Block block;
+        block.text=std::move(text);
+        block.u0=float(clamp01((map.cropX+x0*map.scale)/map.frameW));
+        block.v0=float(clamp01((map.cropY+y0*map.scale)/map.frameH));
+        block.u1=float(clamp01((map.cropX+x1*map.scale)/map.frameW));
+        block.v1=float(clamp01((map.cropY+y1*map.scale)/map.frameH));
+        if(!(block.u1>block.u0)||!(block.v1>block.v0))continue;
+        block.lines=uint32_t(members.size());
+        block.words=uint32_t(ordered.size());
+        {
+            std::vector<uint32_t> hs;
+            for(const auto& w:ordered)hs.push_back(w.rect.h);
+            block.lineH=float(clamp01(double(median(hs))*map.scale/map.frameH));
+        }
+        out.push_back(std::move(block));
+    }
+    std::stable_sort(out.begin(),out.end(),[](const Block& a,const Block& b){return blockPriority(a)>blockPriority(b);});
+    if(out.size()>maxBlocks)out.resize(maxBlocks);
+    return out;
+}
+
+bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,const StillThere& stillThere){
+    bool changed=false;
+    struct Pair{float score;size_t block,entry;};
+    std::vector<Pair> pairs;
+    for(size_t b=0;b<blocks.size();++b)for(size_t e=0;e<entries_.size();++e){
+        const auto& entry=entries_[e];
+        Block box;
+        box.u0=entry.block.u0;box.v0=entry.block.v0;box.u1=entry.block.u1;box.v1=entry.block.v1;
+        const float iou=blockIou(blocks[b],box);
+        const bool alike=similarAtLeast(blocks[b].text,entry.candidate,0.6)||similarAtLeast(blocks[b].text,entry.block.text,0.6);
+        if(iou>=0.3f||alike)pairs.push_back({iou+(alike?1.0f:0.0f),b,e});
+    }
+    std::stable_sort(pairs.begin(),pairs.end(),[](const Pair& a,const Pair& b){return a.score>b.score;});
+    std::vector<bool> blockTaken(blocks.size(),false),entryTaken(entries_.size(),false);
+    for(const auto& p:pairs){
+        if(blockTaken[p.block]||entryTaken[p.entry])continue;
+        blockTaken[p.block]=entryTaken[p.entry]=true;
+        const auto& b=blocks[p.block];
+        auto& e=entries_[p.entry];
+        // OCR boxes jitter from read to read (a word more or less at an end, a misread letter taller than the rest).
+        // A small change is taken only when two reads in a row agree on it; a big move (scrolling, a new page) at once.
+        const float tolV=std::max(0.006f,0.8f*b.lineH),tolU=std::max(0.008f,0.5625f*b.lineH); // across: about one line height (the frame is wider than it is tall)
+        auto differs=[&](const Block& x,float u0,float v0,float u1,float v1,float fu,float fv){
+            return std::fabs(x.u0-u0)>tolU*fu||std::fabs(x.u1-u1)>tolU*fu||std::fabs(x.v0-v0)>tolV*fv||std::fabs(x.v1-v1)>tolV*fv;
+        };
+        const auto& kb=e.block;
+        if(kb.u1<=kb.u0||differs(b,kb.u0,kb.v0,kb.u1,kb.v1,2.5f,2.5f)){
+            e.block.u0=b.u0;e.block.v0=b.v0;e.block.u1=b.u1;e.block.v1=b.v1;e.pending=false;
+        }else if(differs(b,kb.u0,kb.v0,kb.u1,kb.v1,1.0f,1.0f)){
+            if(e.pending&&!differs(b,e.pu0,e.pv0,e.pu1,e.pv1,1.5f,1.5f)){
+                e.block.u0=b.u0;e.block.v0=b.v0;e.block.u1=b.u1;e.block.v1=b.v1;e.pending=false;
+            }else{e.pending=true;e.pu0=b.u0;e.pv0=b.v0;e.pu1=b.u1;e.pv1=b.v1;}
+        }else e.pending=false;
+        // the line height is the median word height of a read and moves by a pixel or two between reads: it only changes
+        // with a real change (the font size follows it)
+        if(e.block.lineH<=0||std::fabs(b.lineH-e.block.lineH)>0.15f*e.block.lineH)e.block.lineH=b.lineH;
+        e.block.lines=b.lines;
+        e.block.missedReads=0;e.block.lastSeenMs=now;
+        // The OCR reads small outlined text a little differently every time ("Switch to Auto Playback" / "Switöt AL to Playöac"):
+        // reads this alike are one text, and the cleanest of them is kept until it settles.
+        bool isNew=false;
+        if(!similarAtLeast(b.text,e.candidate,0.65)){e.candidate=b.text;e.candidateSince=now;isNew=true;}
+        else if(b.text.size()>e.candidate.size()+e.candidate.size()/7+1){
+            // the text grew (a dialogue typed out letter by letter, a read that caught the end of the line): wait for it to settle again
+            e.candidate=b.text;e.candidateSince=now;isNew=true;
+        }
+        else if(!e.settled&&textScore(b.text)>textScore(e.candidate))e.candidate=b.text;
+        const int64_t wait=sure?stableMs:stableMs*3;
+        if(!isNew&&e.candidateSince>=0&&now-e.candidateSince>=wait&&(!e.settled||!similarAtLeast(e.candidate,e.block.text,0.6)||e.candidate.size()>e.block.text.size()+e.block.text.size()/7+1)){
+            const bool first=!e.settled;
+            e.block.text=e.candidate;
+            // the box of the new text is the box it is read with (a box taken while the text was still being typed is too short)
+            e.block.u0=b.u0;e.block.v0=b.v0;e.block.u1=b.u1;e.block.v1=b.v1;e.pending=false;
+            if(first){e.settled=true;e.order=++orderCounter_;}
+            changed=true;
+        }
+    }
+    for(size_t e=0;e<entries_.size();++e){
+        if(entryTaken[e])continue;
+        if(stillThere&&entries_[e].settled&&stillThere(entries_[e].block)){
+            entries_[e].block.missedReads=0;entries_[e].block.lastSeenMs=now;
+            continue;
+        }
+        ++entries_[e].block.missedReads;
+    }
+    std::erase_if(entries_,[&](const Entry& e){
+        const int64_t unseen=now-e.block.lastSeenMs;
+        if(e.block.missedReads==0)return false;
+        if(e.settled){if(unseen>retainMs){changed=true;return true;}return false;}
+        return unseen>dropUnsettledMs;
+    });
+    for(size_t b=0;b<blocks.size();++b){
+        if(blockTaken[b])continue;
+        if(entries_.size()>=maxBlocks){
+            // A scene change: blocks that left the picture give their place to the ones that came, the longest gone first.
+            auto gone=entries_.end();
+            for(auto it=entries_.begin();it!=entries_.end();++it)
+                if(it->block.missedReads>0&&(gone==entries_.end()||it->block.lastSeenMs<gone->block.lastSeenMs))gone=it;
+            if(gone==entries_.end())continue;
+            if(gone->settled)changed=true;
+            entries_.erase(gone);
+        }
+        Entry e;
+        e.block.id=nextId_++;
+        e.block.u0=blocks[b].u0;e.block.v0=blocks[b].v0;e.block.u1=blocks[b].u1;e.block.v1=blocks[b].v1;
+        e.block.lines=blocks[b].lines;e.block.lineH=blocks[b].lineH;e.block.lastSeenMs=now;
+        e.candidate=blocks[b].text;e.candidateSince=now;
+        entries_.push_back(std::move(e));
+    }
+    return changed;
+}
+
+std::vector<TrackedBlock> BlockTracker::shown()const{
+    std::vector<const Entry*> settled;
+    for(const auto& e:entries_)if(e.settled)settled.push_back(&e);
+    std::stable_sort(settled.begin(),settled.end(),[](const Entry* a,const Entry* b){return a->order<b->order;});
+    std::vector<TrackedBlock> out;
+    for(const auto* e:settled)out.push_back(e->block);
+    return out;
+}
+
+void BlockTracker::reset(){entries_.clear();orderCounter_=0;}
 
 } // namespace veyra::engine::screentext

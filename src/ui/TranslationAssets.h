@@ -103,7 +103,18 @@ public:
     explicit TranslationAssets(const QString& dataDirectory);
     QString runtimePath() const;
     QString modelPath() const;
+    // Models the user put in the folder themselves (any *.gguf but the audited default): file names, sorted.
+    // They are not hash-checked (the user may replace files as they like); only the runtime and the default are audited.
+    QString modelDirectory() const;
+    QStringList userModels() const;
+    QString modelPath(const QString& userFile) const;
+    static bool validUserModelName(const QString& file);
+    static bool validUserModelFile(const QString& path);
     bool verifyRuntime() const;
+    // the llama-server runtime alone (the Vulkan one, or the older CPU one); answered from what refreshInstalled() found
+    // (and from the downloads, which are verified when they finish), never from the disk: the UI asks every tick
+    bool runtimeInstalled() const { return downloads.installed() || vulkanRuntime_ || cpuRuntime_; }
+    bool vulkanRuntimeInstalled() const { return downloads.installed() || vulkanRuntime_; }
     void refreshInstalled();
     bool installed() const { return vulkanInstalled() || cpuInstalled_; }
     bool vulkanInstalled() const { return downloads.installed(); }
@@ -111,6 +122,6 @@ public:
     ModelAssets downloads;
 private:
     const QString root_;
-    bool cpuInstalled_ = false;
+    bool cpuInstalled_ = false, vulkanRuntime_ = false, cpuRuntime_ = false;
 };
 }

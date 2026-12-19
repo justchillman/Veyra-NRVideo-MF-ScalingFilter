@@ -400,8 +400,11 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
         {"gameSubPoliceDisplayMode", {0, 1}},
         {"gameSubPolicePosition", {0, 1}},
         {"gameSubLyricsSize", {0, 2}}, {"gameSubLyricsEnabled", {0, 1}}, {"gameSubLyricsPosition", {0, 3}},
-        {"liveSubtitlePosition", {0, 1}}, {"liveSubtitleX", {0, 100}}, {"liveSubtitleY", {0, 100}},
+        {"liveSubtitlePosition", {0, 2}}, {"liveSubtitleX", {0, 100}}, {"liveSubtitleY", {0, 100}},
         {"liveSubtitleSize", {0, 56}}, {"liveSubtitleShadow", {-1, 8}}, {"liveSubtitleLines", {0, 3}},
+        // Live translation, "Overlay on source" (liveSubtitlePosition 2): background 0 text only / 1 blur / 2 black box / 3 smudge,
+        // its opacity (percent), and the text size: 0 the Font size above, 1 follows the source text.
+        {"liveOverlayBackground", {0, 3}}, {"liveOverlayBackgroundOpacity", {0, 100}}, {"liveOverlayFontMode", {0, 1}}, {"liveOverlayMaxBlocks", {0, 32}}, {"liveOverlayBlurStrength", {10, 100}},
         // 列表模式 parameter panel width (ProPage splitter); QML clamps it to the window.
         {"listInspectorWidth", {376, 4000}},
         {"controllerPanelWidth", {380, 520}},
@@ -442,6 +445,7 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
         const auto [low, high] = ranges.value(key);
         if (!ok || n < low || n > high) return false;
         if (key == QLatin1String("liveSubtitleSize") && n != 0 && n < 16) return false;
+        if (key == QLatin1String("liveOverlayMaxBlocks") && n != 0 && n != 6 && n != 16 && n != 32) return false; // 0 = no limit
         stored = n;
     } else if (flags.contains(key)) {
         stored = value.toBool();
@@ -473,6 +477,11 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
         const QString id = value.toString();
         if (id.size() > 512) return false;
         stored = id;
+    } else if (key == QLatin1String("liveOverlayHoldSeconds")) {
+        // Live translation overlay: seconds a translation stays after its source text left the screen (0-5, steps of 0.1).
+        bool ok = false; const double v = value.toDouble(&ok);
+        if (!ok || !std::isfinite(v) || v < 0.0 || v > 5.0) return false;
+        stored = std::round(v * 10.0) / 10.0;
     } else if (key == QLatin1String("sliderKeyStep")) {
         // Arrow-key step of a focused slider (设置 → 通用): 1, 0.1 or 0.01.
         bool ok = false; const double v = value.toDouble(&ok);

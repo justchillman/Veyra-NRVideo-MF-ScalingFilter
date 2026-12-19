@@ -531,14 +531,39 @@ TranslationAssets::TranslationAssets(const QString& dataDirectory)
 }
 void TranslationAssets::refreshInstalled() {
     downloads.refreshInstalled();
-    cpuInstalled_ = ModelAssets::verify(root_, legacyCpuRuntime, false) &&
-                    ModelAssets::verify(root_, translationAssets[1], false);
+    vulkanRuntime_ = ModelAssets::verify(root_, translationAssets[0], false);
+    cpuRuntime_ = ModelAssets::verify(root_, legacyCpuRuntime, false);
+    cpuInstalled_ = cpuRuntime_ && ModelAssets::verify(root_, translationAssets[1], false);
 }
 QString TranslationAssets::runtimePath() const {
-    return ModelAssets::path(root_, vulkanInstalled() ? translationAssets[0] : legacyCpuRuntime);
+    return ModelAssets::path(root_, vulkanRuntimeInstalled() ? translationAssets[0] : legacyCpuRuntime);
 }
 QString TranslationAssets::modelPath() const { return ModelAssets::path(root_, translationAssets[1]); }
+QString TranslationAssets::modelDirectory() const { return root_; }
+bool TranslationAssets::validUserModelName(const QString& file) {
+    // a file name inside the folder, nothing that walks out of it (no separator and no drive: ".." alone cannot end in .gguf)
+    return file.endsWith(QLatin1String(".gguf"), Qt::CaseInsensitive) && file.size() <= 200 &&
+           !file.contains(u'/') && !file.contains(u'\\') && !file.contains(u':');
+}
+bool TranslationAssets::validUserModelFile(const QString& path) {
+    if (!regularPath(path, false)) return false;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() < 1024 * 1024) return false;
+    return file.read(4) == QByteArrayLiteral("GGUF");
+}
+QStringList TranslationAssets::userModels() const {
+    const QString builtin = QString::fromLatin1(translationAssets[1].destination);
+    QStringList names;
+    for (const QString& name : QDir(root_).entryList({QStringLiteral("*.gguf")}, QDir::Files, QDir::Name | QDir::IgnoreCase)) {
+        if (name.compare(builtin, Qt::CaseInsensitive) == 0 || !validUserModelName(name)) continue;
+        if (validUserModelFile(QDir(root_).filePath(name))) names << name;
+    }
+    return names;
+}
+QString TranslationAssets::modelPath(const QString& userFile) const {
+    return userFile.isEmpty() ? modelPath() : QDir(root_).filePath(userFile);
+}
 bool TranslationAssets::verifyRuntime() const {
-    return installed() && ModelAssets::verify(root_, vulkanInstalled() ? translationAssets[0] : legacyCpuRuntime, true);
+    return runtimeInstalled() && ModelAssets::verify(root_, vulkanRuntimeInstalled() ? translationAssets[0] : legacyCpuRuntime, true);
 }
 } // namespace veyra::ui

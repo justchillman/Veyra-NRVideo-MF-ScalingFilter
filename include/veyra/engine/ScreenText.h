@@ -79,6 +79,8 @@ std::wstring fixContractions(const std::wstring& text);
 bool looksLikeWords(const std::wstring& text);
 // Same line, allowing for OCR differences (edit distance, case-insensitive, > 85% alike).
 bool similar(const std::wstring& a,const std::wstring& b);
+bool similarAtLeast(const std::wstring& a,const std::wstring& b,double threshold);
+int textScore(const std::wstring& text);
 bool agree(const std::wstring& a,const std::wstring& b);
 std::pair<int,int> quality(const std::vector<Word>& words,bool english=true); // (good, bad) characters
 std::vector<Word> dropJunk(std::vector<Word> words);
@@ -103,6 +105,69 @@ public:
 private:
     std::wstring candidate_,current_;
     int64_t candidateSince_=-1,lastSeen_=-1;
+};
+
+// ---- Text blocks (Live translation "Overlay on source") ----
+// Where a crop sits in the frame the OCR read from: frame px = crop offset + crop px * scale.
+struct FrameMap {
+    double cropX=0,cropY=0; // the crop's top-left corner, in frame pixels
+    double scale=1;         // frame pixels per crop pixel (the integer averaging factor)
+    double frameW=0,frameH=0;
+};
+// A block of text on screen (one or more lines that belong together) with its box as
+// fractions of the frame the OCR read: independent of the window, zoom and fullscreen.
+struct Block {
+    std::wstring text;
+    float u0=0,v0=0,u1=0,v1=0;
+    uint32_t lines=1;
+    uint32_t words=0;
+    float lineH=0; // height of one line of text, as a fraction of the frame's height (median word height)
+};
+// Words -> blocks. Lines are the OCR's lines (split where a wide gap separates two columns);
+// lines stacked closely, of alike height and overlapping horizontally, form one block.
+// Blocks with no real text (numbers, scores, noise, scripts misread as Latin) are dropped.
+// At most maxBlocks are returned, the ones most worth translating (big, near the centre) first.
+std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& map,bool english=true,size_t maxBlocks=12);
+// Larger and nearer the middle of the picture first.
+double blockPriority(const Block& block);
+float blockIou(const Block& a,const Block& b);
+
+// One block followed over time: it is shown once its text was read alike for stableMs
+// (three times as long when unsure), may move without being read anew, and is kept for
+// retainMs after it was last seen (the caller decides when to hide it: see missedReads).
+struct TrackedBlock {
+    uint64_t id=0;
+    std::wstring text; // the settled text
+    float u0=0,v0=0,u1=0,v1=0;
+    uint32_t lines=1;
+    float lineH=0;
+    uint32_t missedReads=0; // consecutive reads without it; 0: seen in the latest read
+    int64_t lastSeenMs=0;
+};
+class BlockTracker {
+public:
+    int64_t stableMs=300,retainMs=6000,dropUnsettledMs=800;
+    size_t maxBlocks=16;
+    // One reading at nowMs (an empty list: nothing read). True when a block appeared, left or changed its text.
+    // stillThere: asked about a settled block this reading did not find; true when the picture where it is still looks
+    // as it did when the block was last read (the OCR missed it: it is counted as seen, nothing is read again).
+    using StillThere=std::function<bool(const TrackedBlock&)>;
+    bool feed(const std::vector<Block>& blocks,bool sure,int64_t nowMs,const StillThere& stillThere={});
+    // Settled blocks only, in the order they appeared.
+    std::vector<TrackedBlock> shown()const;
+    void reset();
+private:
+    struct Entry {
+        TrackedBlock block;
+        std::wstring candidate;
+        int64_t candidateSince=-1;
+        bool settled=false;
+        bool pending=false;
+        float pu0=0,pv0=0,pu1=0,pv1=0; // a box change seen once, waiting for a second read to agree
+        uint64_t order=0;
+    };
+    std::vector<Entry> entries_;
+    uint64_t nextId_=1,orderCounter_=0;
 };
 
 } // namespace veyra::engine::screentext

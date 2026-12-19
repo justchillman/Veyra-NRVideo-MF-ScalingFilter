@@ -198,6 +198,201 @@ int wmain(int argc,wchar_t** argv){
         check(first.bottom>first.top&&second.bottom>second.top&&first.bottom<second.top,"custom bilingual captions stay visible in order");
         check(position==0?(first.left<40&&first.top<40):(second.right>600&&second.bottom>440),"both custom coordinates reach the selected screen corner");
     }
+    {
+        // Overlay on source: the translation lands on its source box (fractions of the picture) however the
+        // picture is shown: window size, fullscreen, zoom, pan, rotation, letterbox/pillarbox, native pixels.
+        const auto anchored=[&](const wchar_t* text,uint32_t rgb,double u0,double v0,double u1,double v1,unsigned lines=1){
+            SubtitleLine l;l.text=text;l.liveCaption=true;l.style.alignment=2;l.style.primary=0xff000000u|rgb;l.style.size=24;
+            l.shadowOffset=0.0;l.maximumLines=2;l.anchor=SubtitleAnchor{u0,v0,u1,v1,lines};return l;
+        };
+        const auto redInk=[&](){
+            RECT r{imageWidth,imageHeight,-1,-1};
+            for(int y=0;y<imageHeight;++y)for(int x=0;x<imageWidth;++x){
+                const auto p=pixels[size_t(y)*imageWidth+x];const int rr=(p>>16)&255,gg=(p>>8)&255;
+                if(rr>60&&rr>2*gg){r.left=std::min<LONG>(r.left,x);r.right=std::max<LONG>(r.right,x);r.top=std::min<LONG>(r.top,y);r.bottom=std::max<LONG>(r.bottom,y);}
+            }
+            return r;
+        };
+        const auto centreIs=[&](float cx,float cy,const char* name){
+            const auto r=redInk();
+            const bool found=r.right>=r.left&&r.bottom>=r.top;
+            const float x=float(r.left),y=float(r.top);   // pinned to the top-left corner of the source box
+            std::cout<<name<<" expected="<<cx<<','<<cy<<" got="<<x<<','<<y<<'\n';
+            check(found&&std::abs(x-cx)<=14&&std::abs(y-cy)<=14,name);
+        };
+        SubtitleView ov;ov.outline=false;ov.targetLines=2;ov.videoWidth=1920;ov.videoHeight=1080;
+        const auto resize=[&](int w,int h){SetWindowPos(overlay,nullptr,0,0,w,h,SWP_NOZORDER|SWP_NOACTIVATE);};
+        const auto expectedCentre=[&](int w,int h,double u0,double v0,double u1,double v1){
+            const auto r=veyra::ui::overlayDisplayRect(ov.preview,{float(u0),float(v0),float(u1),float(v1)},float(w),float(h),1920,1080);
+            return std::pair<float,float>{std::max(r.x,0.f),std::max(r.y,0.f)};   // a box partly out of view is kept on the canvas
+        };
+        const auto line=anchored(L"HHHH HHHH",0xff0000,.30,.50,.70,.60);
+        const double cu=.5,cv=.55;
+        resize(640,480);
+        updateSubtitleOverlay(overlay,{line},ov);
+        auto c=expectedCentre(640,480,.30,.50,.70,.60);
+        centreIs(c.first,c.second,"overlay: windowed 16:9 canvas centred on the source box");
+        check(std::abs(c.second-(60+.50f*360))<.1f&&std::abs(c.first-.30f*640)<.1f,"overlay: expected corner works out by hand");
+        resize(1280,720);
+        updateSubtitleOverlay(overlay,{line},ov);
+        c=expectedCentre(1280,720,.30,.50,.70,.60);
+        centreIs(c.first,c.second,"overlay: fullscreen keeps the same picture position");
+        const auto fullscreenPixels=pixels;
+        resize(640,480);
+        updateSubtitleOverlay(overlay,{line},ov);
+        resize(1280,720);
+        updateSubtitleOverlay(overlay,{line},ov);
+        check(pixels==fullscreenPixels,"overlay: windowed -> fullscreen -> windowed -> fullscreen is repeatable");
+        resize(960,400);   // pillarbox: the picture is 711 px wide
+        updateSubtitleOverlay(overlay,{line},ov);
+        c=expectedCentre(960,400,.30,.50,.70,.60);
+        centreIs(c.first,c.second,"overlay: pillarbox on a wide canvas");
+        resize(640,480);
+        const auto before=signatureOf({line},ov,RECT{0,0,640,480});
+        {
+            auto copy=ov;copy.preview.mode=2;check(signatureOf({line},copy,RECT{0,0,640,480})!=before,"overlay: signature follows the display mode");
+            copy=ov;copy.preview.displayAspect=2.0;check(signatureOf({line},copy,RECT{0,0,640,480})!=before,"overlay: signature follows the display aspect");
+            copy=ov;copy.preview.userQuarterTurns=1;check(signatureOf({line},copy,RECT{0,0,640,480})!=before,"overlay: signature follows rotation");
+            copy=ov;copy.preview.rotationDegrees=180;check(signatureOf({line},copy,RECT{0,0,640,480})!=before,"overlay: signature follows container rotation");
+            copy=ov;copy.preview.adaptiveZoom=10;check(signatureOf({line},copy,RECT{0,0,640,480})!=before,"overlay: signature follows adaptive zoom");
+            copy=ov;copy.preview.adaptivePreservation=50;check(signatureOf({line},copy,RECT{0,0,640,480})!=before,"overlay: signature follows adaptive preservation");
+            auto moved=line;moved.anchor->u0=.31;check(signatureOf({moved},ov,RECT{0,0,640,480})!=before,"overlay: signature follows the box");
+            copy=ov;copy.overlayBackground=2;check(signatureOf({line},copy,RECT{0,0,640,480})!=before,"overlay: signature follows the background");
+        }
+        // zoom, pan
+        ov.preview.zoom=2;
+        updateSubtitleOverlay(overlay,{line},ov);
+        c=expectedCentre(640,480,.30,.50,.70,.60);
+        centreIs(c.first,c.second,"overlay: zoom");
+        ov.preview.centerX=.6f;ov.preview.centerY=.45f;
+        updateSubtitleOverlay(overlay,{line},ov);
+        c=expectedCentre(640,480,.30,.50,.70,.60);
+        centreIs(c.first,c.second,"overlay: zoom and pan");
+        // the picture panned so far that the box is off the canvas: nothing is drawn
+        ov.preview.centerX=1.4f;
+        updateSubtitleOverlay(overlay,{line},ov);
+        check(redInk().right<redInk().left,"overlay: a box outside the view is not drawn");
+        ov.preview=veyra::engine::PreviewView{};
+        // rotation by the user and by the container
+        for(const auto& [turns,degrees]:{std::pair{1u,0},std::pair{2u,0},std::pair{3u,0},std::pair{0u,90},std::pair{0u,180}}){
+            ov.preview=veyra::engine::PreviewView{};ov.preview.userQuarterTurns=turns;ov.preview.rotationDegrees=degrees;
+            const auto lineAt=anchored(L"HHHH HHHH",0xff0000,.15,.45,.35,.55);   // off-centre along u, centred along v: stays inside a rotated (narrow) picture
+            updateSubtitleOverlay(overlay,{lineAt},ov);
+            c=expectedCentre(640,480,.15,.45,.35,.55);
+            centreIs(c.first,c.second,"overlay: rotated picture");
+        }
+        // other display modes
+        for(int mode:{1,2,3,4,5,6,veyra::engine::PreviewView::kAdaptiveWideMode}){
+            ov.preview=veyra::engine::PreviewView{};ov.preview.mode=mode;
+            updateSubtitleOverlay(overlay,{line},ov);
+            c=expectedCentre(640,480,.30,.50,.70,.60);
+            centreIs(c.first,c.second,"overlay: display mode (native, fill, stretch, ratios, adaptive wide)");
+        }
+        ov.preview=veyra::engine::PreviewView{};
+        // background: text only is transparent around the glyphs, the black box covers the source
+        const auto src=ov.preview.displayPoint(.70f,.60f,640,480,1920,1080);
+        const int px=int(src.first)-4,py=int(src.second)-4;
+        updateSubtitleOverlay(overlay,{line},ov);
+        check((pixels[size_t(py)*imageWidth+px]>>24)==0,"overlay: text only draws nothing behind the text");
+        ov.overlayBackground=2;ov.overlayOpacity=85;
+        updateSubtitleOverlay(overlay,{line},ov);
+        {
+            const auto p=pixels[size_t(py)*imageWidth+px];
+            check(std::abs(int(p>>24)-217)<=3&&(p&0xffffff)==0,"overlay: black box at 85% covers the source box");
+            const auto denser=std::vector<unsigned long>(pixels);
+            ov.overlayOpacity=40;updateSubtitleOverlay(overlay,{line},ov);
+            check(std::abs(int(pixels[size_t(py)*imageWidth+px]>>24)-102)<=3&&pixels!=denser,"overlay: the box opacity follows the setting");
+            ov.overlayBackground=1;ov.overlayOpacity=40;ov.overlayBlurAvailable=false;updateSubtitleOverlay(overlay,{line},ov);ov.overlayBlurAvailable=true;
+            check(std::abs(int(pixels[size_t(py)*imageWidth+px]>>24)-230)<=3,"overlay: blur falls back to a mostly opaque box when the compositor cannot blur");
+        }
+        // blur: no box in the image, the picture under the box is blurred by the compositor (blurRects), only a faint tint is drawn
+        {
+            SubtitleRasterizer raster;
+            std::shared_ptr<const veyra::engine::GpuOverlayImage> image;
+            bool same=false;
+            ov.overlayBackground=1;ov.overlayBlurAvailable=true;ov.overlayBlurStrength=50;
+            raster.rasterize(640,480,96,{line},ov,image,same);
+            const auto sourceRect=veyra::ui::overlayDisplayRect(ov.preview,{.30f,.50f,.70f,.60f},640,480,1920,1080);
+            check(image&&image->blurRects.size()==1,"overlay: blur asks the compositor for one rectangle per block");
+            if(image&&image->blurRects.size()==1){
+                const auto& r=image->blurRects[0];
+                check(r.x<=sourceRect.x+.5f&&r.y<=sourceRect.y+.5f&&r.x+r.w>=sourceRect.right()-.5f&&r.y+r.h>=sourceRect.bottom()-.5f,"overlay: the blurred rectangle covers the source box");
+                check(r.radius>=2.f&&r.radius<=sourceRect.h*2,"overlay: blur radius follows the source text height");
+                const size_t at=(size_t(int(sourceRect.bottom())-4-int(image->rectY))*image->rectW+size_t(int(sourceRect.right())-4-int(image->rectX)))*4;
+                check(image->rectW*image->rectH*4>at&&image->pixels[at+3]>12&&image->pixels[at+3]<60,"overlay: blur draws only a faint tint (no opaque box)");
+            }
+            auto stronger=ov;stronger.overlayBlurStrength=100;
+            std::shared_ptr<const veyra::engine::GpuOverlayImage> image2;
+            raster.rasterize(640,480,96,{line},stronger,image2,same);
+            check(image&&image2&&!image2->blurRects.empty()&&image2->blurRects[0].radius>image->blurRects[0].radius,"overlay: a higher blur strength reaches further");
+            auto smudge=ov;smudge.overlayBackground=3;
+            std::shared_ptr<const veyra::engine::GpuOverlayImage> image4;
+            raster.rasterize(640,480,96,{line},smudge,image4,same);
+            check(image4&&image4->blurRects.size()==1&&image4->blurRects[0].mode==1,"overlay: smudge asks the compositor for a smudge rectangle");
+            auto fallback=ov;fallback.overlayBlurAvailable=false;
+            std::shared_ptr<const veyra::engine::GpuOverlayImage> image3;
+            raster.rasterize(640,480,96,{line},fallback,image3,same);
+            check(image3&&image3->blurRects.empty(),"overlay: with no blur available the compositor is asked for none");
+            auto smudgeFallback=fallback;smudgeFallback.overlayBackground=3;
+            std::shared_ptr<const veyra::engine::GpuOverlayImage> image5;
+            raster.rasterize(640,480,96,{line},smudgeFallback,image5,same);
+            check(image5&&image5->blurRects.empty(),"overlay: with no blur available smudge asks for nothing either");
+            if(image3){
+                const size_t at=(size_t(int(sourceRect.bottom())-4-int(image3->rectY))*image3->rectW+size_t(int(sourceRect.right())-4-int(image3->rectX)))*4;
+                check(image3->rectW*image3->rectH*4>at&&image3->pixels[at+3]>=225,"overlay: with no blur available a mostly opaque box takes its place");
+            }
+            ov.overlayBlurAvailable=true;
+        }
+        ov.overlayBackground=0;
+        // font: follows the source height or the Font size
+        {
+            const auto tall=anchored(L"HHHH",0xff0000,.30,.40,.70,.46);   // ~22 px high per line on screen
+            const auto big=anchored(L"HHHH",0xff0000,.30,.40,.70,.70);    // ~108 px
+            ov.overlayFontMode=0;
+            updateSubtitleOverlay(overlay,{tall},ov);const auto a=redInk();
+            updateSubtitleOverlay(overlay,{big},ov);const auto b=redInk();
+            check(std::abs((a.bottom-a.top)-(b.bottom-b.top))<=2,"overlay: Font size mode ignores the source height");
+            ov.overlayFontMode=1;
+            updateSubtitleOverlay(overlay,{tall},ov);const auto d=redInk();
+            updateSubtitleOverlay(overlay,{big},ov);const auto e=redInk();
+            check((e.bottom-e.top)>(d.bottom-d.top)+10,"overlay: Match source mode follows the source height");
+            ov.overlayFontMode=0;
+        }
+        // the translation does not run wider than its source box (a long text wraps and grows downwards)
+        {
+            const auto longText=anchored(L"HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH",0xff0000,.30,.50,.50,.56);
+            ov.overlayFontMode=0;
+            updateSubtitleOverlay(overlay,{longText},ov);
+            const auto r=redInk();
+            const auto box=veyra::ui::overlayDisplayRect(ov.preview,{.30f,.50f,.50f,.56f},640,480,1920,1080);
+            check(r.right>=r.left&&float(r.right)<=box.right()+box.w*0.06f+4,"overlay: a long translation stays inside the width of its source box");
+            check(r.bottom-r.top>(r.right-r.left)/40,"overlay: and wraps to more lines instead");
+        }
+        // overlapping blocks are kept apart
+        {
+            const auto upper=anchored(L"HHHH HHHH",0xff0000,.30,.50,.70,.56);
+            auto lower=anchored(L"HHHH HHHH",0x00ff00,.30,.52,.70,.58);
+            updateSubtitleOverlay(overlay,{upper,lower},ov);
+            RECT r{imageWidth,imageHeight,-1,-1},g{imageWidth,imageHeight,-1,-1};
+            for(int y=0;y<imageHeight;++y)for(int x=0;x<imageWidth;++x){
+                const auto p=pixels[size_t(y)*imageWidth+x];const int rr=(p>>16)&255,gg=(p>>8)&255;
+                if(rr>60&&rr>2*gg){r.top=std::min<LONG>(r.top,y);r.bottom=std::max<LONG>(r.bottom,y);}
+                if(gg>60&&gg>2*rr){g.top=std::min<LONG>(g.top,y);g.bottom=std::max<LONG>(g.bottom,y);}
+            }
+            check(r.bottom>=r.top&&g.bottom>=g.top&&r.bottom<g.top,"overlay: blocks that would overlap are moved apart");
+        }
+        // an ordinary caption next to an overlay one is untouched by the anchor pass
+        {
+            SubtitleLine plain=red;plain.liveCaption=false;
+            updateSubtitleOverlay(overlay,{plain},ov);const auto alone=pixels;
+            auto both=anchored(L"HHHH",0x0000ff,.30,.10,.70,.16);
+            updateSubtitleOverlay(overlay,{plain,both},ov);
+            bool bottomSame=true;
+            for(int y=imageHeight/2;y<imageHeight;++y)for(int x=0;x<imageWidth;++x)
+                if(pixels[size_t(y)*imageWidth+x]!=alone[size_t(y)*imageWidth+x])bottomSame=false;
+            check(bottomSame,"overlay: an ordinary bottom caption is placed as before");
+        }
+    }
     DestroyWindow(overlay);DestroyWindow(parent);Gdiplus::GdiplusShutdown(token);
     return failures?1:0;
 }

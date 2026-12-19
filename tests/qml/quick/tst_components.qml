@@ -260,6 +260,140 @@ Item {
             dialog.translation.supported = true
         }
 
+        // Translation position "Overlay on source": offered with the on-screen text source (any Area to read);
+        // the saved choice is never overwritten, and an unusable choice says so and is drawn as Auto.
+        function test_liveOverlayPositionNeedsScreenTextSource() {
+            const host = createTemporaryObject(liveTranslationFixture, root)
+            verify(host !== null)
+            const dialog = findChild(host, "live-translation-dialog")
+            tryCompare(dialog, "shown", true)
+            const position = findChild(dialog, "live-subtitle-position")
+            const fontRow = findChild(dialog, "live-overlay-font-row")
+            const holdRow = findChild(dialog, "live-overlay-hold-row")
+            const backgroundRow = findChild(dialog, "live-overlay-background-row")
+            const opacityRow = findChild(dialog, "live-overlay-opacity-row")
+            const original = findChild(dialog, "live-translation-show-original")
+            const reset = findChild(dialog, "live-subtitle-reset")
+            verify(position && fontRow && holdRow && backgroundRow && opacityRow && original && reset)
+            compare(position.options.length, 3)
+            compare(position.options[2].id, "2")
+            // the translation source is not the picture: unavailable
+            dialog.translation.recognitionSource = 0
+            compare(position.options[2].disabled, true)
+            dialog.translation.recognitionSource = 2
+            // any area to read works with the on-screen text source
+            for (const area of [0, 1, 2, 3, 4]) {
+                dialog.translation.screenRegion = area
+                compare(position.options[2].disabled, false)
+            }
+            compare(fontRow.visible, false)
+            dialog.translation.screenRegion = 3
+            compare(dialog.overlayOn, false)
+            compare(original.visible, true)
+            veyra.setPreference("liveSubtitlePosition", 2)
+            compare(dialog.overlayOn, true)
+            compare(fontRow.visible, true)
+            compare(holdRow.visible, true)
+            compare(backgroundRow.visible, true)
+            compare(opacityRow.visible, false)
+            const blocksRow = findChild(dialog, "live-overlay-blocks-row")
+            const blocks = findChild(dialog, "live-overlay-blocks")
+            verify(blocksRow && blocks)
+            compare(blocksRow.visible, true)
+            compare(dialog.overlayMaxBlocks, 32)
+            compare(blocks.options.map(o => o.id).join(","), "6,16,32,0")
+            blocks.picked("0")
+            compare(veyra.preferences.liveOverlayMaxBlocks, 0)
+            tryCompare(dialog, "overlayMaxBlocks", 0)
+            compare(original.visible, false)
+            compare(findChild(dialog, "live-subtitle-x").visible, false)
+            compare(findChild(dialog, "live-subtitle-y").visible, false)
+            compare(dialog.overlayFontMode, 0)
+            compare(dialog.overlayHold, 0.8)
+            compare(dialog.overlayOpacity, 85)
+            compare(position.value, "覆盖在原文上")
+            // options
+            findChild(dialog, "live-overlay-font-mode").picked("1")
+            compare(veyra.preferences.liveOverlayFontMode, 1)
+            const blurRow = findChild(dialog, "live-overlay-blur-row")
+            const backgrounds = findChild(dialog, "live-overlay-background")
+            compare(backgrounds.options.map(o => o.id).join(","), "0,1,3,2")
+            compare(blurRow.visible, false)
+            backgrounds.picked("1")
+            compare(veyra.preferences.liveOverlayBackground, 1)
+            tryCompare(blurRow, "visible", true)
+            compare(opacityRow.visible, false)
+            compare(dialog.overlayBlurStrength, 50)
+            backgrounds.picked("3")
+            compare(veyra.preferences.liveOverlayBackground, 3)
+            compare(blurRow.visible, true)
+            backgrounds.picked("1")
+            veyra.setPreference("liveOverlayBlurStrength", 80)
+            tryCompare(dialog, "overlayBlurStrength", 80)
+            findChild(dialog, "live-overlay-background").picked("2")
+            compare(veyra.preferences.liveOverlayBackground, 2)
+            compare(blurRow.visible, false)
+            tryCompare(opacityRow, "visible", true)
+            veyra.setPreference("liveOverlayHoldSeconds", 2.5)
+            tryCompare(dialog, "overlayHold", 2.5)
+            // the area changes: the overlay stays on
+            dialog.translation.screenRegion = 0
+            compare(dialog.overlayOn, true)
+            // the source changes: the choice stays saved, the dialog falls back and says so
+            dialog.translation.recognitionSource = 0
+            compare(veyra.preferences.liveSubtitlePosition, 2)
+            compare(dialog.overlayOn, false)
+            compare(dialog.overlayChosen, true)
+            compare(original.visible, true)
+            compare(position.options[2].disabled, true)
+            compare(position.value, "覆盖在原文上")
+            dialog.translation.recognitionSource = 2
+            compare(dialog.overlayOn, true)
+            // other choices keep working as before
+            veyra.setPreference("liveSubtitlePosition", 1)
+            compare(findChild(dialog, "live-subtitle-x").visible, true)
+            compare(fontRow.visible, false)
+            compare(original.visible, true)
+            veyra.setPreference("liveSubtitlePosition", 0)
+            compare(findChild(dialog, "live-subtitle-x").visible, false)
+            // reset brings the new settings back to their defaults too
+            veyra.setPreference("liveSubtitlePosition", 2)
+            reset.clicked()
+            compare(veyra.preferences.liveSubtitlePosition, 0)
+            compare(veyra.preferences.liveOverlayFontMode, 0)
+            compare(veyra.preferences.liveOverlayBackground, 0)
+            compare(veyra.preferences.liveOverlayMaxBlocks, 32)
+            compare(veyra.preferences.liveOverlayBlurStrength, 50)
+            compare(veyra.preferences.liveOverlayBackgroundOpacity, 85)
+            compare(veyra.preferences.liveOverlayHoldSeconds, 0.8)
+            dialog.translation.recognitionSource = 0
+            dialog.translation.screenRegion = 0
+        }
+
+        // Local translation model: the built-in default plus the files found in the folder; the choice is the file name.
+        function test_liveLocalModelChoice() {
+            const host = createTemporaryObject(liveTranslationFixture, root)
+            verify(host !== null)
+            const dialog = findChild(host, "live-translation-dialog")
+            tryCompare(dialog, "shown", true)
+            dialog.translation.provider = 0
+            const select = findChild(dialog, "live-translation-local-model")
+            const refresh = findChild(dialog, "live-translation-local-model-refresh")
+            const folder = findChild(dialog, "live-translation-local-model-folder")
+            verify(select && refresh && folder)
+            compare(select.options.map(o => o.id).join("|"), "|Chinda-Test.Q4_K_M.gguf")
+            compare(select.options[1].label, "Chinda-Test.Q4_K_M")
+            select.picked("Chinda-Test.Q4_K_M.gguf")
+            compare(dialog.translation.localModel, "Chinda-Test.Q4_K_M.gguf")
+            tryCompare(select, "value", "Chinda-Test.Q4_K_M")
+            refresh.clicked()
+            compare(dialog.translation.refreshCount, 1)
+            folder.clicked()
+            compare(dialog.translation.folderOpenCount, 1)
+            select.picked("")
+            compare(dialog.translation.localModel, "")
+        }
+
         function initTestCase() { Theme.reduced = true }   // no waiting on transitions
 
         function test_colour_mixer_design_motion() {

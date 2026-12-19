@@ -14,6 +14,15 @@ enum class OverlayPixelFormat : uint8_t {
     Bgra8Premultiplied = 1, // DXGI_FORMAT_B8G8R8A8_UNORM (GDI+ / libass DIB)
 };
 
+// A rectangle of the picture under the overlay that is blurred before the overlay is drawn over it
+// (live translation over its source text). Canvas pixels, like the image's own rectangle.
+struct OverlayBlurRect {
+    float x = 0, y = 0, w = 0, h = 0;
+    float radius = 0; // canvas pixels: about the height of a line of the text below
+    uint8_t mode = 0; // 0 blur; 1 smudge: the rectangle is filled with the colours around it (the text under it is not used at all)
+    bool operator==(const OverlayBlurRect&) const = default;
+};
+
 struct GpuOverlayImage {
     uint64_t serial = 0;         // monotonic non-zero id (0 = empty)
     uint32_t canvasWidth = 0;    // logical/physical canvas width this rect belongs to
@@ -24,6 +33,7 @@ struct GpuOverlayImage {
     uint32_t rectH = 0;
     OverlayPixelFormat format = OverlayPixelFormat::Rgba8Premultiplied;
     std::vector<uint8_t> pixels; // tightly packed rectW * rectH * 4 bytes
+    std::vector<OverlayBlurRect> blurRects; // blurred under the image by the compositor (may be empty)
 
     bool valid() const noexcept {
         return serial != 0 && canvasWidth > 0 && canvasHeight > 0 &&
@@ -37,6 +47,9 @@ class GpuOverlayMailbox {
 public:
     std::atomic<uint64_t> extent{0}; // engine/consumer writes desired (w<<32)|h; UI reads
     std::atomic<bool> failed{false};
+    // Written by the compositor: the blur under the overlay cannot be drawn (no shader, no memory,
+    // a target it cannot read back from). The UI then draws a dark box instead.
+    std::atomic<bool> blurUnavailable{false};
 
     std::shared_ptr<const GpuOverlayImage> snapshot() const {
         std::lock_guard lock(mutex_);
