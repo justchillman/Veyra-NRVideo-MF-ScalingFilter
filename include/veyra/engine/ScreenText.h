@@ -131,6 +131,12 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
 // Larger and nearer the middle of the picture first.
 double blockPriority(const Block& block);
 float blockIou(const Block& a,const Block& b);
+// A read that caught only part of a line ("This way for all you" of "This way for all your smithing needs!"): clearly shorter than
+// the whole, and its words are words of the whole. Its box is that of the part, not of the text, so it must not move or resize the block.
+bool partialOf(const std::wstring& part,const std::wstring& whole);
+// A block of the read that is one piece of a followed block: partialOf by its text, or lying inside the followed block's box with a word
+// of it (the OCR splits a long line in two and misreads half of one: "sr-ithng needs:" for "smithing needs!").
+bool fragmentOf(const Block& part,const std::wstring& wholeText,float u0,float v0,float u1,float v1);
 
 // One block followed over time: it is shown once its text was read alike for stableMs
 // (three times as long when unsure), may move without being read anew, and is kept for
@@ -162,6 +168,7 @@ private:
     struct Entry {
         TrackedBlock block;
         std::wstring candidate;
+        std::vector<float> lineHs; // the line heights of the latest reads: the block's line height is their median
         int64_t candidateSince=-1;
         bool settled=false;
         bool pending=false;

@@ -2,6 +2,7 @@
 // (ocr.rs), plus the pass selection and line timing with a scripted OCR engine.
 #include "veyra/engine/ScreenText.h"
 
+#include <algorithm>
 #include <clocale>
 #include <cstdio>
 #include <string>
@@ -210,6 +211,63 @@ Block blk(const wchar_t* text, float u0, float v0, float u1, float v1) {
 }
 
 // Two bubbles that say the same thing (two characters, one "Hello!") are told apart by where each is being followed.
+// A read that caught only part of a line must not shrink or move the block, and one read with a line height a pixel or two off
+// must not change the font size (seen in a real test: the translated box went from 0.17 to 0.06 wide and back, the font pulsed).
+void partialReads() {
+    check(partialOf(L"This way for all you", L"This way for all your smithing needs!"), "part of a line");
+    check(partialOf(L"for all your smithing", L"This way for all your smithing needs!"), "the middle of a line");
+    check(!partialOf(L"This way for all your smithing needs", L"This way for all your smithing needs!"), "nearly the whole is not a part");
+    check(!partialOf(L"Get in the car now", L"This way for all your smithing needs!"), "another text is not a part");
+    check(!partialOf(L"Ok", L"This way for all your smithing needs!"), "too short to tell");
+    BlockTracker t;
+    const wchar_t* full = L"This way for all your smithing needs!";
+    Block a = blk(full, .40f, .30f, .575f, .32f); a.lineH = .0167f;
+    t.feed({a}, true, 0);
+    t.feed({a}, true, 600);
+    check(t.shown().size() == 1 && std::fabs(t.shown()[0].u1 - .575) < 1e-4, "settled block");
+    const auto id = t.shown()[0].id;
+    Block part = blk(L"This way for all you", .40f, .30f, .497f, .32f); part.lineH = .0194f;
+    t.feed({part}, true, 1200);
+    check(t.shown().size() == 1 && t.shown()[0].id == id && std::fabs(t.shown()[0].u1 - .575) < 1e-4 && t.shown()[0].text == full &&
+          t.shown()[0].missedReads == 0 && t.shown()[0].lastSeenMs == 1200, "a partial read keeps the box and the text, and counts as seen");
+    Block mid = blk(L"for all your smithing", .46f, .30f, .54f, .32f);
+    t.feed({mid}, true, 1800);
+    check(t.shown().size() == 1 && std::fabs(t.shown()[0].u0 - .40) < 1e-4 && std::fabs(t.shown()[0].u1 - .575) < 1e-4, "so does a read of the middle");
+    // the OCR splits a long line in two blocks and misreads one of them (real log: "tis way for all" + "sr-ithng needs:")
+    BlockTracker split;
+    Block whole = blk(full, .40f, .30f, .575f, .32f); whole.lineH = .0167f;
+    split.feed({whole}, true, 0);
+    split.feed({whole}, true, 600);
+    const auto sid = split.shown()[0].id;
+    Block left = blk(L"tis way for all", .404f, .30f, .469f, .32f), right = blk(L"sr-ithng needs:", .498f, .30f, .571f, .32f);
+    left.lineH = .0153f; right.lineH = .0194f;
+    split.feed({right, left}, true, 1200);
+    split.feed({left, right}, true, 1800);
+    Block garbled = blk(L"thinc nccds!", .517f, .30f, .575f, .32f);
+    split.feed({garbled, left}, true, 2400);
+    check(split.shown().size() == 1 && split.shown()[0].id == sid && std::fabs(split.shown()[0].u0 - .40) < 1e-4 && std::fabs(split.shown()[0].u1 - .575) < 1e-4,
+          "the pieces of a split, misread line neither move the box nor make blocks of their own");
+    // ...but new text inside the old box is not a fragment
+    Block fresh = blk(L"Come back soon!", .45f, .30f, .55f, .32f); fresh.lineH = .0167f;
+    check(!fragmentOf(fresh, full, .40f, .30f, .575f, .32f), "new text in the same place is not a fragment");
+    // line height: the median of the latest reads
+    float lh[] = {.0194f, .0153f, .0208f, .0167f, .0236f, .0181f, .0167f, .0194f, .0153f};
+    float lo = 1, hi = 0;
+    int64_t now = 2400;
+    for (float h : lh) {
+        Block b = blk(full, .40f, .30f, .575f, .32f); b.lineH = h;
+        t.feed({b}, true, now); now += 600;
+        lo = std::min(lo, t.shown()[0].lineH); hi = std::max(hi, t.shown()[0].lineH);
+    }
+    std::printf("  line height over noisy reads: %.4f .. %.4f\n", lo, hi);
+    check(hi - lo < 0.0035f, "the line height follows the median of the reads, not each read");
+    // a real change of text is still taken
+    Block next = blk(L"Come back tomorrow, friend.", .40f, .30f, .60f, .32f); next.lineH = .0167f;
+    t.feed({next}, true, now); now += 600;
+    t.feed({next}, true, now);
+    check(t.shown().size() == 1 && t.shown()[0].text == L"Come back tomorrow, friend." && t.shown()[0].id == id, "a new, shorter text is still taken");
+}
+
 void blockRelocate() {
     BlockTracker t;
     t.feed({blk(L"Hello there!", .20f, .30f, .30f, .33f), blk(L"Hello there!", .70f, .30f, .80f, .33f)}, true, 0);
@@ -286,6 +344,7 @@ void blockTracker() {
     check(near(lh.shown()[0].lineH, 0.0250), "a small change of the line height is ignored");
     sized.lineH = 0.0340f;
     lh.feed({sized}, true, 1800);
+    lh.feed({sized}, true, 2400); // two reads agree: taken at once
     check(near(lh.shown()[0].lineH, 0.0340), "a real change of the line height is taken");
     // a dialogue typed out letter by letter: the block settles with the whole text and the whole box
     BlockTracker typed;
@@ -385,5 +444,6 @@ int main() {
     blocks();
     blockTracker();
     blockRelocate();
+    partialReads();
     return failures ? 1 : 0;
 }

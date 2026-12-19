@@ -708,6 +708,46 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
     return out;
 }
 
+bool partialOf(const std::wstring& part,const std::wstring& whole){
+    if(part.size()<3||part.size()*5>=whole.size()*4)return false;
+    auto words=[](const std::wstring& t){
+        std::vector<std::wstring> out;std::wstring cur;
+        for(wchar_t c:t){if(iswspace(c)){if(!cur.empty())out.push_back(std::move(cur));cur.clear();}else cur.push_back(c);}
+        if(!cur.empty())out.push_back(std::move(cur));
+        return out;
+    };
+    const auto p=words(part),w=words(whole);
+    if(p.empty())return false;
+    size_t found=0;
+    for(const auto& a:p){
+        for(const auto& b:w)if(similarAtLeast(a,b,0.7)){++found;break;}
+    }
+    return double(found)>=0.7*double(p.size());
+}
+
+bool fragmentOf(const Block& part,const std::wstring& wholeText,float u0,float v0,float u1,float v1){
+    if(partialOf(part.text,wholeText))return true;
+    if(part.text.size()*5>=wholeText.size()*4)return false; // a read of the whole text is the block's, whatever its box (the box jitters)
+    const double areaPart=double(std::max(0.0f,part.u1-part.u0))*std::max(0.0f,part.v1-part.v0);
+    const double areaWhole=double(std::max(0.0f,u1-u0))*std::max(0.0f,v1-v0);
+    if(areaPart<=0||areaWhole<=0||areaPart>0.8*areaWhole)return false;
+    const double ix=std::min(part.u1,u1)-std::max(part.u0,u0),iy=std::min(part.v1,v1)-std::max(part.v0,v0);
+    if(ix<=0||iy<=0||ix*iy<0.8*areaPart)return false;
+    // inside the box: a fragment when it shares a word with the whole (new text in the same place is not)
+    std::vector<std::wstring> pw,ww;
+    auto split=[](const std::wstring& t,std::vector<std::wstring>& out){
+        std::wstring cur;
+        for(wchar_t c:t){if(iswspace(c)){if(!cur.empty())out.push_back(cur);cur.clear();}else cur.push_back(c);}
+        if(!cur.empty())out.push_back(cur);
+    };
+    split(part.text,pw);split(wholeText,ww);
+    for(const auto& a:pw){
+        if(a.size()<3)continue;
+        for(const auto& b:ww)if(similarAtLeast(a,b,0.6))return true;
+    }
+    return false;
+}
+
 bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,const StillThere& stillThere){
     bool changed=false;
     struct Pair{float score;size_t block,entry;};
@@ -727,6 +767,12 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         blockTaken[p.block]=entryTaken[p.entry]=true;
         const auto& b=blocks[p.block];
         auto& e=entries_[p.entry];
+        // A read of only part of the line says nothing new about where the block is, how big it is or what it says: it only shows
+        // that the block is still there. (Taking its box made the box shrink and jump from read to read.)
+        if(e.settled&&fragmentOf(b,e.block.text,e.block.u0,e.block.v0,e.block.u1,e.block.v1)){
+            e.block.missedReads=0;e.block.lastSeenMs=now;
+            continue;
+        }
         // OCR boxes jitter from read to read (a word more or less at an end, a misread letter taller than the rest).
         // A small change is taken only when two reads in a row agree on it; a big move (scrolling, a new page) at once.
         const float tolV=std::max(0.006f,0.8f*b.lineH),tolU=std::max(0.008f,0.5625f*b.lineH); // across: about one line height (the frame is wider than it is tall)
@@ -743,7 +789,21 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         }else e.pending=false;
         // the line height is the median word height of a read and moves by a pixel or two between reads: it only changes
         // with a real change (the font size follows it)
-        if(e.block.lineH<=0||std::fabs(b.lineH-e.block.lineH)>0.15f*e.block.lineH)e.block.lineH=b.lineH;
+        // (the median of the latest reads: one read a pixel or two off does not change the font size)
+        if(b.lineH>0){
+            e.lineHs.push_back(b.lineH);
+            if(e.lineHs.size()>9)e.lineHs.erase(e.lineHs.begin());
+            auto sorted=e.lineHs;
+            std::sort(sorted.begin(),sorted.end());
+            const float median=sorted[sorted.size()/2];
+            if(e.block.lineH<=0||std::fabs(median-e.block.lineH)>0.12f*e.block.lineH)e.block.lineH=median;
+            // a real change (another font size): two reads in a row that agree and are far from the current value are taken at once
+            const size_t n=e.lineHs.size();
+            if(n>=2){
+                const float x=e.lineHs[n-1],y=e.lineHs[n-2];
+                if(std::fabs(x-y)<=0.1f*x&&std::fabs(x-e.block.lineH)>0.25f*e.block.lineH)e.block.lineH=(x+y)/2;
+            }
+        }
         e.block.lines=b.lines;
         e.block.missedReads=0;e.block.lastSeenMs=now;
         // The OCR reads small outlined text a little differently every time ("Switch to Auto Playback" / "Switöt AL to Playöac"):
@@ -781,6 +841,8 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
     });
     for(size_t b=0;b<blocks.size();++b){
         if(blockTaken[b])continue;
+        // the other piece of a line whose first piece was matched above: not a block of its own
+        if(std::any_of(entries_.begin(),entries_.end(),[&](const Entry& e){return e.settled&&fragmentOf(blocks[b],e.block.text,e.block.u0,e.block.v0,e.block.u1,e.block.v1);}))continue;
         if(entries_.size()>=maxBlocks){
             // A scene change: blocks that left the picture give their place to the ones that came, the longest gone first.
             auto gone=entries_.end();
@@ -794,6 +856,7 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         e.block.id=nextId_++;
         e.block.u0=blocks[b].u0;e.block.v0=blocks[b].v0;e.block.u1=blocks[b].u1;e.block.v1=blocks[b].v1;
         e.block.lines=blocks[b].lines;e.block.lineH=blocks[b].lineH;e.block.lastSeenMs=now;
+        e.lineHs.assign(1,blocks[b].lineH);
         e.candidate=blocks[b].text;e.candidateSince=now;
         entries_.push_back(std::move(e));
     }

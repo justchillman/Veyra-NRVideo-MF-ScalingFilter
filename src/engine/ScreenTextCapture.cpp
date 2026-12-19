@@ -622,6 +622,7 @@ void ScreenTextCapture::State::run(){
                         if(iou>=0.3f&&(!best||1.0f-iou<bestDist)){bestDist=1.0f-iou;best=&x;}
                     }
                     if(!best)continue;
+                    if(screentext::fragmentOf(*best,b.text,b.u0,b.v0,b.u1,b.v1))continue; // part of the line: its box is not the block's (the follower goes on with the template it has)
                     const double bx0=double(best->u0)*frameWidth,by0=double(best->v0)*frameHeight,bx1=double(best->u1)*frameWidth,by1=double(best->v1)*frameHeight;
                     const double h=by1-by0;
                     const double padX=std::max(3.0*cell,0.4*h),padY=std::max(2.0*cell,0.3*h);
