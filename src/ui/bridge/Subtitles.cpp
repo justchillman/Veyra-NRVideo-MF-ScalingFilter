@@ -71,6 +71,11 @@ std::vector<LiveTranslation::ScreenBlockInput> translationBlocks(const engine::S
 
 void QmlPlayerBridge::tickSubtitles() {
     auto& i = *impl_;
+    // The capture key: the release event is not trusted alone (it was not seen in the field): the key's real state is looked at too.
+    if (liveTranslation_->captureKeyHeld() && i.captureKeyVk > 0 && !(GetAsyncKeyState(i.captureKeyVk) & 0x8000)) {
+        veyra::log::info("live-translate", "capture key found up by polling");
+        liveTranslation_->setCaptureKeyHeld(false);
+    }
     bool changed = false;
     const auto& n = i.snapshot.network;
     // The URL may have no extension. Wait for the playback demuxer to identify the stream.

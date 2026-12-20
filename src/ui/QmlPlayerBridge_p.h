@@ -424,6 +424,7 @@ struct QmlPlayerBridge::Impl {
     // Live translation's on-screen text source: what the engine was last told.
     bool screenTextOn = false;
     engine::ScreenTextOptions screenTextOptions;
+    int captureKeyVk = 0;                             // the virtual key held for the capture translation (0: none), looked at while it is held
     bool captureTextOn = false;                       // the second reader, for the capture translation (the C key)
     engine::ScreenTextOptions captureTextOptions;
     std::wstring subMedia;

@@ -1101,6 +1101,13 @@ bool QmlPlayerBridge::eventFilter(QObject* watched, QEvent* event) {
     }
     if (type == QEvent::KeyPress || type == QEvent::KeyRelease) {
         auto* key = static_cast<QKeyEvent*>(event);
+        {
+            // Diagnostics: every event of the capture key (so a missing release shows in the log)
+            const QKeySequence seq(shortcuts().value("captureTranslate").toString(), QKeySequence::PortableText);
+            if (!seq.isEmpty() && key->key() == seq[0].key() && qobject_cast<QWindow*>(watched))
+                veyra::log::info("live-translate", std::format("capture key event {} repeat={} mods={} vk={} window={} typing={}", type == QEvent::KeyPress ? "press" : "release",
+                    key->isAutoRepeat(), int(key->modifiers()), key->nativeVirtualKey(), watched->metaObject()->className(), textFocus()));
+        }
         if (!key->isAutoRepeat() && qobject_cast<QWindow*>(watched)) {
             const QKeySequence hold(shortcuts().value("hold").toString(), QKeySequence::PortableText);
             const int pressed = key->key() | int(key->modifiers() & ~Qt::KeypadModifier);
@@ -1127,6 +1134,7 @@ bool QmlPlayerBridge::eventFilter(QObject* watched, QEvent* event) {
             // Held: the translation stays until the key is let go; a tap shows it for its display time.
             if (!capture.isEmpty() && capture[0].toCombined() == pressed && !typing && !onboarding) {
                 if (type == QEvent::KeyPress) {
+                    impl_->captureKeyVk = key->nativeVirtualKey() > 0 ? int(key->nativeVirtualKey()) : (key->key() >= Qt::Key_A && key->key() <= Qt::Key_Z ? int(key->key()) : 0);
                     liveTranslation_->setCaptureKeyHeld(true);
                     if (liveTranslation_->startCapture()) veyra::log::info("live-translate", "capture translation started");
                     else liveTranslation_->setCaptureKeyHeld(false);

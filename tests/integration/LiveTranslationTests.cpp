@@ -812,8 +812,14 @@ void overlayChecks(const QString& root) {
     check(translation.captureState() == 2 && translation.captureCaptions().size() == 2, "capture held: still there after more than its display time (2 s) while the key is down");
     translation.acceptCaptureBlocks({}, QString()); // even when its source text is gone meanwhile
     check(translation.captureState() == 2, "capture held: not ended by its source leaving while the key is down");
+    translation.acceptCaptureBlocks(found, QString()); // (its source is back)
     translation.setCaptureKeyHeld(false);
-    check(translation.captureState() == 0 && translation.captureCaptions().empty(), "capture held: goes at once when the key is let go");
+    QElapsedTimer afterRelease; afterRelease.start();
+    check(translation.captureState() == 2 && translation.captureCaptions().size() == 2, "capture held: still there the moment the key is let go");
+    bool releasedEnded = false;
+    while (afterRelease.elapsed() < 5000 && !releasedEnded) { translation.acceptCaptureBlocks(found, QString()); releasedEnded = translation.captureState() == 0; QTest::qWait(30); }
+    check(releasedEnded && afterRelease.elapsed() >= 1900 && afterRelease.elapsed() < 2900 && translation.captureCaptions().empty(),
+          "capture held: it goes its display time (2 s) after the key was let go, counted from the release");
     // let go before it is drawn (a tap that was a little long): shown for the display time as usual
     translation.setCaptureKeyHeld(true);
     check(translation.startCapture(), "capture tap: starts");

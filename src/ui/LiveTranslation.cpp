@@ -1119,7 +1119,7 @@ bool LiveTranslation::startCapture() {
     captureStatus_ = tr("正在读取画面文字…");
     captureStatusClearAt_ = 0;
     captureShownAt_ = 0;
-    captureHeldAtShow_ = false;
+    log::info("live-translate", std::format("capture translation start held={} liveOn={}", captureKeyDown_, enabled_));
     if (!enabled_) {
         // the live translation is off: the files and the server are looked at here
         assets_.refreshInstalled();
@@ -1137,8 +1137,9 @@ bool LiveTranslation::startCapture() {
 void LiveTranslation::setCaptureKeyHeld(bool held) {
     if (captureKeyDown_ == held) return;
     captureKeyDown_ = held;
-    // let go while the translation it asked for is on the picture: it goes now (a hold shows the translation only for as long as it lasts)
-    if (!held && captureState_ == 2 && captureShownAt_ && captureHeldAtShow_) finishCapture(QString{});
+    captureReleasedAt_ = held ? 0 : clock_.elapsed();
+    log::info("live-translate", std::format("capture key {} state={} shownFor={}ms", held ? "down" : "up", captureState_,
+        captureShownAt_ ? clock_.elapsed() - captureShownAt_ : -1));
 }
 
 void LiveTranslation::cancelCapture() {
@@ -1148,9 +1149,10 @@ void LiveTranslation::cancelCapture() {
 
 void LiveTranslation::finishCapture(const QString& status) {
     const bool wasShown = !capture_.visible().empty();
+    log::info("live-translate", std::format("capture translation ended state={} shownFor={}ms keyDown={} releasedFor={}ms status={}", captureState_,
+        captureShownAt_ ? clock_.elapsed() - captureShownAt_ : -1, captureKeyDown_, captureReleasedAt_ ? clock_.elapsed() - captureReleasedAt_ : -1, status.toStdString()));
     captureState_ = 0;
     captureShownAt_ = 0;
-    captureHeldAtShow_ = false;
     captureStatus_ = status;
     capture_.clear();
     captureIds_.clear();
@@ -1235,10 +1237,10 @@ void LiveTranslation::tickCapture(qint64 now) {
         if (capture_.visible().empty()) { finishCapture(now - captureStage2At_ >= captureTranslateMs ? tr("翻译超时") : QString{}); return; } // nothing could be translated
         log::info("live-translate", std::format("capture translation drawn blocks={} untranslated={} after={}ms", capture_.visible().size(), capture_.pending().size(), now - captureStartedAt_));
         captureShownAt_ = now;
-        captureHeldAtShow_ = captureKeyDown_;
         emit captionChanged();
     }
-    if (captureShownAt_ && !(captureKeyDown_ && captureHeldAtShow_) && now - captureShownAt_ >= captureShowMs_) { finishCapture(QString{}); return; }
+    // Gone its display time after it was drawn, or after the key was let go when that was later; never while the key is down.
+    if (captureShownAt_ && !captureKeyDown_ && now - std::max(captureShownAt_, captureReleasedAt_) >= captureShowMs_) { finishCapture(QString{}); return; }
     if (captureShownAt_) return; // drawn: nothing more is asked for, and the server is not needed any longer
     if (provider_ == Local) {
         if (downloading()) return;
