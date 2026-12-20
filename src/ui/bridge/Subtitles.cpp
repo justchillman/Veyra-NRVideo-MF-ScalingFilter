@@ -463,13 +463,22 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
         append(i.subPrimary, false);
     }
     SubtitleView view;
-    if (!gameSubEnabled() && liveTranslation_->captureWorking()) {
-        const auto boxes = liveTranslation_->captureWorkingBoxes();
-        // (about 14 steps a second at the top; with a ring on each text found, 10 a second: each picture of them is drawn over the whole canvas)
-        view.captureSpinner = int((QDateTime::currentMSecsSinceEpoch() / (boxes.empty() ? 70 : 100)) % 12);
-        for (const auto& b : boxes) {
-            if (view.captureSpinnerBoxes.size() >= 48) break; // (never more than a screenful of rings)
-            view.captureSpinnerBoxes.push_back({b.left(), b.top(), b.right(), b.bottom()});
+    {
+        // Working on a translation: a ring at the top for the capture translation until it has found text; a wave of dots on each text waiting for its
+        // translation, in the capture translation and in the live overlay (in every area to read). Not while the translation is hidden (S).
+        const bool captureWork = !gameSubEnabled() && liveTranslation_->captureWorking();
+        auto boxes = captureWork ? liveTranslation_->captureWorkingBoxes() : std::vector<QRectF>{};
+        const bool top = captureWork && boxes.empty();
+        if (!gameSubEnabled() && !liveTranslation_->captionsHidden())
+            for (const auto& b : liveTranslation_->overlayPendingBoxes()) boxes.push_back(b);
+        if (top || !boxes.empty()) {
+            // (about 14 steps a second for the ring; with dots on the texts, 10 a second: each picture of them is drawn over the whole canvas)
+            view.captureSpinner = int((QDateTime::currentMSecsSinceEpoch() / (top ? 70 : 100)) % 12);
+            view.captureSpinnerTop = top;
+            for (const auto& b : boxes) {
+                if (view.captureSpinnerBoxes.size() >= 48) break; // (never more than a screenful)
+                view.captureSpinnerBoxes.push_back({b.left(), b.top(), b.right(), b.bottom()});
+            }
         }
     }
     if (QRectF frame; liveTranslation_->regionFrame(frame))
@@ -650,6 +659,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
             capView.bottomMargin = i.prefInt("subtitleMargin", 0);
             capView.preview = engine::PreviewView{};
             capView.captureSpinnerBoxes.clear();
+            capView.captureSpinnerTop = false;
             capView.captureSpinner = -1; // the ring is for the person pressing the key, not for a recording
             capView.regionFrame.reset(); // the outline of the read area is for the person setting it up, never in a recording
             capView.overlayBlurAvailable = false; // recordings and the virtual camera get a box, not the on-screen blur

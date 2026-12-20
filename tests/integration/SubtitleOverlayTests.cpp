@@ -495,7 +495,7 @@ int wmain(int argc,wchar_t** argv){
         check(std::ranges::none_of(pixels,[](auto px){return (px>>24)>0;}),"read-area outline: gone when switched off");
         // the capture translation is working: a ring turns at the top centre of the picture (nothing else drawn), a step later it is elsewhere, and it is gone when done
         SubtitleView sv;sv.videoWidth=1920;sv.videoHeight=1080;
-        sv.captureSpinner=0;
+        sv.captureSpinner=0;sv.captureSpinnerTop=true;
         updateSubtitleOverlay(overlay,{none},sv);
         RECT ring{imageWidth,imageHeight,-1,-1};size_t bright=0;
         for(int y=0;y<imageHeight;++y)for(int x=0;x<imageWidth;++x){
@@ -517,7 +517,7 @@ int wmain(int argc,wchar_t** argv){
         updateSubtitleOverlay(overlay,{none},sv);
         check(pixels!=first,"capture ring: it turns from step to step");
         // once text was found: a ring on each text (no ring at the top any more), centred on its box, each at its own step
-        sv.captureSpinner=0;
+        sv.captureSpinner=0;sv.captureSpinnerTop=false;
         sv.captureSpinnerBoxes={{0.20,0.50,0.50,0.56},{0.60,0.75,0.90,0.81}};
         updateSubtitleOverlay(overlay,{none},sv);
         auto inkIn=[&](double u0,double v0,double u1,double v1){

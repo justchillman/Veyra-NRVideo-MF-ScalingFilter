@@ -691,6 +691,7 @@ void overlayChecks(const QString& root) {
     translation.acceptScreenBlocks(blocks(alphaBox, betaBox, 2, 1500));
     check(translation.overlayCaptions().size() == 2 && order.size() == 2,
           "a longer hold time keeps them, and a block that comes back is not translated again");
+    check(translation.overlayPendingBoxes().empty(), "overlay: translated blocks have no dots");
     translation.setOverlay(true, 800, 6);
 
     // the same text elsewhere comes from the recent translations
@@ -701,6 +702,11 @@ void overlayChecks(const QString& root) {
     // a translation that comes after its block is gone is dropped
     slowMs = 700;
     translation.acceptScreenBlocks({{9, QStringLiteral("Slow block text here."), QRectF(0.3, 0.3, 0.3, 0.05), 1, 0.0, 0, 0}});
+    {
+        const auto waiting = translation.overlayPendingBoxes();
+        check(waiting.size() == 1 && std::abs(waiting[0].left() - 0.3) < 1e-5 && std::abs(waiting[0].top() - 0.3) < 1e-5,
+              "overlay: a block waiting for its translation is reported (the dots are drawn there)");
+    }
     QTest::qWaitFor([&] { return order.size() == 3; }, 3000);
     translation.acceptScreenBlocks({{9, QStringLiteral("Slow block text here."), QRectF(0.3, 0.3, 0.3, 0.05), 1, 0.0, 2, 5000}});
     QTest::qWait(1200);

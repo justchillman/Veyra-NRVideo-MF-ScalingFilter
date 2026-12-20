@@ -139,7 +139,7 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
     const RECT rect{0, 0, width, height};
     auto signature = signatureOf(lines, view, rect) + std::format(L"/dpi{}", effectiveDpi);
     if (view.captureSpinner >= 0) {
-        signature += std::format(L"/spin{}", view.captureSpinner);
+        signature += std::format(L"/spin{}{}", view.captureSpinner, view.captureSpinnerTop ? L"T" : L"");
         for (const auto& b : view.captureSpinnerBoxes) signature += std::format(L"/{}:{}:{}:{}", b[0], b[1], b[2], b[3]);
     }
     if (view.regionFrame) signature += std::format(L"/frame{}:{}:{}:{}", (*view.regionFrame)[0], (*view.regionFrame)[1], (*view.regionFrame)[2], (*view.regionFrame)[3]);
@@ -669,10 +669,11 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                 expandDirty(int(std::floor(cy - disc - 2)), int(std::ceil(cy + disc + 2)));
             };
             if (picture.valid()) {
-                if (view.captureSpinnerBoxes.empty()) {
+                if (view.captureSpinnerTop) {
                     const float radius = float(dipForDpi(effectiveDpi, 20)), stroke = float(dipForDpi(effectiveDpi, 4));
                     ringAt(picture.x + picture.w * 0.5f, picture.y + std::min(picture.h * 0.5f, radius * 2.6f + picture.h * 0.08f), radius, stroke, view.captureSpinner);
-                } else {
+                }
+                {
                     // On each text found: three dots going up and down in a wave on a small dark pill (cheap: four shapes, no arcs), each text at its own step
                     int index = 0;
                     for (const auto& f : view.captureSpinnerBoxes) {

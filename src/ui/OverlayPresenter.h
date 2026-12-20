@@ -163,6 +163,12 @@ public:
     }
     void clear() { entries_.clear(); }
     bool empty() const { return entries_.empty(); }
+    // Where the blocks are that wait for their translation (the ones pending() lists).
+    std::vector<Box> pendingBoxes() const {
+        std::vector<Box> out;
+        for (const auto& item : pending()) out.push_back(item.box);
+        return out;
+    }
     // Where the blocks that are still on screen are (translated or not).
     std::vector<Box> aliveBoxes() const {
         std::vector<Box> out;

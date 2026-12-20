@@ -1089,6 +1089,13 @@ constexpr qint64 captureMaxMs = 120000;       // a stuck translation (a server t
 constexpr qint64 captureServerKeepMs = 60000; // the local model stays loaded this long after a capture: the next key press needs no load
 }
 
+std::vector<QRectF> LiveTranslation::overlayPendingBoxes() const {
+    std::vector<QRectF> out;
+    if (!overlayActive() || !active_ || !captionsOpen_ || !screenError_.isEmpty()) return out;
+    for (const auto& b : overlay_.pendingBoxes()) out.emplace_back(b.u0, b.v0, b.u1 - b.u0, b.v1 - b.v0);
+    return out;
+}
+
 std::vector<QRectF> LiveTranslation::captureWorkingBoxes() const {
     std::vector<QRectF> out;
     if (!captureWorking()) return out;

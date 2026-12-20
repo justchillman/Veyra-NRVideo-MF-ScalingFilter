@@ -165,6 +165,8 @@ public:
     // Being read or translated, not drawn yet: a turning ring is shown on the picture meanwhile.
     // Where the text the capture translation is working on is (fractions of the picture); empty before the first block was found.
     std::vector<QRectF> captureWorkingBoxes() const;
+    // Overlay on source: where the text is that waits for its translation (a wave of dots is drawn there); empty when the overlay is not active.
+    std::vector<QRectF> overlayPendingBoxes() const;
     bool captureWorking() const { return captureState_ == 1 || (captureState_ == 2 && !captureShownAt_); }
     // How long the capture translation stays on the picture once it is drawn (its own setting, apart from the live overlay's hold time).
     // The capture key is down: the translation stays on the picture for as long as it is, and goes its display time after the key is let go
