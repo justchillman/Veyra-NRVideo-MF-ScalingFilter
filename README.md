@@ -24,7 +24,7 @@
 <!-- veyra-creator-and-tutorials:end -->
 
 <!-- veyra-main-pr-integration -->
-**Veyra-NRVideo-MF 2.2.5-mf.5** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.5-mf.5) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
+**Veyra-NRVideo-MF 2.2.6-mf.2** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.6-mf.2) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
 
 
 ### Windows Video Player and Game Console Capture
@@ -86,7 +86,7 @@ Play local video or preview a game console over HDMI with a capture card. This f
 
 ## What this fork changes
 
-This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 and focuses on console capture, preview quality and on-screen translation. It includes selected performance and stability fixes from upstream 2.2.6, not the full 2.2.6 upgrade.
+This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 and focuses on console capture, preview quality and on-screen translation. It includes selected performance, quality and stability fixes from upstream 2.2.6 (the "2.2.6-mf" releases), not the full 2.2.6 upgrade; the base runtime is still the official 2.2.5 NVIDIA package.
 
 - **Capture backend:** Media Foundation is the default for new selections; DirectShow remains available. If a format cannot be opened, select DirectShow manually; the backend does not silently switch.
 - **MF formats:** NV12, YUY2, RGB24 and MJPEG are the supported targets, subject to the device and driver. The maintainer reported NV12, YUY2, RGB24 and MJPEG working at 1080p60 on an LCC5046B with VFG 2x, Super Resolution, NR, AA and video denoise enabled; this is not a colour-reference, A/V-sync, latency or long-run test.
@@ -95,6 +95,7 @@ This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRV
 - **Capture SDR debanding:** reduce visible banding in gradients with adjustable strength (0–200%, default 35% when enabled).
 - **Live OCR translation and the C shortcut:** translate detected text over its original position, continuously or on demand. See [Live translation and one-shot screen translation](#live-translation-and-one-shot-screen-translation).
 - **Performance and stability:** selected 2.2.6 changes include DirectML graph replay for VFG, steadier 2× scheduling for supported fixed-refresh capture, preservation of NR/VFG history during continuous preview-clock corrections, more responsive idle controls and a faster QML cache check. See the [port notes and test limits](plan/UPSTREAM_2.2.6_PERF_PORT_2026-12-20.md) and [capture-backend measurements](#measured-results-capture-backends).
+- **More 2.2.6 backports:** NR anti-flicker tier follows the pass that runs, centred chroma siting for YUY2/UYVY/YVYU (also from Media Foundation), a stale move marker no longer pins a fullscreen buffer, interlaced MPEG-2 field handling and AC-3 recovery after a seek for local files, and scoped restore of presets, VFG, enhancement, audio and export choices across restarts. Details: [backport notes](plan/UPSTREAM_2.2.6_COMPAT_PORT_2026-12-21.md).
 - **Updates:** in-app update checks and the launcher's update/cleanup logic are disabled so an upstream package cannot replace this fork. Update manually from this repository's Releases.
 - **Provenance:** see [MF prototype provenance](docs/MF_PROTOTYPE_PROVENANCE.md) and [release audit](docs/FORK_RELEASE_AUDIT.md).
 - **Excluded:** PS5/PS4 Remote Play and Xbox Streaming are not included in this fork. A PS5, Xbox or Switch can still be used as an HDMI capture-card source. Moonlight/Sunshine PC streaming remains available.
@@ -156,7 +157,7 @@ DirectShow has no 4K60 NV12 mode on this card. The DirectShow "device → callba
 
 Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately. Only the **NVIDIA** 2.2.5 portable package is built by this fork.
 
-1. Download `Veyra-MF-2.2.5-mf.5-NVIDIA-win64-portable.zip` from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt`.
+1. Download `Veyra-MF-2.2.6-mf.2-NVIDIA-win64-portable.zip` from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt`.
 2. Extract to a **new folder** and run `Veyra.exe`. Do not extract over an existing Veyra folder.
 3. Alternative: use the small overlay ZIP with `Apply-Veyra-MF-Overlay.ps1` and the official upstream 2.2.5 NVIDIA ZIP.
 
