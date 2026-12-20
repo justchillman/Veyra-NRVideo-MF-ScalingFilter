@@ -726,10 +726,74 @@ void overlayChecks(const QString& root) {
     check(translation.overlayMaxBlocks() == 6, "the block limit is the one given");
     LiveTranslation fresh(root + QStringLiteral("-fresh"));
     check(fresh.overlayMaxBlocks() == 32, "the default block limit is 32");
+    // Capture translation (the C key): not while the live translation reads the whole picture
+    check(!translation.captureAvailable() && !translation.startCapture() && translation.captureState() == 0 && !translation.captureStatus().isEmpty(),
+          "capture: refused while the live translation reads the whole picture");
+    // pressing the key while the live translation has a block out for translation does not take that request away
+    translation.setScreenRegion(LiveTranslation::BottomSubtitles);
+    translation.setOverlay(true, 800, 0);
+    slowMs = 700;
+    const auto beforeSlow = order.size();
+    translation.acceptScreenBlocks({{77, QStringLiteral("Slow block text again."), QRectF(0.3, 0.3, 0.3, 0.05), 1, 0.0, 0, 0}});
+    QTest::qWaitFor([&] { return order.size() == beforeSlow + 1; }, 3000);
+    check(translation.startCapture() && translation.captureState() == 1, "capture: starts while a live request is out");
+    translation.cancelCapture();
+    check(QTest::qWaitFor([&] {
+              for (const auto& c : translation.overlayCaptions()) if (c.id == 77) return true;
+              return false;
+          }, 4000) && order.size() == beforeSlow + 1, "capture: the live translation's request in flight is not cancelled (and asked for again) by the key");
+    slowMs = 0;
+    translation.setScreenRegion(LiveTranslation::WholePicture);
     translation.setOverlay(false, 800);
     check(!translation.overlayActive() && translation.overlayCaptions().empty(), "turned off by the user");
     translation.setEnabled(false);
     check(!translation.overlayActive(), "disabling stops the overlay");
+
+    // ...but with the live translation off (and the usual source being the audio) one key press translates the picture
+    translation.setRecognitionSource(LiveTranslation::VeyraAudio);
+    check(translation.captureAvailable(), "capture: available with the live translation off");
+    const auto requestsBefore = order.size();
+    check(translation.startCapture() && translation.captureState() == 1, "capture: starts reading");
+    translation.setOverlay(false, 800);
+    const QRectF boxA(0.1, 0.1, 0.3, 0.05), boxB(0.5, 0.6, 0.3, 0.05), boxC(0.2, 0.8, 0.3, 0.05);
+    const std::vector<Block> found{{300, QStringLiteral("Capture text one here."), boxA, 1, 0.0, 0, 0, -1, false, false, -1, false, true, 0x202020},
+                                   {301, QStringLiteral("Capture text two here."), boxB, 2, 0.0, 0, 0}};
+    translation.acceptCaptureBlocks(found, QString());
+    check(QTest::qWaitFor([&] { return translation.captureCaptions().size() == 2; }, 8000), "capture: every block found is translated (live translation off)");
+    auto shown = translation.captureCaptions();
+    check(order.size() == requestsBefore + 2 && shown.size() == 2 && shown[0].translated == QStringLiteral("other translated") &&
+          shown[0].hasColor && shown[0].rgb == 0x202020 && std::abs(shown[1].box.top() - 0.6) < 1e-5,
+          "capture: translated with its own requests, over the box the text was read from, with the source colour");
+    check(translation.overlayCaptions().empty() && !translation.enabled(), "capture: the live overlay is not used and stays off");
+    // text that appears after the picture was taken is not translated
+    QTest::qWait(2700);
+    auto later = found;
+    later.push_back({999, QStringLiteral("Capture text three later."), boxC, 1, 0.0, 0, 0});
+    translation.acceptCaptureBlocks(later, QString());
+    QTest::qWait(600);
+    check(translation.captureState() == 2 && translation.captureCaptions().size() == 2 && order.size() == requestsBefore + 2,
+          "capture: text that appears after the key press is not translated");
+    // the hold time applies: still shown a little after the source left, then it ends by itself
+    auto gone = found;
+    for (auto& b : gone) { b.missedReads = 2; b.unseenMs = 300; }
+    translation.acceptCaptureBlocks(gone, QString());
+    check(translation.captureState() == 2 && translation.captureCaptions().size() == 2, "capture: kept while the hold time has not passed");
+    for (auto& b : gone) b.unseenMs = 900;
+    translation.acceptCaptureBlocks(gone, QString());
+    check(translation.captureState() == 0 && translation.captureCaptions().empty(), "capture: ends when everything it translated is gone");
+    // pressed again while showing: the picture is taken again
+    check(translation.startCapture() && translation.captureState() == 1, "capture: pressed again, it reads again");
+    translation.acceptCaptureBlocks({}, QStringLiteral("reader failed"));
+    check(translation.captureState() == 0 && translation.captureStatus() == QStringLiteral("reader failed"), "capture: a reader error ends it and says why");
+    check(translation.startCapture(), "capture: starts again");
+    translation.setPlayback(22, true, false);
+    check(translation.captureState() == 0, "capture: a new source ends it");
+    check(translation.startCapture() && translation.captureState() == 1, "capture: starts on the new source");
+    translation.setPlayback(22, false, false);
+    check(translation.captureState() == 0 && !translation.captureAvailable() && !translation.startCapture() && !translation.captureStatus().isEmpty(),
+          "capture: paused or stopped playback ends it and it is not offered");
+    translation.setPlayback(22, true, false);
+    check(translation.captureAvailable(), "capture: offered again when playback is back");
 }
 
 // Local model choice: other GGUF files the user put in the model folder are offered (never the audited default twice,

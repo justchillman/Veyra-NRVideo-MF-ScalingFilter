@@ -326,6 +326,31 @@ Item {
             tryCompare(translation, "regionPreview", false)
         }
 
+        // The capture translation (the C key): a row with its key and a button that starts it
+        function test_liveTranslationCaptureRow() {
+            const host = createTemporaryObject(liveTranslationFixture, root)
+            verify(host !== null)
+            const dialog = findChild(host, "live-translation-dialog")
+            tryCompare(dialog, "shown", true)
+            const row = findChild(dialog, "live-translation-capture-row")
+            const button = findChild(dialog, "live-translation-capture")
+            verify(row !== null && button !== null)
+            compare(row.visible, true)
+            verify(row.hint.indexOf("C") >= 0, "the hint names the key")
+            const live = dialog.translation
+            const before = live.captureStarts
+            live.captureAvailable = true
+            tryCompare(button, "enabled", true)
+            button.clicked()
+            compare(live.captureStarts, before + 1)
+            tryCompare(button, "enabled", false)   // reading: not again until it is showing
+            live.captureState = 0
+            live.captureAvailable = false           // the live translation reads the whole picture
+            tryCompare(button, "enabled", false)
+            live.captureAvailable = true
+            live.captureState = 0
+        }
+
         // Translation position "Overlay on source": offered with the on-screen text source (any Area to read);
         // the saved choice is never overwritten, and an unusable choice says so and is drawn as Auto.
         function test_liveOverlayPositionNeedsScreenTextSource() {

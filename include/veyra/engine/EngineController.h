@@ -430,6 +430,9 @@ public:
     // Any thread.
     void setScreenText(bool enabled,const ScreenTextOptions& options);
     ScreenTextStatus screenTextSnapshot()const;
+    // A second, independent reader of the same kind for the capture translation (the C key): it reads the whole picture beside the live one.
+    void setCaptureText(bool enabled,const ScreenTextOptions& options);
+    ScreenTextStatus captureTextSnapshot()const;
     // Instant replay (#103): while enabled, the last options.replaySeconds of
     // whatever is presented stay in memory, across sessions; saveReplay()
     // writes them to a new file in the background. Any thread.
@@ -503,7 +506,9 @@ private:
     PresentCaptureFanout recordingCaptures_{*recorder_,*replay_};
     std::unique_ptr<VirtualCamera> virtualCamera_=std::make_unique<VirtualCamera>();
     std::unique_ptr<ScreenTextCapture> screenText_=std::make_unique<ScreenTextCapture>();
-    PresentCaptureFanout outputCaptures_{*virtualCamera_,*screenText_};
+    std::unique_ptr<ScreenTextCapture> captureText_=std::make_unique<ScreenTextCapture>();
+    PresentCaptureFanout screenTexts_{*screenText_,*captureText_};
+    PresentCaptureFanout outputCaptures_{*virtualCamera_,screenTexts_};
     ConsoleAimReadback aimReadback_;
     PresentCaptureFanout observedCaptures_{outputCaptures_,aimReadback_};
     PresentCaptureFanout captures_{recordingCaptures_,observedCaptures_};

@@ -20,6 +20,18 @@ Source src(uint64_t id, const char* text, float u0 = .2f, float v0 = .2f, float 
     return s;
 }
 
+// alive(): the blocks still on screen, translated or not (the capture translation ends when none is left).
+void aliveBlocks() {
+    Presenter p;
+    check(p.alive() == 0, "alive: nothing at first");
+    p.sync({src(1, "Hello"), src(2, "World", .6f, .6f, .9f, .65f)}, 800, 0);
+    check(p.alive() == 2, "alive: counts blocks that are not translated yet (no limit with 0)");
+    p.sync({src(1, "Hello", .2f, .2f, .5f, .25f, 2, 300), src(2, "World", .6f, .6f, .9f, .65f)}, 800, 0);
+    check(p.alive() == 2, "alive: a block missing for less than the hold time is still alive");
+    p.sync({src(1, "Hello", .2f, .2f, .5f, .25f, 2, 900), src(2, "World", .6f, .6f, .9f, .65f, 2, 900)}, 800, 0);
+    check(p.alive() == 0, "alive: none left once the hold time has passed");
+}
+
 // A bubble that was moving and is no longer found goes after its own short time; a dialogue box that stood still does not.
 void movingBlocksGoAtOnce() {
     auto lost = [](uint64_t id, int64_t movingLost, uint32_t missed = 0) {
@@ -282,6 +294,7 @@ void choosing() {
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     showAndHide();
+    aliveBlocks();
     movingBlocksGoAtOnce();
     cameraTurns();
     sourceColour();

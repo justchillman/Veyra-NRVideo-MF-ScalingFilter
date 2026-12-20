@@ -51,7 +51,7 @@ struct EnhancementHotkeyBridgeTest {
 
     static void defaults(QmlPlayerBridge& bridge) {
         const auto keys = bridge.shortcuts();
-        check(keys.size() == 36, "36 rebindable actions (29 upstream, including the live translation hide key, + 7 enhancement)");
+        check(keys.size() == 37, "37 rebindable actions (30 upstream, including the live translation hide and capture keys, + 7 enhancement)");
         bool all = true;
         for (int i = 0; i < kIds.size(); ++i) all &= keys.value(kIds[i]).toString() == kKeys[i];
         check(all, "the 7 enhancement actions have their Ctrl+Alt defaults");
@@ -59,6 +59,22 @@ struct EnhancementHotkeyBridgeTest {
         for (const auto& k : kKeys)
             parsed &= QKeySequence(k, QKeySequence::PortableText).toString(QKeySequence::PortableText) == k;
         check(parsed, "every default round-trips through PortableText unchanged");
+    }
+
+    // C starts the capture translation of the whole picture: the key is taken, and with nothing playing it only says why it cannot.
+    static void captureKey(QmlPlayerBridge& bridge) {
+        QWindow window;
+        auto* live = bridge.liveTranslation();
+        auto press = [&](QEvent::Type type, bool repeat = false) {
+            QKeyEvent event(type, Qt::Key_C, Qt::NoModifier, QString(), repeat);
+            return bridge.eventFilter(&window, &event);
+        };
+        check(bridge.shortcuts().value("captureTranslate").toString() == "C", "capture key: C by default");
+        check(press(QEvent::KeyPress) && live->property("captureState").toInt() == 0 && !live->property("captureStatus").toString().isEmpty(),
+              "capture key: C is taken; with nothing playing it starts nothing and says why");
+        check(!press(QEvent::KeyPress, true), "capture key: auto-repeat is not taken");
+        check(!bridge.setShortcut("captureTranslate", "S") && bridge.shortcuts().value("captureTranslate").toString() == "C",
+              "capture key: it cannot take the key of another action");
     }
 
     // S toggles the live translation's visibility (only with the live translation on); the key's release and auto-repeat change nothing,
@@ -511,6 +527,7 @@ int main(int argc, char** argv) {
         QmlPlayerBridge bridge(*engine, dataDir);
         T::defaults(bridge);
         T::holdHide(bridge);
+        T::captureKey(bridge);
         T::rejections(bridge);
         check(bridge.setShortcut("fgToggle", "Ctrl+Alt+Shift+F"), "fgToggle can be rebound");
         T::presets(bridge);

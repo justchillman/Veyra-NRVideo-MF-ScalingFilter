@@ -238,6 +238,76 @@ Result run(Gpu& gpu, const Scene& scene, bool follow, double speed = kSpeed, Reg
     }
     return result;
 }
+
+// The capture translation (the C key) reads the whole picture with a second ScreenTextCapture while the live one reads another part:
+// both sit in one fan-out of the presenter, take the same frames, and each reports only what is in its own region.
+struct TwoResult { bool ocrMissing = false; bool wholeFound = false, partFound = false, wholeFailed = false, partFailed = false; uint64_t readsWhole = 0, readsPart = 0; double maxRecordMs = 0; };
+TwoResult runTwo(Gpu& gpu, const Scene& scene) {
+    TwoResult result;
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC td{};
+    td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    td.Width = W; td.Height = H; td.DepthOrArraySize = 1; td.MipLevels = 1; td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1; td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    ComPtr<ID3D12Resource> texture;
+    gpu.device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&texture));
+    const UINT pitch = (W * 4 + 255u) & ~255u;
+    auto upload = buffer(gpu, uint64_t(pitch) * H, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+    void* mapped = nullptr;
+    upload->Map(0, nullptr, &mapped);
+    ScreenTextCapture live, snapshot;
+    PresentCaptureFanout both(live, snapshot);
+    ScreenTextOptions a;                      // live: a band at the top (no text there)
+    a.x = 0.0f; a.y = 0.0f; a.w = 1.0f; a.h = 0.2f; a.centeredOnly = false; a.language = L"en"; a.intervalMs = 250; a.blocks = true; a.follow = true;
+    ScreenTextOptions b;                      // capture: the whole picture, read as it is
+    b.x = 0.0f; b.y = 0.0f; b.w = 1.0f; b.h = 1.0f; b.centeredOnly = false; b.language = L"en"; b.intervalMs = 500; b.blocks = true; b.follow = true;
+    b.maxBlocks = 256; b.maxOcrWidth = 3840;
+    live.start(a);
+    snapshot.start(b);
+    scene.draw(static_cast<uint8_t*>(mapped), pitch, 600, 420, true);
+    gpu.reset();
+    D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+    dst.pResource = texture.Get(); dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    src.pResource = upload.Get(); src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    src.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, W, H, 1, pitch};
+    gpu.list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    gpu.wait(gpu.submit());
+    const auto begin = Clock::now();
+    uint64_t frame = 0;
+    for (;;) {
+        const double t = std::chrono::duration<double>(Clock::now() - begin).count();
+        if (t > 9.0) break;
+        gpu.reset();
+        PresentCapture::Frame f;
+        f.texture = texture.Get(); f.format = DXGI_FORMAT_R8G8B8A8_UNORM; f.width = W; f.height = H;
+        const auto r0 = Clock::now();
+        const bool recorded = both.record(gpu.list.Get(), f);
+        result.maxRecordMs = std::max(result.maxRecordMs, std::chrono::duration<double, std::milli>(Clock::now() - r0).count());
+        if (recorded) {
+            const uint64_t v = gpu.submit();
+            both.submitted(gpu.fence.Get(), v);
+            gpu.wait(v);
+        } else {
+            gpu.list->Close();
+        }
+        ++frame;
+        const auto sa = live.status(), sb = snapshot.status();
+        if (sa.failed || sb.failed) { result.ocrMissing = sa.failed && sb.failed; result.wholeFailed = sb.failed; result.partFailed = sa.failed; }
+        if (!sb.ready && t > 5.0) { result.ocrMissing = true; break; }
+        if (!sb.blocks.empty()) result.wholeFound = true;
+        if (!sa.blocks.empty()) result.partFound = true;
+        result.readsWhole = sb.reads; result.readsPart = sa.reads;
+        if (result.wholeFound && sa.reads >= 3) break;
+        const double next = double(frame) / 60.0;
+        const double now = std::chrono::duration<double>(Clock::now() - begin).count();
+        if (next > now) std::this_thread::sleep_for(std::chrono::duration<double>(next - now));
+    }
+    live.stop();
+    snapshot.stop();
+    upload->Unmap(0, nullptr);
+    return result;
+}
 } // namespace
 
 int main() {
@@ -275,6 +345,15 @@ int main() {
         std::printf("  part of the picture read, bubble still: box - text %.1f px at first, %.1f px at the end (%d samples, worst %.0f px)\n", part.offsetStill, part.offsetEnd, part.samples, part.worstMoving);
         std::printf("  (whole picture, bubble still: box - text %.1f px at first, %.1f px at the end)\n", standing.offsetStill, standing.offsetEnd);
         check(part.settled && std::fabs(part.offsetEnd - part.offsetStill) < 6.0 && std::fabs(part.offsetStill - standing.offsetStill) < 8.0, "reading only part of the picture: a still bubble's box is where it is when the whole picture is read, and does not drift");
+    }
+    {
+        const TwoResult two = runTwo(gpu, scene);
+        std::printf("  two readers: whole-picture reads %llu (found text: %d), top-band reads %llu (found text: %d), slowest record() %.2f ms\n",
+                    (unsigned long long)two.readsWhole, two.wholeFound ? 1 : 0, (unsigned long long)two.readsPart, two.partFound ? 1 : 0, two.maxRecordMs);
+        check(!two.wholeFailed && !two.partFailed, "two readers at once: neither fails");
+        check(two.wholeFound, "two readers at once: the whole-picture reader finds the text");
+        check(!two.partFound && two.readsPart >= 3, "two readers at once: the other reader reads its own band only (no text in it) and keeps reading");
+        check(two.maxRecordMs < 8.0, "two readers at once: record() never waits (under 8 ms)");
     }
     check(still.samples > 20 && followed.samples > 20, "boxes were reported all along the run");
     check(followed.worstMoving < 60.0, "following: the box stays within 60 px of a bubble running at 420 px/s");

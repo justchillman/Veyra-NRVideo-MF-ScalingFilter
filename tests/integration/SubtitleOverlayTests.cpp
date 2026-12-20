@@ -361,6 +361,29 @@ int wmain(int argc,wchar_t** argv){
             std::shared_ptr<const veyra::engine::GpuOverlayImage> image2;
             raster.rasterize(640,480,96,{line},stronger,image2,same);
             check(image&&image2&&!image2->blurRects.empty()&&image2->blurRects[0].radius>image->blurRects[0].radius,"overlay: a higher blur strength reaches further");
+            {
+                // a line of the capture translation carries its own background: Smudge at 100% blur on a view that asks for none
+                // (the live translation's), and a plain line beside it keeps the view's
+                SubtitleRasterizer mixed;
+                std::shared_ptr<const veyra::engine::GpuOverlayImage> mixedImage;
+                bool mixedSame=false;
+                auto plainView=ov;plainView.overlayBackground=0;plainView.overlayBlurStrength=10;
+                auto snap=line;snap.snapshot=true;snap.overlayBackground=3;snap.overlayBlurStrength=100;snap.overlayFontMode=0;
+                mixed.rasterize(640,480,96,{snap},plainView,mixedImage,mixedSame);
+                check(mixedImage&&mixedImage->blurRects.size()==1&&mixedImage->blurRects[0].mode==1,"capture line: its own Smudge shows on a view with no background");
+                const float own=mixedImage&&!mixedImage->blurRects.empty()?mixedImage->blurRects[0].radius:0.f;
+                std::shared_ptr<const veyra::engine::GpuOverlayImage> plainImage;
+                bool plainSame=false;
+                SubtitleRasterizer plain;
+                plain.rasterize(640,480,96,{line},plainView,plainImage,plainSame);
+                check(plainImage&&plainImage->blurRects.empty(),"capture line: a live line beside it keeps the view's own background");
+                auto weak=snap;weak.overlayBlurStrength=10;
+                std::shared_ptr<const veyra::engine::GpuOverlayImage> weakImage;
+                bool weakSame=false;
+                SubtitleRasterizer weakRaster;
+                weakRaster.rasterize(640,480,96,{weak},plainView,weakImage,weakSame);
+                check(weakImage&&!weakImage->blurRects.empty()&&own>weakImage->blurRects[0].radius,"capture line: its own blur strength reaches further than the view's");
+            }
             auto smudge=ov;smudge.overlayBackground=3;
             std::shared_ptr<const veyra::engine::GpuOverlayImage> image4;
             raster.rasterize(640,480,96,{line},smudge,image4,same);

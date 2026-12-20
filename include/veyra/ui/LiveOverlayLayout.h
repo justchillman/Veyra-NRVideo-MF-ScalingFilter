@@ -114,4 +114,20 @@ inline uint32_t sourceLetterRgb(bool hasColor, uint32_t sourceRgb, uint32_t fall
     return brightness >= 128u ? 0xFFFFFFu : 0x000000u;
 }
 
+// The border colour "Auto": the one of black and white that contrasts with the letters (dark letters get a white border, light ones a black one).
+inline uint32_t autoOutline(uint32_t fillRgb) {
+    const unsigned brightness = (((fillRgb >> 16) & 0xFFu) * 2126u + ((fillRgb >> 8) & 0xFFu) * 7152u + (fillRgb & 0xFFu) * 722u) / 10000u;
+    return brightness >= 128u ? 0x000000u : 0xFFFFFFu;
+}
+
+// How the capture translation (the C key) looks. Fixed: it does not follow the live translation's settings (Sub background, Blur strength,
+// Shadow offset, Text outline and its colour, Overlay font size, the colour from the source) and has no settings of its own.
+struct CaptureTranslationStyle {
+    static constexpr int background = 3;        // Smudge
+    static constexpr int blurStrength = 100;    // percent
+    static constexpr double shadowOffset = 1.0; // px
+    static constexpr double outline = 0.0;      // px (the colour is Auto)
+    static constexpr int fontMode = 0;          // the same as the Font size
+};
+
 } // namespace veyra::ui

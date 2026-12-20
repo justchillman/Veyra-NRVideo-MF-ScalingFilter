@@ -186,3 +186,17 @@ log จริง (Area=Bottom subtitles, ภาพ 3840×2160, crop เริ่
 
 ### 23b. บั๊ก: กรอบพื้นที่อ่านค้างบนวิดีโอหลังปิดหน้าต่าง
 สาเหตุ: `regionPreview` ถูกตั้งด้วย `Binding` ในตัว dialog แต่ dialog ถูกสร้าง/ทำลายโดย Loader (DialogHost) → Binding ถูกทำลายพร้อม dialog แล้วค่า true ค้าง. เทสต์จำลอง (ทำลาย host) ล้มก่อนแก้. แก้: ตั้งค่าเอง (onShownChanged / onCompleted / onDestruction = false). เทสต์ใหม่: ปิด dialog และทำลาย → regionPreview เป็น false
+
+## 24. ปุ่ม C: แปลทั้งหน้าจอครั้งเดียว (Capture translation)
+
+ผู้ใช้ขอ: กด C 1 ครั้ง = แปลข้อความทั้งหมดบนภาพจาก capture card ณ ตอนนั้น แสดงแบบ Overlay on source ทั้งภาพ (Whole picture) แม้ไม่ได้เปิด "Show live translation on video"; ระยะเวลาแสดงตาม "Keep translation after source disappears"; หน้าตาตายตัวแยกจากแปลสด (Smudge, blur 100%, shadow 1px, outline 0px สี Auto, ขนาดฟอนต์ = Font size, ตัวอักษรขาว/ดำตามความสว่างต้นฉบับ, follow on, ไม่จำกัดจำนวนบล็อก); ใช้พร้อมแปลสดได้ **เมื่อ Area to read ของแปลสดไม่ใช่ Whole picture** (ตีความประโยคสุดท้ายของผู้ใช้แบบนี้; ถ้าแปลสดเปิดอยู่และอ่าน Whole picture ปุ่ม C ไม่ทำงานและบอกเหตุผล)
+
+ออกแบบ (Architect = subagent จริง, Engineer = ผมเอง, Reviewer = subagent จริง):
+- Engine: `ScreenTextCapture` ตัวที่ 2 (`captureText_`, `setCaptureText`/`captureTextSnapshot`) อยู่ใน fan-out ของ presenter ข้างตัวแปลสด; อ่านทั้งภาพ 3840 กว้าง, interval 500 ms, follow on, 256 บล็อก
+- `LiveTranslation`: presenter แยก `capture_` + state machine (0 ว่าง, 1 กำลังอ่าน/รวบรวมบล็อก 2.5 วิ แล้วล็อกชุดบล็อก "ภาพตอนกด" — ข้อความที่โผล่หลังจากนั้นไม่แปล, 2 แสดง); จบเมื่อบล็อกทั้งหมดหายไปเกินเวลา Keep (ใช้ presenter เดิม รวมกฎ "ข้อความที่เคลื่อนที่หายทันที"), หมดเวลา 120 วิ, ไม่พบข้อความ 8 วิ, เปลี่ยน/หยุดแหล่ง, เปลี่ยน provider/โมเดล/ภาษาเป้าหมาย. กด C ซ้ำขณะแสดง = ถ่ายภาพใหม่; ขณะอ่านอยู่ = ไม่ทำอะไร. ใช้ผู้ให้บริการแปล/คิวคำขอ (`request_`) เดียวกับแปลสด (คำขอ capture ได้ก่อนเมื่อว่าง) ไม่แตะ `enabled`/ini; ปิดแปลสดอยู่ก็ทำงาน (เริ่ม llama-server เองและปล่อยหลังว่าง 60 วิ)
+- วาด: `SubtitleLine` มี `snapshot` + `overlayBackground/overlayBlurStrength/overlayFontMode` ต่อบรรทัด (override ค่า view เฉพาะบรรทัด) → วาดคู่กับแปลสดใน overlay ชั้นเดียว ไม่รั่วค่าข้ามกัน; ค่าตายตัวอยู่ใน `CaptureTranslationStyle` (LiveOverlayLayout.h); ปุ่ม S ไม่ซ่อนข้อความจาก C; Recording/กล้องเสมือนได้กล่องดำแทนเบลอ (เหมือนแปลสด)
+- ปุ่ม: shortcut `captureTranslate` (ค่าเริ่ม C, เปลี่ยนได้ใน Settings → Shortcuts, 37 actions), แถว "Translate the screen now" + ปุ่มในหน้าต่าง Live translation, i18n 11 ภาษา (9 ข้อความใหม่)
+
+ผลทดสอบ: presenter `alive()` (4), SubtitleOverlay per-line Smudge/blur (3), LiveTranslation capture (20: gate Whole picture, ปิดแปลสด, 2 บล็อกแปลถูก, ข้อความหลังกดไม่แปล, hold, จบเอง, กดซ้ำ, error, เปลี่ยนแหล่ง/หยุดเล่น, ไม่ยกเลิกคำขอของแปลสด — ล้มก่อนแก้), hotkey (4), QML (แถว+ปุ่ม), D3D12+Windows OCR จริง: ตัวอ่าน 2 ตัวพร้อมกันใน fan-out เดียวกัน (ตัวเต็มภาพเจอข้อความ, ตัวแถบบนไม่เจอและอ่านต่อ, `record()` ช้าสุด ~1.2 ms)
+แก้ตาม Reviewer: ตัวจัดการ server ตายเมื่อแปลสดปิด, ไม่ยกเลิกคำขอของแปลสดตอนกด C, สถานะ stale/ปุ่มไม่อัปเดตตาม playback, retry backoff แยก, ตรวจค่าก่อนยกเลิกใน setLocalModel
+ยังไม่ได้ทำ/ไม่ได้ทดสอบ: กับ capture card/เกมจริง, ความเร็ว OCR 3840 กว้างจริง (เวลารอหลังกด), frame pacing ตอนอ่าน 2 ตัว (ไม่ได้รัน frame-pacing-60hz-gate), ปุ่ม Esc/ปิดข้อความ C ก่อนหมดเวลา (ไม่มี — รอ hold หรือกด C ใหม่)

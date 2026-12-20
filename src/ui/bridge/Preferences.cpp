@@ -893,6 +893,7 @@ const QVariantMap& shortcutDefaults() {
         {"prevTrack", "PgUp"}, {"nextTrack", "PgDown"},
         {"rotateVideo", "Ctrl+R"},
         {"liveSubtitleHide", "S"}, // toggles: the live translation is not drawn on the picture while hidden
+        {"captureTranslate", "C"}, // translates everything on the picture now, once, over its source (works with the live translation off)
         {"subtitleToggle", "B"}, {"subtitleDelayBack", "Z"}, {"subtitleDelayForward", "X"},
         {"subtitleCyclePrimary", "T"}, {"subtitleCycleSecondary", "Y"},
         {"openFile", "Ctrl+O"}, {"openUrl", "Ctrl+U"}, {"exportPage", "Ctrl+E"},
@@ -1114,6 +1115,12 @@ bool QmlPlayerBridge::eventFilter(QObject* watched, QEvent* event) {
             const QKeySequence hide(shortcuts().value("liveSubtitleHide").toString(), QKeySequence::PortableText);
             if (!hide.isEmpty() && hide[0].toCombined() == pressed && !typing && !onboarding && liveTranslation_->enabled()) {
                 if (type == QEvent::KeyPress) liveTranslation_->toggleCaptionsHidden();
+                return true;
+            }
+            // Pressed: everything on the picture now is translated once and drawn over its source (see LiveTranslation::startCapture).
+            const QKeySequence capture(shortcuts().value("captureTranslate").toString(), QKeySequence::PortableText);
+            if (!capture.isEmpty() && capture[0].toCombined() == pressed && !typing && !onboarding) {
+                if (type == QEvent::KeyPress && liveTranslation_->startCapture()) veyra::log::info("live-translate", "capture translation started");
                 return true;
             }
         }

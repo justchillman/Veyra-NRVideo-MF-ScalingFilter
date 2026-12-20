@@ -112,6 +112,11 @@ QtObject {
     property QtObject liveTranslation: QtObject {
         property bool captionsHidden: false
         property bool regionPreview: false
+        property int captureState: 0
+        property bool captureAvailable: true
+        property string captureStatus: ""
+        property int captureStarts: 0
+        function startCapture() { captureStarts += 1; captureState = 1; return true }
         function setCaptionsHidden(hidden) { captionsHidden = hidden }
         property bool supported: true
         property bool screenTextSupported: true

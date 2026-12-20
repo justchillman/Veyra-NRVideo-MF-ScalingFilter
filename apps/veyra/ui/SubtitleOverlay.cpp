@@ -52,6 +52,7 @@ std::wstring signatureOf(const std::vector<SubtitleLine>& lines,const SubtitleVi
             reinterpret_cast<uintptr_t>(line.ass.get()),line.posX,line.posY,line.maximumLines,
             line.scaleOverride.value_or(-1),line.shadowOffset.value_or(-1));
         signature+=std::format(L"O{}:{}|",line.outlineThickness.value_or(-1),line.outlineRgb.has_value()?int64_t(*line.outlineRgb):int64_t(-1));
+        if(line.snapshot)signature+=std::format(L"C{}:{}:{}|",line.overlayBackground.value_or(-1),line.overlayFontMode.value_or(-1),line.overlayBlurStrength.value_or(-1));
         if(line.anchor)signature+=std::format(L"A{}:{}:{}:{}:{}:{}|",line.anchor->u0,line.anchor->v0,line.anchor->u1,line.anchor->v1,line.anchor->lines,line.anchor->lineHeight);
         signature+=line.liveCaption?L"L":L"T";
         if(line.gameSubSource!=GameSubSource::Unknown) signature+=std::format(L"S{}",static_cast<int>(line.gameSubSource));
@@ -95,6 +96,7 @@ struct Line {
     float anchorX=0,anchorY=0;           // top-left of the text
     Gdiplus::RectF back;                 // the box behind the text (the text itself when there is none)
     float blurRadius=0;                  // canvas pixels, for the blur under the box
+    int background=0;                    // the line's own Sub background (view's unless the line says otherwise)
 };
 } // namespace
 
@@ -340,8 +342,9 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                         float(line.anchor->u0) + du, float(line.anchor->v0) + dv}, float(width), float(height), float(view.videoWidth), float(view.videoHeight));
                     if (lineRect.valid()) sourceLinePx = std::min(lineRect.w, lineRect.h);
                 }
-                fontPixels = overlayFontPixels(view.overlayFontMode, fontPixels, sourceLinePx, 1, anchorPicture.h);
-                entry.blurRadius = std::max(2.0f, sourceLinePx * (0.3f + 0.012f * float(std::clamp(view.overlayBlurStrength, 0, 100))));
+                entry.background = line.overlayBackground.value_or(view.overlayBackground);
+                fontPixels = overlayFontPixels(line.overlayFontMode.value_or(view.overlayFontMode), fontPixels, sourceLinePx, 1, anchorPicture.h);
+                entry.blurRadius = std::max(2.0f, sourceLinePx * (0.3f + 0.012f * float(std::clamp(line.overlayBlurStrength.value_or(view.overlayBlurStrength), 0, 100))));
                 fontPixels = std::round(fontPixels); // whole pixels: no size change from a fraction
                 // pinned at the source's top-left and as wide as the source (a little more: 5%), growing downwards when the
                 // translation is longer; never narrower than a few letters and never past the edge of the picture
@@ -364,7 +367,7 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                     fontPixels = std::max(minimum, fontPixels * .9f);
                 }
             }
-            if (anchored && view.overlayFontMode == 1) {
+            if (anchored && line.overlayFontMode.value_or(view.overlayFontMode) == 1) {
                 // Match source: a long translation is made a little smaller to stay near its source box, but never below
                 // three quarters of the size of the source text (beyond that it grows downwards).
                 const float limit = std::max(anchorSource.h * 1.4f, kOverlayMinFontPx * 1.4f);
@@ -441,7 +444,7 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                 }
                 const OverlayRect text{entry.source.x, entry.source.y, entry.bounds.Width, entry.bounds.Height}; // pinned to the top-left corner of the source box
                 OverlayRect back = text;
-                if (view.overlayBackground != 0) {
+                if (entry.background != 0) {
                     const float c = float(dipForDpi(effectiveDpi, 2));
                     const float x0 = std::min(text.x - pad, entry.source.x - c), y0 = std::min(text.y - pad, entry.source.y - c);
                     const float x1 = std::max(text.right() + pad, entry.source.right() + c), y1 = std::max(text.bottom() + pad, entry.source.bottom() + c);
@@ -542,12 +545,12 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
             const Color primary(Color::MakeARGB(byte((style.primary >> 24) & 0xFF), byte((style.primary >> 16) & 0xFF), byte((style.primary >> 8) & 0xFF), byte(style.primary & 0xFF)));
             float bgInflate = 0.0f;
             if (entry.anchored) {
-                if (view.overlayBackground != 0) {
+                if (entry.background != 0) {
                     // Blur: the compositor blurs the picture under the box (a faint tint here keeps the text readable);
                     // when it cannot, or for the black box, a box is drawn here (blur falls back to a mostly opaque one).
-                    const bool smudge = view.overlayBackground == 3;
-                    const bool blur = (view.overlayBackground == 1 || smudge) && view.overlayBlurAvailable; // the compositor draws both
-                    const int percent = blur ? 0 : std::clamp(view.overlayBackground == 2 ? view.overlayOpacity : std::max(view.overlayOpacity, 90), 0, 100);
+                    const bool smudge = entry.background == 3;
+                    const bool blur = (entry.background == 1 || smudge) && view.overlayBlurAvailable; // the compositor draws both
+                    const int percent = blur ? 0 : std::clamp(entry.background == 2 ? view.overlayOpacity : std::max(view.overlayOpacity, 90), 0, 100);
                     float feather = 0.0f;
                     if (blur) {
                         // the tint fades out over the same feather as the blur (compositor: blurFeatherPx), as nested layers

@@ -169,6 +169,21 @@ DialogLayer {
             }
         }
         VRow {
+            objectName: "live-translation-capture-row"
+            visible: root.translation !== null
+            label: qsTr("翻译当前画面")
+            hintBelow: true
+            hint: root.translation && root.translation.captureStatus.length > 0 ? root.translation.captureStatus
+                : qsTr("按一下键盘上的 %1 键，把此刻画面上的所有文字翻译一次并盖在原文上，保留时间按「原文消失后保留译文」设置；不需要打开实时翻译，也可以和实时翻译同时使用（此时识别区域不能是整个画面）。外观是固定的，不跟随实时翻译的设置。可在「设置 → 快捷键」里改键。")
+                    .arg(((veyra.shortcuts && veyra.shortcuts.captureTranslate) || "C").toUpperCase())
+            VButton {
+                objectName: "live-translation-capture"
+                text: qsTr("翻译画面")
+                enabled: root.translation !== null && root.translation.captureAvailable && root.translation.captureState !== 1
+                onClicked: root.translation.startCapture()
+            }
+        }
+        VRow {
             visible: root.supported && root.source === 1
             label: qsTr("语音识别")
             hintBelow: true

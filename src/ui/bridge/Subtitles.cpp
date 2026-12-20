@@ -57,6 +57,18 @@ void QmlPlayerBridge::requestSubtitleScan(const std::wstring& path, const std::w
     if (server) i.subStatus = tr("字幕将在视频缓冲好后读取");
     i.subGeneration = i.subLoader->request(path, sidecarHint);
 }
+namespace {
+// The blocks a screen text reader found, as the live translation takes them.
+std::vector<LiveTranslation::ScreenBlockInput> translationBlocks(const engine::ScreenTextStatus& onScreen) {
+    std::vector<LiveTranslation::ScreenBlockInput> blocks;
+    blocks.reserve(onScreen.blocks.size());
+    for (const auto& b : onScreen.blocks)
+        blocks.push_back({b.id, QString::fromStdWString(b.text), QRectF(b.u0, b.v0, double(b.u1) - b.u0, double(b.v1) - b.v0),
+                          b.lines, double(b.lineH), b.missedReads, b.unseenMs, b.movingLostMs, b.recentlyMoving, b.pictureChanged, b.followLostMs, b.panning, b.hasColor, b.rgb});
+    return blocks;
+}
+} // namespace
+
 void QmlPlayerBridge::tickSubtitles() {
     auto& i = *impl_;
     bool changed = false;
@@ -195,13 +207,31 @@ void QmlPlayerBridge::tickSubtitles() {
                                            onScreen.error.empty() ? QString() : uiText(onScreen.error),
                                            QString::fromStdWString(onScreen.reading), int(onScreen.words));
         if (liveTranslation_->overlayActive()) {
-            std::vector<LiveTranslation::ScreenBlockInput> blocks;
-            blocks.reserve(onScreen.blocks.size());
-            for (const auto& b : onScreen.blocks)
-                blocks.push_back({b.id, QString::fromStdWString(b.text), QRectF(b.u0, b.v0, double(b.u1) - b.u0, double(b.v1) - b.v0),
-                                  b.lines, double(b.lineH), b.missedReads, b.unseenMs, b.movingLostMs, b.recentlyMoving, b.pictureChanged, b.followLostMs, b.panning, b.hasColor, b.rgb});
-            liveTranslation_->acceptScreenBlocks(blocks);
+            liveTranslation_->acceptScreenBlocks(translationBlocks(onScreen));
         }
+    }
+    // Capture translation (the C key): a second reader reads the whole picture while it is wanted, beside the live one.
+    if (gameSubEnabled() && liveTranslation_->captureActive()) liveTranslation_->cancelCapture();
+    const bool captureText = liveTranslation_->captureActive();
+    engine::ScreenTextOptions captureOptions;
+    if (captureText) {
+        captureOptions.x = 0.0f; captureOptions.y = 0.0f; captureOptions.w = 1.0f; captureOptions.h = 1.0f;
+        captureOptions.centeredOnly = false;
+        captureOptions.language = liveTranslation_->screenTextLanguage().toStdWString();
+        captureOptions.intervalMs = 500;
+        captureOptions.blocks = true;
+        captureOptions.follow = true;                     // the box keeps up with moving text (like the live one)
+        captureOptions.maxOcrWidth = 3840u;               // read as it is, even on a 4K picture: this is one read, not a stream
+        captureOptions.maxBlocks = 256u;                  // no limit on the blocks
+    }
+    if (captureText != i.captureTextOn || (captureText && !(captureOptions == i.captureTextOptions))) {
+        i.engine.setCaptureText(captureText, captureOptions);
+        i.captureTextOn = captureText;
+        i.captureTextOptions = captureOptions;
+    }
+    if (captureText) {
+        const auto onScreen = i.engine.captureTextSnapshot();
+        liveTranslation_->acceptCaptureBlocks(translationBlocks(onScreen), onScreen.error.empty() ? QString() : uiText(onScreen.error));
     }
     drawSubtitleOverlay();
 }
@@ -475,8 +505,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
     const auto outlineFor = [&](uint32_t fillRgb) -> std::optional<uint32_t> {
         if (liveOutlineColor == 0) return std::nullopt; // black, as before
         if (liveOutlineColor == 1) return 0xFFFFFFu;
-        const unsigned brightness = (((fillRgb >> 16) & 0xFFu) * 2126u + ((fillRgb >> 8) & 0xFFu) * 7152u + (fillRgb & 0xFFu) * 722u) / 10000u;
-        return brightness >= 128u ? 0x000000u : 0xFFFFFFu;
+        return autoOutline(fillRgb);
     };
     const int liveOutline = i.prefInt("liveSubtitleOutline", -1); // -1: the usual thin border; 0..8: an opaque black one of this thickness
     const int liveLines = i.prefInt("liveSubtitleLines", 0);
@@ -515,6 +544,32 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
                 text += std::format(" [id{} {:.3f},{:.3f},{:.3f},{:.3f} lh{:.4f} \"{}\"]", c.id, c.box.left(), c.box.top(), c.box.right(), c.box.bottom(),
                                     c.lineHeight, c.original.left(24).toStdString());
             if (text != lastLogged) { lastLogged = text; veyra::log::info("overlay-debug", text); }
+        }
+    }
+    // The capture translation (the C key): drawn beside the live one with an appearance of its own that does not follow the live settings:
+    // Smudge background at 100% blur, a 1 px shadow, no outline (colour Auto), the Font size as it is, black or white letters by the source's
+    // brightness. The hold time is the one of the live overlay.
+    if (!gameSub && liveTranslation_->captureActive()) {
+        view.overlayBlurAvailable = !i.engine.displayOverlays().subtitles.blurUnavailable.load(std::memory_order_relaxed);
+        view.overlayOpacity = std::clamp(i.prefInt("liveOverlayBackgroundOpacity", 85), 0, 100);
+        for (const auto& c : liveTranslation_->captureCaptions()) {
+            SubtitleLine line;
+            line.text = c.translated.toStdWString();
+            line.liveCaption = true;
+            line.snapshot = true;
+            line.overlayBackground = CaptureTranslationStyle::background;
+            line.overlayBlurStrength = CaptureTranslationStyle::blurStrength;
+            line.overlayFontMode = CaptureTranslationStyle::fontMode;
+            line.style.alignment = 2;
+            const uint32_t fill = sourceLetterRgb(c.hasColor, c.rgb, 0x00ffffffu); // black or white only
+            line.style.primary = (0xffu << 24) | fill;
+            line.scaleOverride = liveScale;
+            line.shadowOffset = CaptureTranslationStyle::shadowOffset;
+            line.outlineThickness = CaptureTranslationStyle::outline;
+            line.outlineRgb = autoOutline(fill);
+            line.maximumLines = 0;
+            line.anchor = SubtitleAnchor{c.box.left(), c.box.top(), c.box.right(), c.box.bottom(), c.lines, c.lineHeight};
+            draw.push_back(std::move(line));
         }
     }
     // GameSub captions are drawn by the offscreen Qt Quick HUD renderer;
@@ -556,7 +611,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
         // Held S: the translated captions are not drawn on the picture (the recording and the virtual camera still get them)
         if (liveTranslation_->captionsHidden()) {
             std::vector<SubtitleLine> shown;
-            for (const auto& line : draw) if (!line.liveCaption) shown.push_back(line);
+            for (const auto& line : draw) if (!line.liveCaption || line.snapshot) shown.push_back(line);
             i.displaySubtitleRasterizer.rasterize(dispW, dispH, dpi, shown, view, img, unchanged);
         } else {
             i.displaySubtitleRasterizer.rasterize(dispW, dispH, dpi, draw, view, img, unchanged);

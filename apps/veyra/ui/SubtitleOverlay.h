@@ -49,6 +49,10 @@ struct SubtitleLine {
     // Live captions: the colour of the border (0xRRGGBB); unset: black.
     std::optional<uint32_t> outlineRgb;
     std::optional<SubtitleAnchor> anchor; // live translation over its source text
+    // The translation of one screen made by the capture key (C): drawn beside the live one with an appearance of its own. Each of these, when set,
+    // replaces the same field of SubtitleView for this line only; `snapshot` lines are also not hidden by the hide key.
+    bool snapshot=false;
+    std::optional<int> overlayBackground, overlayFontMode, overlayBlurStrength;
 };
 struct SubtitleView {
     double liveX=-1,liveY=-1;          // Normalized position of the entire live-caption block.

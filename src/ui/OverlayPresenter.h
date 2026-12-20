@@ -163,6 +163,8 @@ public:
     }
     void clear() { entries_.clear(); }
     bool empty() const { return entries_.empty(); }
+    // Blocks that are still on screen (translated or not): what is left to show.
+    size_t alive() const { return size_t(std::ranges::count_if(entries_, [](const Entry& e) { return e.eligible && !e.gone; })); }
 
     static double area(const Box& b) { return std::max(0.0, double(b.u1 - b.u0)) * std::max(0.0, double(b.v1 - b.v0)); }
     static double overlapOfSmaller(const Box& a, const Box& b) {

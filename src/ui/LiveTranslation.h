@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <deque>
 #include <optional>
+#include <set>
 
 namespace veyra::ui {
 class LiveTranslation final : public QObject {
@@ -29,6 +30,11 @@ class LiveTranslation final : public QObject {
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY changed)
     // While the settings dialog is open, the part of the picture that is read (Area to read) is outlined on the video. Never saved.
     Q_PROPERTY(bool regionPreview READ regionPreview WRITE setRegionPreview NOTIFY changed)
+    // The capture key (C): one translation of everything on the picture now, drawn over its source. 0 none, 1 reading the picture, 2 showing.
+    // Works with the live translation on or off (not while the live one reads the Whole picture).
+    Q_PROPERTY(int captureState READ captureState NOTIFY changed)
+    Q_PROPERTY(bool captureAvailable READ captureAvailable NOTIFY changed)
+    Q_PROPERTY(QString captureStatus READ captureStatus NOTIFY changed)
     // While on, the translated captions are not drawn on the picture (the source text is all there is to see). Toggled by the S key
     // (the "liveSubtitleHide" shortcut) or the switch in the Live translation settings; never saved: a restart shows them, and so does turning the live translation off.
     Q_PROPERTY(bool captionsHidden READ captionsHidden NOTIFY hiddenChanged)
@@ -152,6 +158,17 @@ public:
     Q_INVOKABLE void setCaptionsHidden(bool hidden);
     Q_INVOKABLE void toggleCaptionsHidden() { setCaptionsHidden(!captionsHeldHidden_); }
     bool overlayActive() const;
+    // Capture translation (the C key): see captureState above.
+    int captureState() const { return captureState_; }
+    bool captureActive() const { return captureState_ != 0; }
+    QString captureStatus() const { return captureStatus_; }
+    bool captureAvailable() const;
+    // Starts reading and translating the picture now (again, when one is showing); false: not possible now (captureStatus says why).
+    Q_INVOKABLE bool startCapture();
+    Q_INVOKABLE void cancelCapture();
+    // The blocks the second reader found on the whole picture (call while captureActive()); error: the reader failed.
+    void acceptCaptureBlocks(const std::vector<ScreenBlockInput>& blocks, const QString& error);
+    std::vector<OverlayCaption> captureCaptions() const;
     // maxBlocks: blocks translated at once (0: no limit)
     // A moving block (a bubble over a running character) that is no longer found goes at once; holdMs only applies to blocks that stood still.
     void setOverlay(bool requested, int holdMs, int maxBlocks = 32);
@@ -208,6 +225,7 @@ private:
         QString cacheKey;
         qint64 screenStart = -1;
         bool overlay = false;
+        bool capture = false;   // a block of the capture translation (the C key)
         int phrases = 1;
         std::vector<qint64> wordEnds;
     };
@@ -234,6 +252,9 @@ private:
     void stepScreenPresenter();
     void tickOverlay(qint64 now);
     bool resolveOverlayLocally();
+    bool resolveLocally(OverlayPresenter<QString>& presenter);
+    void tickCapture(qint64 now);
+    void finishCapture(const QString& status);
     void tickScreen(qint64 now);
     void serverNotListening(qint64 now);
     bool usingGpu() const { return useGpu_ && !gpuFailed_ && assets_.vulkanRuntimeInstalled(); }
@@ -277,6 +298,12 @@ private:
     CaptionPresenter<DisplayCaption> screenPresenter_;
     OverlayPresenter<QString> overlay_;
     bool overlayRequested_ = false;
+    OverlayPresenter<QString> capture_;      // the capture translation: its own blocks, apart from the live ones
+    int captureState_ = 0;
+    QString captureStatus_;
+    std::set<quint64> captureIds_;           // the blocks of the picture as it was when the key was pressed (later ones are not translated)
+    qint64 captureStartedAt_ = 0, captureGatherAt_ = 0, captureServerUntil_ = 0, captureFailureResetAt_ = 0, captureRetryAt_ = 0, captureStatusClearAt_ = 0;
+    bool requestIsCapture_ = false;          // the request in flight (request_) is a capture's, not the live translation's
     bool regionPreview_ = false;
     bool captionsHeldHidden_ = false, restoring_ = false;
     int overlayHoldMs_ = 800, overlayMaxBlocks_ = 32;

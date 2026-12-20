@@ -259,7 +259,7 @@ LiveTranslation::LiveTranslation(const QString& directory, QObject* parent)
         setStatus(tr("字幕读取已停止，请重新启用"));
     });
     connect(&server_, &QProcess::started, this, [this] {
-        if (!enabled_ || provider_ != Local) { server_.kill(); return; }
+        if ((!enabled_ && captureState_ == 0) || provider_ != Local) { server_.kill(); return; }
         serverJob_ = attachLocalWorkerJob(DWORD(server_.processId()));
         if (!serverJob_) {
             serverFailed_ = true;
@@ -268,14 +268,14 @@ LiveTranslation::LiveTranslation(const QString& directory, QObject* parent)
         }
     });
     connect(&server_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (enabled_ && provider_ == Local && error == QProcess::FailedToStart) {
+        if ((enabled_ || captureState_ != 0) && provider_ == Local && error == QProcess::FailedToStart) {
             serverFailed_ = true;
             setStatus(tr("无法启动本地翻译进程"));
         }
     });
     connect(&server_, &QProcess::finished, this, [this] {
         if (serverJob_) CloseHandle(std::exchange(serverJob_, nullptr));
-        if (enabled_ && provider_ == Local && serverPort_) {
+        if ((enabled_ || captureState_ != 0) && provider_ == Local && serverPort_) {
             if (usingGpu()) {
                 gpuFailed_ = true;
                 stopLocal();
@@ -339,6 +339,8 @@ void LiveTranslation::setLocalModel(QString value) {
     refreshLocalModels();
     // Only the default or a file the folder holds now (a name is never a path).
     if (!value.isEmpty() && (!TranslationAssets::validUserModelName(value) || !localModels_.contains(value))) return;
+    cancelCapture();
+    if (!enabled_) stopLocal();
     const bool enabled = enabled_;
     setEnabled(false); // stops the server running the old model; the next one starts with the new file
     cancelRequest();   // a reply from the old model must not show up after the switch
@@ -504,9 +506,9 @@ void LiveTranslation::setEnabled(bool value) {
             : recognitionSource_ == ScreenText ? tr("正在启动画面文字识别…") : QString{};
         timer_.start();
     } else {
-        timer_.stop();
+        // a capture translation (the C key) in progress keeps the timer and the translation server it uses
+        if (captureState_ == 0) { timer_.stop(); stopLocal(); }
         if (reader_.state() != QProcess::NotRunning) reader_.kill();
-        stopLocal();
         summarize(clock_.elapsed());
         status_.clear();
     }
@@ -522,6 +524,8 @@ void LiveTranslation::setCaptionsHidden(bool hidden) {
 
 void LiveTranslation::setProvider(int value) {
     if (value < Local || value > MyMemory || provider_ == value) return;
+    cancelCapture();
+    if (!enabled_) stopLocal();
     setEnabled(false);
     provider_ = value;
     if (provider_ == MyMemory && sourceLanguage_.isEmpty()) sourceLanguage_ = QStringLiteral("en");
@@ -587,11 +591,13 @@ void LiveTranslation::acceptScreenText(const QString& text, bool ready, const QS
     if (active_ && ready && !overlayActive()) acceptScreenLine(text.left(500));
 }
 
-void LiveTranslation::acceptScreenBlocks(const std::vector<ScreenBlockInput>& blocks) {
-    if (!overlayActive() || !active_ || !captionsOpen_ || !screenError_.isEmpty()) return;
+// The blocks the screen text reader reports, as the presenter wants them; `only`: just these ids (null: all).
+static std::vector<OverlayPresenter<QString>::Source> overlaySources(const std::vector<LiveTranslation::ScreenBlockInput>& blocks,
+                                                                     const std::set<quint64>* only) {
     std::vector<OverlayPresenter<QString>::Source> sources;
     sources.reserve(blocks.size());
     for (const auto& b : blocks) {
+        if (only && !only->contains(b.id)) continue;
         OverlayPresenter<QString>::Source s;
         s.id = b.id;
         s.text = b.text.left(500);
@@ -609,6 +615,12 @@ void LiveTranslation::acceptScreenBlocks(const std::vector<ScreenBlockInput>& bl
         s.rgb = b.rgb;
         sources.push_back(std::move(s));
     }
+    return sources;
+}
+
+void LiveTranslation::acceptScreenBlocks(const std::vector<ScreenBlockInput>& blocks) {
+    if (!overlayActive() || !active_ || !captionsOpen_ || !screenError_.isEmpty()) return;
+    const auto sources = overlaySources(blocks, nullptr);
     bool changed = overlay_.sync(sources, overlayHoldMs_, size_t(overlayMaxBlocks_));
     changed = resolveOverlayLocally() || changed;
     if (changed) emit captionChanged();
@@ -616,21 +628,26 @@ void LiveTranslation::acceptScreenBlocks(const std::vector<ScreenBlockInput>& bl
 
 // Blocks whose translation needs no request: already in the language asked for, or translated before.
 bool LiveTranslation::resolveOverlayLocally() {
+    const bool shown = resolveLocally(overlay_);
+    if (shown) setStatus(tr("实时翻译运行中"));
+    return shown;
+}
+
+bool LiveTranslation::resolveLocally(OverlayPresenter<QString>& presenter) {
     bool shown = false;
     const auto now = clock_.elapsed();
-    for (const auto& item : overlay_.pending()) {
+    for (const auto& item : presenter.pending()) {
         const QString language = screenTextLanguage();
         QString translation = sameLanguageCaption(item.source, language, targetLanguage_);
         if (translation.isEmpty()) {
             if (const auto* cached = cache_.object(cacheKey(language, item.source))) translation = *cached;
         }
         if (translation.isEmpty()) continue;
-        if (overlay_.ready(item.id, item.source, std::move(translation))) {
+        if (presenter.ready(item.id, item.source, std::move(translation))) {
             shown = true;
             if (displayDelays_.size() < 256) displayDelays_.push_back(clock_.elapsed() - now);
         }
     }
-    if (shown) setStatus(tr("实时翻译运行中"));
     return shown;
 }
 
@@ -681,6 +698,7 @@ void LiveTranslation::setTargetLanguage(QString value) {
     if (!languageCode(value) || targetLanguage_ == value) return;
     targetLanguage_ = std::move(value);
     settings_.setValue(QStringLiteral("target"), targetLanguage_);
+    cancelCapture();
     resetCaption();
     emit changed();
 }
@@ -745,10 +763,13 @@ void LiveTranslation::deleteRecognitionModel() { asr_.removeModel(); }
 void LiveTranslation::setPlayback(quint64 session, bool active, bool discontinuity) {
     const bool sourceChanged = session_ != session;
     if (!sourceChanged && active_ == active && !discontinuity) return;
+    const bool availabilityChanged = active_ != active;
     session_ = session;
     active_ = active;
     asr_.setPlayback(active, sourceChanged || discontinuity);
+    if (captureState_ != 0 && (sourceChanged || !active)) cancelCapture();
     if (enabled_) resetCaption();
+    if (availabilityChanged) emit changed(); // the capture button is offered only while something plays
 }
 
 void LiveTranslation::readCaptions() {
@@ -1055,8 +1076,162 @@ void LiveTranslation::resetCaption() {
     if (wasShown) emit captionChanged();
 }
 
+// ---- Capture translation (the C key) ----------------------------------------------------------------------------------------------
+// One translation of the whole picture as it is when the key is pressed. The blocks the second reader finds in the first moments are the
+// ones translated (text that appears later is not); they are shown over their source for as long as it stays on screen and the "Keep
+// translation after source disappears" time after, then it ends and the reader stops. It has a presenter of its own and works with the live
+// translation off or on, but not while that one reads the whole picture (it would only translate the same text twice).
+namespace {
+constexpr qint64 captureGatherMs = 2500;      // blocks found within this time of the first one are the picture "as it was"
+constexpr qint64 captureNoTextMs = 8000;      // nothing found by then: nothing to translate
+constexpr qint64 captureMaxMs = 120000;       // a stuck translation (a server that never answers) is given up
+constexpr qint64 captureServerKeepMs = 60000; // the local model stays loaded this long after a capture: the next key press needs no load
+}
+
+bool LiveTranslation::captureAvailable() const {
+    return active_ && !(enabled_ && recognitionSource_ == ScreenText && screenRegion_ == WholePicture);
+}
+
+bool LiveTranslation::startCapture() {
+    const auto fail = [&](const QString& why) {
+        captureStatus_ = why;
+        captureStatusClearAt_ = clock_.elapsed() + 8000;
+        if (!timer_.isActive()) timer_.start(); // the message is taken down again by tickCapture
+        emit changed();
+        return false;
+    };
+    if (!active_) return fail(tr("播放或连接片源后才能翻译画面"));
+    if (!captureAvailable()) return fail(tr("实时翻译正在读取整个画面，无需再翻译整个画面"));
+    if (!sourceSupported() && recognitionSource_ == ScreenText) return fail(tr("画面文字识别需要 Windows 10 或更新版本"));
+    if (provider_ == OpenAi && (completionEndpoint(apiBase_).isEmpty() || apiModel_.isEmpty()))
+        return fail(tr("请填写 HTTPS 接口地址和模型名，本机服务可使用 HTTP"));
+    if (captureState_ == 1) return true; // still reading: the picture it is reading is the one the key was pressed for
+    const auto now = clock_.elapsed();
+    if (requestIsCapture_) cancelRequest(); // a request of the old capture may be out (never the live translation's)
+    capture_.clear();
+    captureIds_.clear();
+    captureStartedAt_ = now;
+    captureGatherAt_ = 0;
+    captureFailureResetAt_ = 0;
+    captureRetryAt_ = 0;
+    captureState_ = 1;
+    captureStatus_ = tr("正在读取画面文字…");
+    captureStatusClearAt_ = 0;
+    if (!enabled_) {
+        // the live translation is off: the files and the server are looked at here
+        assets_.refreshInstalled();
+        localModels_ = assets_.userModels();
+        if (!localModel_.isEmpty() && !localModels_.contains(localModel_)) localModel_.clear();
+        serverFailed_ = false;
+        gpuFailed_ = false;
+    }
+    if (!timer_.isActive()) timer_.start();
+    emit changed();
+    emit captionChanged();
+    return true;
+}
+
+void LiveTranslation::cancelCapture() {
+    if (captureState_ == 0) return;
+    finishCapture(QString{});
+}
+
+void LiveTranslation::finishCapture(const QString& status) {
+    const bool wasShown = !capture_.visible().empty();
+    captureState_ = 0;
+    captureStatus_ = status;
+    capture_.clear();
+    captureIds_.clear();
+    captureServerUntil_ = clock_.elapsed() + captureServerKeepMs;
+    captureStatusClearAt_ = status.isEmpty() ? 0 : clock_.elapsed() + 8000;
+    if (requestIsCapture_) cancelRequest(); // the live translation waits for nothing a capture left out
+    emit changed();
+    if (wasShown) emit captionChanged();
+}
+
+std::vector<LiveTranslation::OverlayCaption> LiveTranslation::captureCaptions() const {
+    std::vector<OverlayCaption> out;
+    if (captureState_ == 0 || !active_) return out;
+    for (const auto& item : capture_.visible())
+        out.push_back({item.id, item.source, item.translation,
+                       QRectF(item.box.u0, item.box.v0, item.box.u1 - item.box.u0, item.box.v1 - item.box.v0), item.lines, double(item.lineH), item.hasColor, item.rgb});
+    return out;
+}
+
+void LiveTranslation::acceptCaptureBlocks(const std::vector<ScreenBlockInput>& blocks, const QString& error) {
+    if (captureState_ == 0) return;
+    const auto now = clock_.elapsed();
+    if (!error.isEmpty()) { finishCapture(error); return; }
+    if (captureState_ == 1) {
+        if (blocks.empty()) {
+            if (now - captureStartedAt_ > captureNoTextMs) finishCapture(tr("画面上没有找到文字"));
+            return;
+        }
+        if (!captureGatherAt_) captureGatherAt_ = now;
+        if (now - captureGatherAt_ >= captureGatherMs) {
+            captureState_ = 2; // the picture is as it was found: blocks that come later are not part of it
+            captureStatus_ = tr("正在翻译画面…");
+            emit changed();
+        } else {
+            for (const auto& b : blocks) captureIds_.insert(b.id);
+        }
+    }
+    // no limit on the blocks (0): every text of the picture is translated
+    bool changed = capture_.sync(overlaySources(blocks, &captureIds_), overlayHoldMs_, 0);
+    changed = resolveLocally(capture_) || changed;
+    if (captureState_ == 2 && capture_.alive() == 0) { finishCapture(QString{}); return; }
+    if (changed) emit captionChanged();
+}
+
+void LiveTranslation::tickCapture(qint64 now) {
+    if (captureState_ == 0) {
+        // a message about the last capture (no text found, a timeout) is taken down after a while
+        if (captureStatusClearAt_ && now >= captureStatusClearAt_) {
+            captureStatusClearAt_ = 0;
+            captureStatus_.clear();
+            emit changed();
+        }
+        // the model the capture loaded is let go a while after the last one (when the live translation is not using it)
+        if (!enabled_) {
+            if (serverPort_ && now > captureServerUntil_) stopLocal();
+            if (!serverPort_ && server_.state() == QProcess::NotRunning && !captureStatusClearAt_) timer_.stop();
+        }
+        return;
+    }
+    if (!active_ || !captureAvailable()) { finishCapture(QString{}); return; }
+    if (now - captureStartedAt_ > captureMaxMs) { finishCapture(tr("翻译超时")); return; }
+    if (now >= captureFailureResetAt_) {
+        capture_.retryFailed();
+        captureFailureResetAt_ = now + 5000;
+    }
+    if (provider_ == Local) {
+        if (downloading()) return;
+        if (!modelInstalled()) {
+            finishCapture(localModel_.isEmpty() ? tr("请先下载本地翻译模型") : tr("所选本地模型文件无效或已被移除"));
+            return;
+        }
+        if (serverFailed_) { finishCapture(status_.isEmpty() ? tr("本地翻译服务启动失败") : status_); return; }
+        if (!serverPort_ && server_.state() == QProcess::NotRunning) startLocal();
+        if (!serverJob_ || server_.state() != QProcess::Running) return;
+    }
+    captureServerUntil_ = now + captureServerKeepMs;
+    const auto todo = capture_.pending();
+    if (todo.empty() || request_ || now < captureRetryAt_) return;
+    if (provider_ == Local && !loopbackListenerIsOwned(serverPort_, DWORD(server_.processId()))) {
+        serverNotListening(now);
+        return;
+    }
+    const auto& item = todo.front();
+    const auto language = screenTextLanguage();
+    Work work{item.id, {item.source, language, sink::recordingClockUs()}, {}, cacheKey(language, item.source), now};
+    work.overlay = true;
+    work.capture = true;
+    requestTranslation(std::move(work));
+}
+
 void LiveTranslation::cancelRequest() {
     requestSentence_ = 0;
+    requestIsCapture_ = false;
     speechRequest_.reset();
     if (auto* reply = std::exchange(request_, nullptr)) {
         reply->disconnect(this);
@@ -1068,6 +1243,8 @@ void LiveTranslation::cancelRequest() {
 void LiveTranslation::tick() {
     const auto now = clock_.elapsed();
     if (now - lastSummaryAt_ >= 10000) summarize(now);
+    tickCapture(now);
+    if (!enabled_) return;
     if (recognitionSource_ == WindowsCaptions && !readerStarted_ && reader_.state() == QProcess::NotRunning) {
         readerStarted_ = true;
         reader_.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--read-live-captions")});
@@ -1236,7 +1413,7 @@ void LiveTranslation::stopLocal() {
 void LiveTranslation::requestTranslation(Work work) {
     const auto& text = work.sentence.text;
     const auto& source = work.sentence.language;
-    const bool speech = recognitionSource_ == VeyraAudio;
+    const bool speech = !work.capture && recognitionSource_ == VeyraAudio;
     requestedAt_ = clock_.elapsed();
     QUrl url;
     QByteArray token, payload;
@@ -1245,7 +1422,7 @@ void LiveTranslation::requestTranslation(Work work) {
             ++failures_;
             if (speech) skipSpeech(work, false);
             else ++skippedSentences_;
-            if (work.overlay) overlay_.failed(work.id, work.sentence.text);
+            if (work.overlay) (work.capture ? capture_ : overlay_).failed(work.id, work.sentence.text);
             setStatus(tr("MyMemory 需要选择原文语言"));
             return;
         }
@@ -1281,6 +1458,7 @@ void LiveTranslation::requestTranslation(Work work) {
     }
     ++requestedCount_;
     requestSentence_ = work.id;
+    requestIsCapture_ = work.capture;
     if (speech) speechRequest_ = work;
     auto* reply = request_;
     reply->setReadBufferSize(maxResponseBytes + 1);
@@ -1290,6 +1468,7 @@ void LiveTranslation::requestTranslation(Work work) {
     connect(reply, &QNetworkReply::finished, this, [this, reply, work = std::move(work)] {
         request_ = nullptr;
         requestSentence_ = 0;
+        requestIsCapture_ = false;
         speechRequest_.reset();
         receiveTranslation(reply, work);
         reply->deleteLater();
@@ -1297,17 +1476,17 @@ void LiveTranslation::requestTranslation(Work work) {
 }
 
 void LiveTranslation::receiveTranslation(QNetworkReply* reply, const Work& work) {
-    if (!enabled_ || !active_) return;
+    if (!(work.capture ? captureState_ != 0 : enabled_) || !active_) return;
     const auto code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const bool screen = work.screenStart >= 0;
-    const bool speech = recognitionSource_ == VeyraAudio;
+    const bool speech = !work.capture && recognitionSource_ == VeyraAudio;
     if (speech && sink::recordingClockUs() - work.sentence.endUs > maxSpeechAgeUs) {
         skipSpeech(work, true);
         return;
     }
     const auto now = clock_.elapsed();
     if (provider_ == Local && code == 503 && now - serverStartedAt_ < (usingGpu() ? 45000 : 20000)) {
-        if (work.overlay) overlayRetryAt_ = now + 350;
+        if (work.overlay) (work.capture ? captureRetryAt_ : overlayRetryAt_) = now + 350;
         else if (!screen) queue_.prepend(work);
         else if (work.id == screenSequence_) {
             screenRequested_ = 0;
@@ -1318,8 +1497,8 @@ void LiveTranslation::receiveTranslation(QNetworkReply* reply, const Work& work)
     }
     const auto retryScreen = [&] {
         if (work.overlay) {
-            overlay_.failed(work.id, work.sentence.text);
-            overlayRetryAt_ = now + screenRetryDelayMs;
+            (work.capture ? capture_ : overlay_).failed(work.id, work.sentence.text);
+            (work.capture ? captureRetryAt_ : overlayRetryAt_) = now + screenRetryDelayMs;
         } else if (screen && work.id == screenSequence_ && screenRetries_ < maxScreenRetries) {
             ++screenRetries_;
             screenRequested_ = 0;
@@ -1371,9 +1550,9 @@ void LiveTranslation::receiveTranslation(QNetworkReply* reply, const Work& work)
     cache_.insert(work.cacheKey, new QString(translation));
     if (work.overlay) {
         // Dropped when its block left the screen or changed while the request was out.
-        if (overlay_.ready(work.id, work.sentence.text, std::move(translation))) {
+        if ((work.capture ? capture_ : overlay_).ready(work.id, work.sentence.text, std::move(translation))) {
             if (displayDelays_.size() < 256) displayDelays_.push_back(std::max<qint64>(0, clock_.elapsed() - requestedAt_));
-            setStatus(tr("实时翻译运行中"));
+            if (!work.capture) setStatus(tr("实时翻译运行中"));
             emit captionChanged();
         }
         return;

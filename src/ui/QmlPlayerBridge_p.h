@@ -424,6 +424,8 @@ struct QmlPlayerBridge::Impl {
     // Live translation's on-screen text source: what the engine was last told.
     bool screenTextOn = false;
     engine::ScreenTextOptions screenTextOptions;
+    bool captureTextOn = false;                       // the second reader, for the capture translation (the C key)
+    engine::ScreenTextOptions captureTextOptions;
     std::wstring subMedia;
     std::wstring subSidecarHint;
     std::atomic<bool> subAligning{false}, subAlignReady{false};
