@@ -1118,6 +1118,7 @@ bool LiveTranslation::startCapture() {
     captureStatus_ = tr("正在读取画面文字…");
     captureStatusClearAt_ = 0;
     captureShownAt_ = 0;
+    captureHeldAtShow_ = false;
     if (!enabled_) {
         // the live translation is off: the files and the server are looked at here
         assets_.refreshInstalled();
@@ -1132,6 +1133,13 @@ bool LiveTranslation::startCapture() {
     return true;
 }
 
+void LiveTranslation::setCaptureKeyHeld(bool held) {
+    if (captureKeyDown_ == held) return;
+    captureKeyDown_ = held;
+    // let go while the translation it asked for is on the picture: it goes now (a hold shows the translation only for as long as it lasts)
+    if (!held && captureState_ == 2 && captureShownAt_ && captureHeldAtShow_) finishCapture(QString{});
+}
+
 void LiveTranslation::cancelCapture() {
     if (captureState_ == 0) return;
     finishCapture(QString{});
@@ -1141,6 +1149,7 @@ void LiveTranslation::finishCapture(const QString& status) {
     const bool wasShown = !capture_.visible().empty();
     captureState_ = 0;
     captureShownAt_ = 0;
+    captureHeldAtShow_ = false;
     captureStatus_ = status;
     capture_.clear();
     captureIds_.clear();
@@ -1195,7 +1204,7 @@ void LiveTranslation::acceptCaptureBlocks(const std::vector<ScreenBlockInput>& a
     // no limit on the blocks (0): every text of the picture is translated
     bool changed = capture_.sync(overlaySources(blocks, &captureIds_), overlayHoldMs_, 0);
     changed = resolveLocally(capture_) || changed;
-    if (captureState_ == 2 && capture_.alive() == 0) { finishCapture(QString{}); return; }
+    if (captureState_ == 2 && capture_.alive() == 0 && !captureKeyDown_) { finishCapture(QString{}); return; }
     if (changed) emit captionChanged();
 }
 
@@ -1215,15 +1224,17 @@ void LiveTranslation::tickCapture(qint64 now) {
         return;
     }
     if (!active_ || !captureAvailable()) { finishCapture(QString{}); return; }
-    if (now - captureStartedAt_ > captureMaxMs) { finishCapture(tr("翻译超时")); return; }
+    const bool heldOnScreen = captureKeyDown_ && captureShownAt_; // held down and drawn: it stays for as long as the key is down
+    if (now - captureStartedAt_ > captureMaxMs && !heldOnScreen) { finishCapture(tr("翻译超时")); return; }
     // Shown for its own time (captureShowMs_: a setting of the capture translation), counted from the moment everything is translated and drawn:
     // then it ends, whether the source text is still on the screen or not.
     if (captureState_ == 2 && !captureShownAt_ && capture_.pending().empty() && !(request_ && requestIsCapture_)) {
         if (capture_.visible().empty()) { finishCapture(QString{}); return; } // nothing could be translated
         captureShownAt_ = now;
+        captureHeldAtShow_ = captureKeyDown_;
         emit captionChanged();
     }
-    if (captureShownAt_ && now - captureShownAt_ >= captureShowMs_) { finishCapture(QString{}); return; }
+    if (captureShownAt_ && !(captureKeyDown_ && captureHeldAtShow_) && now - captureShownAt_ >= captureShowMs_) { finishCapture(QString{}); return; }
     if (now >= captureFailureResetAt_) {
         capture_.retryFailed();
         captureFailureResetAt_ = now + 5000;

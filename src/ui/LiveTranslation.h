@@ -163,6 +163,9 @@ public:
     int captureState() const { return captureState_; }
     bool captureActive() const { return captureState_ != 0; }
     // How long the capture translation stays on the picture once it is drawn (its own setting, apart from the live overlay's hold time).
+    // The capture key is down: a translation drawn while it is held stays until it is let go (then it goes at once); one drawn after the key
+    // was released (a tap) stays for its display time. Set before startCapture() on the press, cleared on the release.
+    void setCaptureKeyHeld(bool held);
     void setCaptureShowMs(int ms) { captureShowMs_ = std::clamp(ms, 500, 15000); }
     int captureShowMs() const { return captureShowMs_; }
     QString captureStatus() const { return captureStatus_; }
@@ -309,6 +312,7 @@ private:
     std::set<quint64> captureIds_;           // the blocks of the picture as it was when the key was pressed (later ones are not translated)
     qint64 captureStartedAt_ = 0, captureGatherAt_ = 0, captureServerUntil_ = 0, captureFailureResetAt_ = 0, captureRetryAt_ = 0, captureStatusClearAt_ = 0, captureShownAt_ = 0;
     int captureShowMs_ = 2500;
+    bool captureKeyDown_ = false, captureHeldAtShow_ = false;
     bool requestIsCapture_ = false;          // the request in flight (request_) is a capture's, not the live translation's
     bool regionPreview_ = false;
     bool captionsHeldHidden_ = false, restoring_ = false;

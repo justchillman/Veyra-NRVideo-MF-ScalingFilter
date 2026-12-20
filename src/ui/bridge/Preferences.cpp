@@ -1124,13 +1124,24 @@ bool QmlPlayerBridge::eventFilter(QObject* watched, QEvent* event) {
             }
             // Pressed: everything on the picture now is translated once and drawn over its source (see LiveTranslation::startCapture).
             const QKeySequence capture(shortcuts().value("captureTranslate").toString(), QKeySequence::PortableText);
+            // Held: the translation stays until the key is let go; a tap shows it for its display time.
             if (!capture.isEmpty() && capture[0].toCombined() == pressed && !typing && !onboarding) {
-                if (type == QEvent::KeyPress && liveTranslation_->startCapture()) veyra::log::info("live-translate", "capture translation started");
+                if (type == QEvent::KeyPress) {
+                    liveTranslation_->setCaptureKeyHeld(true);
+                    if (liveTranslation_->startCapture()) veyra::log::info("live-translate", "capture translation started");
+                    else liveTranslation_->setCaptureKeyHeld(false);
+                }
+                return true;
+            }
+            // (the release is looked at by the key alone: a modifier may have been let go first)
+            if (type == QEvent::KeyRelease && !capture.isEmpty() && key->key() == capture[0].key()) {
+                liveTranslation_->setCaptureKeyHeld(false);
                 return true;
             }
         }
     } else if (type == QEvent::ApplicationDeactivate) {
         if (impl_->holdKeyDown) { impl_->holdKeyDown = false; holdOriginal(false); }
+        liveTranslation_->setCaptureKeyHeld(false); // the window lost the focus while the key was down: the release will not arrive
     }
     return QObject::eventFilter(watched, event);
 }

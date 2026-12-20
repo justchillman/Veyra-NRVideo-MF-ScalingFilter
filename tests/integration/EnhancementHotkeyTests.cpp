@@ -73,6 +73,7 @@ struct EnhancementHotkeyBridgeTest {
         check(press(QEvent::KeyPress) && live->property("captureState").toInt() == 0 && !live->property("captureStatus").toString().isEmpty(),
               "capture key: C is taken; with nothing playing it starts nothing and says why");
         check(!press(QEvent::KeyPress, true), "capture key: auto-repeat is not taken");
+        check(press(QEvent::KeyRelease) && !live->property("captureState").toInt(), "capture key: the release is taken too and changes nothing when nothing was started");
         check(!bridge.setShortcut("captureTranslate", "S") && bridge.shortcuts().value("captureTranslate").toString() == "C",
               "capture key: it cannot take the key of another action");
     }

@@ -784,6 +784,33 @@ void overlayChecks(const QString& root) {
     qInfo().noquote() << "  capture shown for" << shownFor.elapsed() << "ms (own time 2000 ms, live hold 800 ms, the source stayed on screen)";
     check(ended && translation.captureCaptions().empty() && shownFor.elapsed() >= 1900 && shownFor.elapsed() < 2900,
           "capture: it goes after its own time although the source text is still there");
+    // key held down: the translation stays until the key is let go (then it goes at once), however long that takes
+    translation.setCaptureKeyHeld(true);
+    check(translation.startCapture() && translation.captureState() == 1, "capture held: starts reading");
+    QElapsedTimer heldFor; heldFor.start();
+    bool heldShown = false;
+    while (heldFor.elapsed() < 8000 && !heldShown) { translation.acceptCaptureBlocks(found, QString()); heldShown = translation.captureState() == 2 && translation.captureCaptions().size() == 2; QTest::qWait(50); }
+    check(heldShown, "capture held: drawn as usual");
+    QElapsedTimer heldShownFor; heldShownFor.start();
+    while (heldShownFor.elapsed() < 3500) { translation.acceptCaptureBlocks(found, QString()); QTest::qWait(50); }
+    check(translation.captureState() == 2 && translation.captureCaptions().size() == 2, "capture held: still there after more than its display time (2 s) while the key is down");
+    translation.acceptCaptureBlocks({}, QString()); // even when its source text is gone meanwhile
+    check(translation.captureState() == 2, "capture held: not ended by its source leaving while the key is down");
+    translation.setCaptureKeyHeld(false);
+    check(translation.captureState() == 0 && translation.captureCaptions().empty(), "capture held: goes at once when the key is let go");
+    // let go before it is drawn (a tap that was a little long): shown for the display time as usual
+    translation.setCaptureKeyHeld(true);
+    check(translation.startCapture(), "capture tap: starts");
+    translation.setCaptureKeyHeld(false);
+    QElapsedTimer tapFor; tapFor.start();
+    bool tapShown = false, tapEnded = false;
+    while (tapFor.elapsed() < 9000 && !tapEnded) {
+        translation.acceptCaptureBlocks(found, QString());
+        if (translation.captureState() == 2 && !tapShown) { tapShown = true; shownFor.restart(); }
+        tapEnded = tapShown && translation.captureState() == 0;
+        QTest::qWait(30);
+    }
+    check(tapShown && tapEnded && shownFor.elapsed() >= 1900, "capture tap: released before it was drawn, it is shown for its display time");
     // pressed again while showing: the picture is taken again
     check(translation.startCapture() && translation.captureState() == 1, "capture: pressed again, it reads again");
     translation.acceptCaptureBlocks({}, QStringLiteral("reader failed"));
