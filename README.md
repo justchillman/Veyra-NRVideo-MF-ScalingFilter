@@ -24,14 +24,14 @@
 <!-- veyra-creator-and-tutorials:end -->
 
 <!-- veyra-main-pr-integration -->
-**Veyra-NRVideo-MF 2.2.5-mf.2** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.5-mf.2) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
+**Veyra-NRVideo-MF 2.2.5-mf.5** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.5-mf.5) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
 
 
-### Real-time GPU Video Enhancement for Windows
+### Windows Video Player and Game Console Capture
 
-**Super Resolution · Denoising · HDR · Frame Generation · Capture · PC Streaming**
+**Media Foundation Capture · AI Super Resolution · Frame Generation · Scaling Filters · Live OCR Translation**
 
-Turn local video, capture cards and game streaming into one real-time GPU enhancement pipeline.
+Play local video or preview a game console over HDMI with a capture card. This fork adds SDR tone controls, adjustable debanding, 16 scaling filters and one-key screen translation.
 
 ---
 
@@ -86,13 +86,15 @@ Turn local video, capture cards and game streaming into one real-time GPU enhanc
 
 ## What this fork changes
 
-This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 and focuses on capture-card integration and preview scaling.
+This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 and focuses on console capture, preview quality and on-screen translation. It includes selected performance and stability fixes from upstream 2.2.6, not the full 2.2.6 upgrade.
 
 - **Capture backend:** Media Foundation is the default for new selections; DirectShow remains available. If a format cannot be opened, select DirectShow manually; the backend does not silently switch.
 - **MF formats:** NV12, YUY2, RGB24 and MJPEG are the supported targets, subject to the device and driver. The maintainer reported NV12, YUY2, RGB24 and MJPEG working at 1080p60 on an LCC5046B with VFG 2x, Super Resolution, NR, AA and video denoise enabled; this is not a colour-reference, A/V-sync, latency or long-run test.
 - **Capture SDR transfer:** Auto (preserves the existing capture behaviour), sRGB, BT.709 and BT.1886 (ideal-black gamma 2.4). This setting does not apply to video files or override HDR transfer metadata.
 - **Scaling Filters:** 16 preview filters with independent 0–200% strength, including Anime4K CNN and retro pixel-art scalers. Works after AI Super Resolution even when the SR output already fills the display. See [Scaling Filters for console capture](#scaling-filters-for-console-capture).
-- **Performance:** see [Measured results](#measured-results-capture-backends). The latency figures below stop at `Present` return, not at the screen. Behaviour varies by device and driver.
+- **Capture SDR debanding:** reduce visible banding in gradients with adjustable strength (0–200%, default 35% when enabled).
+- **Live OCR translation and the C shortcut:** translate detected text over its original position, continuously or on demand. See [Live translation and one-shot screen translation](#live-translation-and-one-shot-screen-translation).
+- **Performance and stability:** selected 2.2.6 changes include DirectML graph replay for VFG, steadier 2× scheduling for supported fixed-refresh capture, preservation of NR/VFG history during continuous preview-clock corrections, more responsive idle controls and a faster QML cache check. See the [port notes and test limits](plan/UPSTREAM_2.2.6_PERF_PORT_2026-12-20.md) and [capture-backend measurements](#measured-results-capture-backends).
 - **Updates:** in-app update checks and the launcher's update/cleanup logic are disabled so an upstream package cannot replace this fork. Update manually from this repository's Releases.
 - **Provenance:** see [MF prototype provenance](docs/MF_PROTOTYPE_PROVENANCE.md) and [release audit](docs/FORK_RELEASE_AUDIT.md).
 - **Excluded:** PS5/PS4 Remote Play and Xbox Streaming are not included in this fork. A PS5, Xbox or Switch can still be used as an HDMI capture-card source. Moonlight/Sunshine PC streaming remains available.
@@ -154,11 +156,11 @@ DirectShow has no 4K60 NV12 mode on this card. The DirectShow "device → callba
 
 Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately. Only the **NVIDIA** 2.2.5 portable package is built by this fork.
 
-1. Download `Veyra-MF-2.2.5-mf.2-NVIDIA-win64-portable.zip` from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt`.
+1. Download `Veyra-MF-2.2.5-mf.5-NVIDIA-win64-portable.zip` from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt`.
 2. Extract to a **new folder** and run `Veyra.exe`. Do not extract over an existing Veyra folder.
 3. Alternative: use the small overlay ZIP with `Apply-Veyra-MF-Overlay.ps1` and the official upstream 2.2.5 NVIDIA ZIP.
 
-The package is the official 2.2.5 NVIDIA package with ten fork-built files (player, launcher and eight QML files); upstream and third-party runtimes are included unchanged under their own licences (`app/licenses/`) and this fork has not independently audited their redistribution rights. See `FORK-NOTICE.md` in the package.
+The full portable uses the official 2.2.5 NVIDIA package as its base. `OVERLAY-MANIFEST.json` lists the fork replacements, including the player, launcher, QML, shaders and translations. Upstream and third-party runtimes are included unchanged under their own licences (`app/licenses/`); this fork has not independently audited their redistribution rights. See `FORK-NOTICE.md` in the package.
 
 Start with effects off, check picture/sound, then enable effects individually. High resolution, layered NR and frame generation increase GPU/VRAM requirements.
 
@@ -191,6 +193,12 @@ Select List at the top of Professional. Enable SR, NR or RTX Video HDR as needed
 List mode's global NR protection region excludes every NR layer inside it while retaining non-NR effects, useful for HUDs/subtitles. Colour controls include basic adjustments, curves, mixer, wheels, LUTs and colour presets.
 
 Choose a supported FG backend/multiplier and check cadence, display sync, low-queue mode and output cap. Original/enhanced comparison temporarily pauses FG; leaving it resumes FG. Submitted FPS is not physical display FPS or end-to-end latency.
+
+### Live translation and one-shot screen translation
+
+- **Live:** In **Live translation**, select the on-screen text source and **Overlay on source** to place translations over the original text. Choose **Whole picture**, a subtitle band or **Custom Area**. The settings dialog outlines the read area on the preview and can be dragged by its title bar. Moving text can be followed, and animated dots mark blocks waiting for translation. Press **S** to hide or show live translations.
+- **On demand:** Press **C** to translate the current picture once, even with live translation off. If live OCR is reading part of the picture, **C** skips its area to avoid duplicate boxes. When live OCR is already reading **Whole picture**, **C** is unavailable.
+- **Display time:** Adjust **Screen translation display time** separately from the live overlay’s **Keep translation after source disappears** setting. A tap starts the timer when the translation appears. If you hold **C** while it appears, the timer starts when you release the key. Shortcuts can be changed in **Settings → Shortcuts**.
 
 ### Scaling Filters for console capture
 
