@@ -29,6 +29,9 @@ licences and notices remain in the resulting folder.
   translation is on, outside its area to read). Hold it to keep the translation until the key is let go.
 - Live translation settings: the area that is read is outlined on the video while the dialog is open (Custom Area), and the
   dialog can be dragged by its title bar.
+- Performance and stability parts taken from upstream Veyra 2.2.6 (GPL-3.0): VFG DirectML graph replay (lower CPU, no queue-reference growth; output identical in the offline A/B), a steadier 2x capture phase budget,
+  capture preview clock corrections that keep NR/FG history, loops that wake at once on pause/seek/settings/stop, a per-app NVIDIA "Prefer maximum performance" driver profile for this exe only
+  (opt out with VEYRA_NO_NVIDIA_POWER_PROFILE=1; VEYRA_VFG_DML_NO_GRAPH_REPLAY=1 restores the previous VFG path), and a cheaper QML cache check at startup.
 
 ## Known limits
 
