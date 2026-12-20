@@ -32,6 +32,11 @@ licences and notices remain in the resulting folder.
 - Performance and stability parts taken from upstream Veyra 2.2.6 (GPL-3.0): VFG DirectML graph replay (lower CPU, no queue-reference growth; output identical in the offline A/B), a steadier 2x capture phase budget,
   capture preview clock corrections that keep NR/FG history, loops that wake at once on pause/seek/settings/stop, a per-app NVIDIA "Prefer maximum performance" driver profile for this exe only
   (opt out with VEYRA_NO_NVIDIA_POWER_PROFILE=1; VEYRA_VFG_DML_NO_GRAPH_REPLAY=1 restores the previous VFG path), and a cheaper QML cache check at startup.
+- More backports from upstream Veyra 2.2.6 (2.2.6-mf series): the NR anti-flicker tier follows the pass that actually runs (with LowFrequency history/texture fixes); centred chroma siting for YUY2/UYVY/YVYU,
+  also read from Media Foundation (MF_MT_VIDEO_CHROMA_SITING); a stale move marker no longer pins a fullscreen buffer to the small window size; interlaced MPEG-2 field handling and AC-3 recovery after an MPEG-PS seek
+  (local files); presets, VFG resolutions/performance mode, enhancement, audio and export choices are saved and restored per scope across presets and restarts.
+  The C-key screen translation sizes its letters like "Match source text" (2.2.6-mf.2).
+  This is **not** the full upstream 2.2.6: its HUD lock/minimap changes, IPTV, capture profiles, recording timer, AMD native DirectML and GameSub updater are not included, and the base runtime is still the official 2.2.5 package.
 
 ## Known limits
 

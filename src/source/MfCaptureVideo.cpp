@@ -413,6 +413,10 @@ HRESULT MfCaptureVideo::configure(std::wstring_view path, std::wstring_view name
             if(FAILED(native->GetBlob(MF_MT_MPEG_SEQUENCE_HEADER,format.sequenceHeader.data(),size,&copied))||copied!=size)return MF_E_INVALIDMEDIATYPE;
         }
     }
+    UINT32 siting = MFVideoChromaSubsampling_Unknown;
+    if (actual->GetUINT32(MF_MT_VIDEO_CHROMA_SITING, &siting) == MF_E_ATTRIBUTENOTFOUND && subtype == outputSubtype)
+        actualNative->GetUINT32(MF_MT_VIDEO_CHROMA_SITING, &siting);
+    format.chromaSiting = siting;
     if(FAILED(actual->GetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, &format.nominalRange)))native->GetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, &format.nominalRange);
     if(FAILED(actual->GetUINT32(MF_MT_YUV_MATRIX, &format.matrix)))native->GetUINT32(MF_MT_YUV_MATRIX, &format.matrix);
     if(FAILED(actual->GetUINT32(MF_MT_VIDEO_PRIMARIES, &format.primaries)))native->GetUINT32(MF_MT_VIDEO_PRIMARIES, &format.primaries);

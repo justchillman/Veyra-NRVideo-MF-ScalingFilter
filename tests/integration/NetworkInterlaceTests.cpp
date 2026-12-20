@@ -187,6 +187,12 @@ int wmain(int argc,wchar_t** argv){
     const bool edgeColor=argc==8&&std::wstring_view(argv[7])==L"--edge-color";
     if(edgeColor)av_log_set_level(AV_LOG_VERBOSE);
     const std::filesystem::path out=argv[6];std::filesystem::create_directories(out);
+    std::ofstream fields;
+    if(argc==8&&std::wstring_view(argv[7])==L"--field-signatures"){
+        fields.open(out/L"fields.csv");
+        if(!fields)return 2;
+        fields<<"pass,frame,pts100ns,topFirst,even,odd\n";
+    }
     Logger::instance().openFile((out/L"source.log").wstring());Logger::instance().setConsoleEnabled(false);
     gfx::D3D12DeviceContext device;Status status=Status::Ok;
     if(desc.preferHardwareDecode){
@@ -226,7 +232,7 @@ int wmain(int argc,wchar_t** argv){
                 check(inspectEdgeColor(device,readback,decoded,edge),"visible bottom color planes can be read");
                 ++count;
                 if(expected<0&&count>=120)break;
-                if(count>1000){check(false,"output remains bounded");break;}
+                if(expected>=0&&count>unsigned(expected)){check(false,"output remains bounded");break;}
                 continue;
             }
             AVFrame* downloaded=nullptr;const AVFrame* pixels=decoded;
@@ -246,6 +252,17 @@ int wmain(int argc,wchar_t** argv){
                     energy+=std::abs(a-2*b+c);
                 }
                 comb+=energy/double(decoded->width*(decoded->height-2));
+                // Compare the native lines of each output against an unfiltered
+                // run. Field counts and increasing PTS alone miss a one-field lag.
+                if(fields.is_open()){
+                    uint64_t hash[2]={14695981039346656037ull,14695981039346656037ull};
+                    for(int y=0;y<decoded->height;++y){
+                        const auto* row=pixels->data[0]+ptrdiff_t(y)*pixels->linesize[0];
+                        for(int x=0;x<decoded->width;x+=11)hash[y&1]=(hash[y&1]^row[x])*1099511628211ull;
+                    }
+                    fields<<pass<<','<<count<<','<<packet.pts.to100ns()<<','<<bool(decoded->flags&AV_FRAME_FLAG_TOP_FIELD_FIRST)
+                          <<','<<hash[0]<<','<<hash[1]<<'\n';
+                }
                 if(pass==0&&count<4){
                     std::ofstream image(out/(L"field-"+std::to_wstring(count)+L".pgm"),std::ios::binary);
                     image<<"P5\n"<<decoded->width<<" "<<decoded->height<<"\n255\n";
@@ -254,9 +271,10 @@ int wmain(int argc,wchar_t** argv){
             }
             av_frame_free(&downloaded);++count;
             if(expected<0&&count>=120)break;
-            if(count>1000){check(false,"output remains bounded");break;}
+            if(expected>=0&&count>unsigned(expected)){check(false,"output remains bounded");break;}
         }
-        if(expected>=0){check(result==source::SourceReadStatus::Eos,"all tail fields drain to EOF");check(int(count)==expected,"exact field/frame count including EOF");}
+        if(expected<0)check(count==120&&result==source::SourceReadStatus::Frame,"all 120 requested samples decoded without early termination");
+        else{check(result==source::SourceReadStatus::Eos,"all tail fields drain to EOF");check(int(count)==expected,"exact field/frame count including EOF");}
         check(count>0&&chronological,"PTS strictly increases across every field");
         if(desc.deinterlace)check(count>0&&progressive,"interlaced fields are delivered as progressive frames");
         if(fps>0)check(std::abs(input.info().averageFps-fps)<0.01,"source metadata reports actual progressive rate");

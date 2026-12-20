@@ -177,6 +177,18 @@ int readStall(const std::filesystem::path& dir,bool direct) {
 }
 }
 int wmain(int argc, wchar_t** argv) {
+    if(argc==4 && wcscmp(argv[1],L"--seek-media")==0){
+        AudioPipeline pipe;
+        if(!pipe.open(argv[2]))return 1;
+        const double target=std::wcstod(argv[3],nullptr);
+        pipe.startThread(nullptr);
+        const auto first=pipe.requestSeek(target);
+        check(until([&]{return pipe.bufferedMs()>250;}),"seek decodes sustained PCM past an incomplete leading packet");
+        std::cout<<"targetMs="<<target<<" firstMs="<<first<<" headMs="<<pipe.headPtsMs()<<" tailMs="<<pipe.tailPtsMs()<<'\n';
+        check(std::abs(pipe.headPtsMs()-target)<40,"decoded audio remains anchored to the requested position");
+        pipe.stopThread();
+        return failures?1:0;
+    }
     if (argc!=2&&!(argc==3&&(wcscmp(argv[2],L"--jitter")==0||wcscmp(argv[2],L"--underrate")==0||wcscmp(argv[2],L"--startup-seek")==0||
         wcscmp(argv[2],L"--read-stall")==0||wcscmp(argv[2],L"--read-stall-direct")==0))) return 2;
     const std::filesystem::path dir=argv[1]; std::filesystem::create_directories(dir);

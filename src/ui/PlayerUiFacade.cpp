@@ -102,8 +102,8 @@ PlayerUiFacade::PlayerUiFacade(veyra::engine::EngineController& engine, std::fil
       dataDirectory_(dataDirectory.empty() ? veyra::runtime::localDataDirectory() : dataDirectory),
       chainSessionStore_(dataDirectory_ / L"chain-session.v1") {}
 
-bool PlayerUiFacade::loadChainSession(veyra::engine::ChainSession& session) {
-    const bool loaded = chainSessionStore_.load(session);
+bool PlayerUiFacade::loadChainSession(veyra::engine::ChainSession& session, veyra::engine::ChainSessionStore::StoredOptions& stored) {
+    const bool loaded = chainSessionStore_.load(session, &stored);
     error_ = chainSessionStore_.error();
     return loaded;
 }
@@ -133,8 +133,9 @@ PlayerUiFacade::Frame PlayerUiFacade::poll() {
         pending_.nr=snapshot.desired.nr;
         if(pending_.nrLayerCount==snapshot.desired.nrLayerCount){
             for(uint32_t i=0;i<pending_.nrLayerCount&&i<pending_.nrLayers.size();++i)
-                pending_.nrLayers[i].enabled=snapshot.desired.nrLayers[i].enabled;
+                {pending_.nrLayers[i].enabled=snapshot.desired.nrLayers[i].enabled;pending_.nrLayers[i].antiFlicker=snapshot.desired.nrLayers[i].antiFlicker;}
         }
+        pending_.nrAntiFlicker=snapshot.desired.nrAntiFlicker;
         pending_.nrRuntime=snapshot.desired.nrRuntime;pendingNrRevision_=0;
         lastAcceptedSettings_.reset();
         for(uint32_t i=0;i<pending_.nrLayerCount&&i<pending_.nrLayers.size();++i)
@@ -164,7 +165,9 @@ PlayerUiFacade::Frame PlayerUiFacade::poll() {
         pending_.vfgQuality=snapshot.desired.vfgQuality;pending_.vfgAutoRegulate=snapshot.desired.vfgAutoRegulate;
         pending_.fgSmooth=snapshot.desired.fgSmooth;
         pending_.vfgPerfOptimized=snapshot.desired.vfgPerfOptimized;
-        pending_.amdVfgFlowResolution=snapshot.desired.amdVfgFlowResolution;pendingFgRevision_=0;
+        pending_.amdVfgFlowResolution=snapshot.desired.amdVfgFlowResolution;
+        pending_.vfgFlowResolution=snapshot.desired.vfgFlowResolution;pending_.vfgHighFlowResolution=snapshot.desired.vfgHighFlowResolution;
+        pendingFgRevision_=0;
         lastHandledFgRejection_=snapshot.rejectedRevision;
         lastAcceptedSettings_.reset();
         veyra::log::info("ui-fg-rollback",std::format("rejectedRevision={} restoredBackend={} restoredMultiplier={}",
@@ -188,6 +191,7 @@ PlayerUiFacade::Frame PlayerUiFacade::poll() {
         pending_.vfgAutoRegulate=snapshot.desired.vfgAutoRegulate;
         pending_.fgSmooth=snapshot.desired.fgSmooth;
         pending_.amdVfgFlowResolution=snapshot.desired.amdVfgFlowResolution;
+        pending_.vfgFlowResolution=snapshot.desired.vfgFlowResolution;pending_.vfgHighFlowResolution=snapshot.desired.vfgHighFlowResolution;
         pendingFgRevision_=0;
         lastHandledFgRejection_=snapshot.rejectedRevision;
         lastAcceptedSettings_.reset();

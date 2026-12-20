@@ -122,12 +122,13 @@ inline uint32_t autoOutline(uint32_t fillRgb) {
 
 // How the capture translation (the C key) looks. Fixed: it does not follow the live translation's settings (Sub background, Blur strength,
 // Shadow offset, Text outline and its colour, Overlay font size, the colour from the source) and has no settings of its own.
+// The letters are sized like the live translation's "Match source text": from the height of the source line, not from the Font size.
 struct CaptureTranslationStyle {
     static constexpr int background = 3;        // Smudge
     static constexpr int blurStrength = 100;    // percent
     static constexpr double shadowOffset = 1.0; // px
     static constexpr double outline = 0.0;      // px (the colour is Auto)
-    static constexpr int fontMode = 0;          // the same as the Font size
+    static constexpr int fontMode = 1;          // Match source text (1); 0 would be the Font size
 };
 
 } // namespace veyra::ui

@@ -2449,6 +2449,8 @@ bool CaptureCardSource::configureMfVideo(const SourceOpenDesc& desc)
     if (actual.transfer == MFVideoTransFunc_2084) metadata.color_trc = AVCOL_TRC_SMPTE2084;
     if (actual.transfer == MFVideoTransFunc_HLG) metadata.color_trc = AVCOL_TRC_ARIB_STD_B67;
     layout.color = pipeline::resolveFrameColor(metadata);
+    if (const auto siting = mfPackedChromaLocation(layout.packing, actual.chromaSiting);
+        siting != pipeline::ChromaLocation::Unknown) layout.color.chromaLocation = siting;
     if(actual.sourcePixel==Pixel::Hdyc&&metadata.colorspace==AVCOL_SPC_UNSPECIFIED){
         layout.color.matrix=pipeline::YuvMatrix::BT709;layout.color.matrixAssumed=false;
         layout.color.primaries=pipeline::ColorPrimaries::BT709;layout.color.primariesAssumed=false;

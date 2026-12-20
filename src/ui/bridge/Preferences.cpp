@@ -1339,6 +1339,7 @@ int QmlPlayerBridge::exportContainer()const{return impl_->exportContainer;}
 void QmlPlayerBridge::setExportContainer(int value){
     if(value<0||value>1||value==impl_->exportContainer)return;
     impl_->exportContainer=value;impl_->exportQueue.queue().setContainer(static_cast<engine::ExportContainer>(value));
+    impl_->rememberExportPreferences();
     impl_->exportQueue.refresh();
 }
 int QmlPlayerBridge::exportReadyCount()const{return int(impl_->exportQueue.queue().readyCount());}

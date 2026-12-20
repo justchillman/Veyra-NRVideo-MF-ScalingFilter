@@ -277,6 +277,8 @@ private:
     std::atomic<double> skipDamagedToMs_{-1.0};
     double nextPtsMs_ = 0.0;           // PTS of the NEXT decoded sample
     double discardUntilPtsMs_ = -1.0;  // seek pruning
+    bool remoteFile_ = false; // UNC or mapped remote drive (not a network URL)
+    bool firstMpegPsAc3PacketAfterSeek_ = false; // one recovery opportunity across decodeBlock calls
     std::unique_ptr<soundtouch::SoundTouch> tempo_;
     std::atomic<double> requestedRate_{1},activeRate_{1},lastPullEnd_{-1};
     double tempoPtsMs_=0,tempoInputEndMs_=0;

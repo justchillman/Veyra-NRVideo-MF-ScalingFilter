@@ -61,6 +61,8 @@ bool AudioPipeline::open(const std::wstring& path,const std::atomic<bool>* cance
     // Remember whether this is a network target: a DASH source's audio is its own CDN
     // request opened here, with session_ null, so the tolerance check needs this flag.
     networkTarget_ = media::networkMediaInput(path);
+    remoteFile_ = !networkTarget_ && media::remoteMediaPath(path);
+    firstMpegPsAc3PacketAfterSeek_ = false;
     inputInterrupt_.configure(media::networkMediaInput(path),cancelled,&stopFlag_);
     fmt_->interrupt_callback={media::InputInterrupt::callback,&inputInterrupt_};
     AVDictionary* options=nullptr;
@@ -720,6 +722,13 @@ void AudioPipeline::decodeBlock()
             }
         }
         const int sent = avcodec_send_packet(codecCtx_, packet_);
+        if (sent != AVERROR(EAGAIN) && std::exchange(firstMpegPsAc3PacketAfterSeek_, false) && sent == AVERROR_INVALIDDATA) {
+            // A video-index seek can land inside the leading AC-3 frame of a local MPEG-PS file.
+            log::warn("audio", std::format("skipped incomplete AC-3 packet after MPEG-PS seek bytes={} code={}", packet_->size, sent));
+            av_packet_unref(packet_);
+            havePacket_ = false;
+            continue;
+        }
         if (sent == 0) {
             av_packet_unref(packet_);
             havePacket_ = false;
@@ -1425,6 +1434,7 @@ void AudioPipeline::runOnAudioThread(AudioRenderer* renderer, bool ownEndpoint, 
         // resumes from the new position afterwards.
         pauseReader();
         struct ResumeReader{AudioPipeline* self;~ResumeReader(){self->resumeReader();}} resumeReader{this};
+        firstMpegPsAc3PacketAfterSeek_ = false;
         if(session_){
             // Shared session: no file to seek. The prefill may have to wait for the network.
             prefillWait_=true;prefillDeadline_=std::chrono::steady_clock::now()+std::chrono::seconds(20);
@@ -1473,6 +1483,8 @@ void AudioPipeline::runOnAudioThread(AudioRenderer* renderer, bool ownEndpoint, 
             }
             if(result<0){log::error("audio",std::format("seek failed code={}",result));clockExhausted_=false;return false;}
             demuxEof_=drainSent_=false;decodedEof_=false;damagedSkipCount_=0;readRetrying_=false;
+            firstMpegPsAc3PacketAfterSeek_ = !networkTarget_ && !remoteFile_ && fmt_->iformat == av_find_input_format("mpeg") &&
+                codecCtx_->codec_id == AV_CODEC_ID_AC3;
             nextPtsMs_=target;discardUntilPtsMs_=target;
         }
         decodeBlock();
@@ -1704,6 +1716,7 @@ void AudioPipeline::startThread(AudioRenderer* renderer, bool ownEndpoint, doubl
     nextReadStall_={};maxReadMs_=0;
     if(readStallMs_>0)log::warn("audio-test",std::format("injected file read stall {:.0f} ms every {:.0f} ms (test only) directRead={}",readStallMs_,readStallEveryMs_,directReadForTest_));
     stopFlag_=false;seekRequested_=false;seekDone_=true;discardUntilPtsMs_=-1;readRetrying_=false;
+    firstMpegPsAc3PacketAfterSeek_ = false;
     endpointRecovering_=renderer&&ownEndpoint;endpointError_=S_OK;endpointRecoveries_=0;clockExhausted_=false;
     queueMode_=session_!=nullptr;   // a shared session is always read through its queue
     thread_ = std::thread(&AudioPipeline::runOnAudioThread, this, renderer, ownEndpoint, initialMs);

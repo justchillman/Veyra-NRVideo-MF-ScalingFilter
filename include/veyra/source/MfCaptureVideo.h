@@ -40,6 +40,7 @@ public:
         unsigned rateNumerator = 0;
         unsigned rateDenominator = 0;
         unsigned nominalRange = 0;
+        unsigned chromaSiting = 0; // MF_MT_VIDEO_CHROMA_SITING; zero means unknown
         unsigned matrix = 0;
         unsigned primaries = 0;
         unsigned transfer = 0;
