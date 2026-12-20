@@ -176,6 +176,7 @@ void QmlPlayerBridge::tickSubtitles() {
     // "Overlay on source" (liveSubtitlePosition 2): used with the screen text source, in any Area to read;
     // otherwise LiveTranslation draws the usual caption (Auto) and the preference is left as it is.
     const double overlayHold = i.prefs.contains("liveOverlayHoldSeconds") ? i.prefs.value("liveOverlayHoldSeconds").toDouble() : 0.8;
+    liveTranslation_->setCaptureShowMs(int(std::lround((i.prefs.contains("captureShowSeconds") ? i.prefs.value("captureShowSeconds").toDouble() : 2.5) * 1000.0)));
     liveTranslation_->setOverlay(!gameSubEnabled() && i.prefInt("liveSubtitlePosition", 0) == 2, int(std::lround(overlayHold * 1000.0)),
                                 i.prefInt("liveOverlayMaxBlocks", 32));
     const bool screenText = !gameSubEnabled() && liveTranslation_->screenTextWanted();

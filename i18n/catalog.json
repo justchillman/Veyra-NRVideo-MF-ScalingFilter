@@ -57571,6 +57571,34 @@
    "tr": "Ekranı çevir"
   },
   {
+   "zh": "翻译画面的显示时长",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "翻譯畫面的顯示時長",
+   "en": "Screen translation display time",
+   "ja": "画面翻訳の表示時間",
+   "ko": "화면 번역 표시 시간",
+   "es": "Tiempo de visualización de la traducción de pantalla",
+   "fr": "Durée d’affichage de la traduction de l’écran",
+   "de": "Anzeigedauer der Bildschirmübersetzung",
+   "pt-BR": "Tempo de exibição da tradução da tela",
+   "ru": "Время показа перевода экрана",
+   "tr": "Ekran çevirisinin gösterim süresi"
+  },
+  {
+   "zh": "按键翻译整个画面后，译文显示多久就消失（从译文出现算起，与实时翻译的「原文消失后保留译文」无关）。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "按鍵翻譯整個畫面後，譯文顯示多久就消失（從譯文出現算起，與即時翻譯的「原文消失後保留譯文」無關）。",
+   "en": "How long the translation stays on the picture after you translate the whole screen with the key, counted from when it appears. It is separate from the live translation’s “Keep translation after source disappears”.",
+   "ja": "キーで画面全体を翻訳したあと、訳文が表示されたときから数えて何秒で消えるかを設定します。ライブ翻訳の「原文が消えた後も翻訳を残す」とは別の設定です。",
+   "ko": "키로 화면 전체를 번역한 뒤, 번역문이 나타난 시점부터 몇 초 후에 사라질지 정합니다. 실시간 번역의 ‘원문이 사라진 뒤에도 번역 유지’와는 별개입니다.",
+   "es": "Cuánto tiempo permanece la traducción en la imagen tras traducir toda la pantalla con la tecla, contado desde que aparece. Es independiente de «Mantener la traducción tras desaparecer el original» de la traducción en directo.",
+   "fr": "Durée pendant laquelle la traduction reste à l’image après avoir traduit tout l’écran avec la touche, comptée à partir de son apparition. Indépendante de « Conserver la traduction après la disparition de l’original » de la traduction en direct.",
+   "de": "Wie lange die Übersetzung im Bild bleibt, nachdem Sie den ganzen Bildschirm per Taste übersetzt haben, gezählt ab ihrem Erscheinen. Unabhängig von „Übersetzung nach Verschwinden des Originals behalten“ der Live-Übersetzung.",
+   "pt-BR": "Por quanto tempo a tradução permanece na imagem depois de traduzir a tela inteira com a tecla, contado a partir do momento em que aparece. É independente de “Manter a tradução após o original desaparecer” da tradução ao vivo.",
+   "ru": "Сколько перевод остаётся на картинке после перевода всего экрана клавишей, считая с момента появления. Не зависит от параметра «Сохранять перевод после исчезновения оригинала» перевода в реальном времени.",
+   "tr": "Tuşla tüm ekranı çevirdikten sonra çevirinin görüntüde ne kadar kalacağı (göründüğü andan itibaren). Canlı çevirinin “Özgün metin kaybolduktan sonra çeviriyi tut” ayarından bağımsızdır."
+  },
+  {
    "zh": "按一下，把此刻画面上的所有文字翻译并盖在原文上；不需要打开实时翻译",
    "src": "qml/SettingsPage.qml",
    "zh-TW": "按一下，把此刻畫面上的所有文字翻譯並蓋在原文上；不需要開啟即時翻譯",

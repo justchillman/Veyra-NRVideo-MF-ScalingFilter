@@ -75,6 +75,7 @@ DialogLayer {
     readonly property int overlayOpacity: veyra.preferences.liveOverlayBackgroundOpacity ?? 85
     readonly property int overlayFontMode: veyra.preferences.liveOverlayFontMode ?? 0
     readonly property int overlayMaxBlocks: veyra.preferences.liveOverlayMaxBlocks ?? 32
+    readonly property real captureShow: veyra.preferences.captureShowSeconds ?? 2.5
     readonly property real overlayHold: veyra.preferences.liveOverlayHoldSeconds ?? 0.8
     readonly property var positionOptions: [{id:"0",label:qsTr("自动")},{id:"1",label:qsTr("自定义位置")},
         {id:"2",label:qsTr("覆盖在原文上"),disabled:!overlayAvailable}]
@@ -181,6 +182,21 @@ DialogLayer {
                 text: qsTr("翻译画面")
                 enabled: root.translation !== null && root.translation.captureAvailable && root.translation.captureState !== 1
                 onClicked: root.translation.startCapture()
+            }
+        }
+        VRow {
+            objectName: "live-translation-capture-time-row"
+            visible: root.translation !== null
+            label: qsTr("翻译画面的显示时长")
+            hintBelow: true
+            hint: qsTr("按键翻译整个画面后，译文显示多久就消失（从译文出现算起，与实时翻译的「原文消失后保留译文」无关）。")
+            value: Number(root.captureShow).toFixed(1) + " s"
+            VSlider {
+                objectName: "live-translation-capture-time"
+                from: 0.5; to: 15; stepSize: 0.5
+                valueFromModel: true
+                value: root.captureShow
+                onMoved: n => veyra.setPreference("captureShowSeconds", Math.round(n * 2) / 2)
             }
         }
         VRow {

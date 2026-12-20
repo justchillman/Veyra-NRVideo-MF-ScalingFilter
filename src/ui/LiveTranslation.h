@@ -12,6 +12,7 @@
 #include <QSettings>
 #include <QStringList>
 #include <QTimer>
+#include <algorithm>
 #include <deque>
 #include <optional>
 #include <set>
@@ -161,6 +162,9 @@ public:
     // Capture translation (the C key): see captureState above.
     int captureState() const { return captureState_; }
     bool captureActive() const { return captureState_ != 0; }
+    // How long the capture translation stays on the picture once it is drawn (its own setting, apart from the live overlay's hold time).
+    void setCaptureShowMs(int ms) { captureShowMs_ = std::clamp(ms, 500, 15000); }
+    int captureShowMs() const { return captureShowMs_; }
     QString captureStatus() const { return captureStatus_; }
     bool captureAvailable() const;
     // Starts reading and translating the picture now (again, when one is showing); false: not possible now (captureStatus says why).
@@ -254,6 +258,7 @@ private:
     bool resolveOverlayLocally();
     bool resolveLocally(OverlayPresenter<QString>& presenter);
     void tickCapture(qint64 now);
+    bool inLiveArea(const QRectF& box) const;
     void finishCapture(const QString& status);
     void tickScreen(qint64 now);
     void serverNotListening(qint64 now);
@@ -303,6 +308,7 @@ private:
     QString captureStatus_;
     std::set<quint64> captureIds_;           // the blocks of the picture as it was when the key was pressed (later ones are not translated)
     qint64 captureStartedAt_ = 0, captureGatherAt_ = 0, captureServerUntil_ = 0, captureFailureResetAt_ = 0, captureRetryAt_ = 0, captureStatusClearAt_ = 0, captureShownAt_ = 0;
+    int captureShowMs_ = 2500;
     bool requestIsCapture_ = false;          // the request in flight (request_) is a capture's, not the live translation's
     bool regionPreview_ = false;
     bool captionsHeldHidden_ = false, restoring_ = false;

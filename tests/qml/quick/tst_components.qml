@@ -337,6 +337,10 @@ Item {
             verify(row !== null && button !== null)
             compare(row.visible, true)
             verify(row.hint.indexOf("C") >= 0, "the hint names the key")
+            const slider = findChild(dialog, "live-translation-capture-time")
+            verify(slider !== null, "the capture translation has its own display time")
+            compare(slider.from, 0.5)
+            compare(slider.to, 15)
             const live = dialog.translation
             const before = live.captureStarts
             live.captureAvailable = true

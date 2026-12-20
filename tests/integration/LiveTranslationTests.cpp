@@ -755,6 +755,7 @@ void overlayChecks(const QString& root) {
     const auto requestsBefore = order.size();
     check(translation.startCapture() && translation.captureState() == 1, "capture: starts reading");
     translation.setOverlay(false, 800);
+    translation.setCaptureShowMs(2000); // its own time: the live hold time (800 ms) has nothing to do with it
     const QRectF boxA(0.1, 0.1, 0.3, 0.05), boxB(0.5, 0.6, 0.3, 0.05), boxC(0.2, 0.8, 0.3, 0.05);
     const std::vector<Block> found{{300, QStringLiteral("Capture text one here."), boxA, 1, 0.0, 0, 0, -1, false, false, -1, false, true, 0x202020},
                                    {301, QStringLiteral("Capture text two here."), boxB, 2, 0.0, 0, 0}};
@@ -774,15 +775,15 @@ void overlayChecks(const QString& root) {
           shown[0].hasColor && shown[0].rgb == 0x202020 && std::abs(shown[1].box.top() - 0.6) < 1e-5,
           "capture: translated with its own requests, over the box the text was read from, with the source colour; text from later is not translated");
     check(translation.overlayCaptions().empty() && !translation.enabled(), "capture: the live overlay is not used and stays off");
-    // the "Keep translation after source disappears" time (800 ms here) counts from when it is drawn: it goes then, although its source is still on screen
-    QTest::qWait(300);
+    // it is shown for its own time (2 s here, the live hold time is 800 ms), counted from when it is drawn: it goes then, although its source is still on screen
+    QTest::qWait(1500);
     translation.acceptCaptureBlocks(later, QString());
-    check(translation.captureState() == 2 && translation.captureCaptions().size() == 2, "capture: still shown before the hold time has passed");
+    check(translation.captureState() == 2 && translation.captureCaptions().size() == 2, "capture: still shown after 1.5 s (its own time is 2 s)");
     bool ended = false;
-    while (shownFor.elapsed() < 2500 && !ended) { translation.acceptCaptureBlocks(later, QString()); ended = translation.captureState() == 0; QTest::qWait(30); }
-    qInfo().noquote() << "  capture shown for" << shownFor.elapsed() << "ms (hold time 800 ms, the source stayed on screen)";
-    check(ended && translation.captureCaptions().empty() && shownFor.elapsed() >= 700 && shownFor.elapsed() < 1600,
-          "capture: it goes after the hold time although the source text is still there");
+    while (shownFor.elapsed() < 5000 && !ended) { translation.acceptCaptureBlocks(later, QString()); ended = translation.captureState() == 0; QTest::qWait(30); }
+    qInfo().noquote() << "  capture shown for" << shownFor.elapsed() << "ms (own time 2000 ms, live hold 800 ms, the source stayed on screen)";
+    check(ended && translation.captureCaptions().empty() && shownFor.elapsed() >= 1900 && shownFor.elapsed() < 2900,
+          "capture: it goes after its own time although the source text is still there");
     // pressed again while showing: the picture is taken again
     check(translation.startCapture() && translation.captureState() == 1, "capture: pressed again, it reads again");
     translation.acceptCaptureBlocks({}, QStringLiteral("reader failed"));
@@ -796,6 +797,29 @@ void overlayChecks(const QString& root) {
           "capture: paused or stopped playback ends it and it is not offered");
     translation.setPlayback(22, true, false);
     check(translation.captureAvailable(), "capture: offered again when playback is back");
+    // beside the live translation: the text inside its Area to read is left to it (no second box over the same text), the rest is translated
+    translation.setRecognitionSource(LiveTranslation::ScreenText);
+    translation.setScreenRegion(LiveTranslation::BottomSubtitles);
+    translation.setEnabled(true);
+    translation.setPlayback(23, true, false);
+    translation.acceptScreenText(QString(), true, QString());
+    check(translation.captureAvailable() && translation.startCapture(), "capture: starts beside the live translation (bottom subtitles area)");
+    const auto beforeBeside = order.size();
+    const std::vector<Block> mixed{{500, QStringLiteral("Top banner text here."), QRectF(0.2, 0.1, 0.3, 0.05), 1, 0.0, 0, 0},
+                                   {501, QStringLiteral("Bottom subtitle text here."), QRectF(0.2, 0.8, 0.5, 0.05), 1, 0.0, 0, 0},
+                                   {502, QStringLiteral("Just above the band text."), QRectF(0.2, 0.65, 0.3, 0.06), 1, 0.0, 0, 0}};
+    QElapsedTimer beside; beside.start();
+    bool besideShown = false;
+    while (beside.elapsed() < 6000 && !besideShown) {
+        translation.acceptCaptureBlocks(mixed, QString());
+        besideShown = translation.captureState() == 2 && translation.captureCaptions().size() >= 1;
+        QTest::qWait(50);
+    }
+    const auto drawn = translation.captureCaptions();
+    check(besideShown && drawn.size() == 2 && order.size() == beforeBeside + 2 && std::abs(drawn[0].box.top() - 0.1) < 1e-5 && std::abs(drawn[1].box.top() - 0.65) < 1e-5,
+          "capture: text inside the live translation's area is skipped (not translated, not drawn), the rest is");
+    translation.cancelCapture();
+    translation.setScreenRegion(LiveTranslation::WholePicture);
 }
 
 // Local model choice: other GGUF files the user put in the model folder are offered (never the audited default twice,

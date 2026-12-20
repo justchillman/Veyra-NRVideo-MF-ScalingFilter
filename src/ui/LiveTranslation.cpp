@@ -1083,7 +1083,6 @@ void LiveTranslation::resetCaption() {
 // translation off or on, but not while that one reads the whole picture (it would only translate the same text twice).
 namespace {
 constexpr qint64 captureGatherMs = 1500;      // blocks found within this time of the first one are the picture "as it was"
-constexpr qint64 captureMinShowMs = 250;      // the shortest time it is shown (a hold time of 0 would show nothing)
 constexpr qint64 captureNoTextMs = 8000;      // nothing found by then: nothing to translate
 constexpr qint64 captureMaxMs = 120000;       // a stuck translation (a server that never answers) is given up
 constexpr qint64 captureServerKeepMs = 60000; // the local model stays loaded this long after a capture: the next key press needs no load
@@ -1162,8 +1161,21 @@ std::vector<LiveTranslation::OverlayCaption> LiveTranslation::captureCaptions() 
     return out;
 }
 
-void LiveTranslation::acceptCaptureBlocks(const std::vector<ScreenBlockInput>& blocks, const QString& error) {
+// Text the live translation reads and translates itself (inside its Area to read, while it is on) is left to it: the capture translation
+// would draw a second box over the same text.
+bool LiveTranslation::inLiveArea(const QRectF& box) const {
+    if (!enabled_ || recognitionSource_ != ScreenText || screenRegion_ == WholePicture) return false;
+    const QRectF area = screenTextRect();
+    const QRectF common = box.intersected(area);
+    const double boxArea = box.width() * box.height();
+    return boxArea > 0 && common.width() > 0 && common.height() > 0 && common.width() * common.height() >= 0.4 * boxArea;
+}
+
+void LiveTranslation::acceptCaptureBlocks(const std::vector<ScreenBlockInput>& all, const QString& error) {
     if (captureState_ == 0) return;
+    std::vector<ScreenBlockInput> blocks;
+    blocks.reserve(all.size());
+    for (const auto& b : all) if (!inLiveArea(b.box)) blocks.push_back(b);
     const auto now = clock_.elapsed();
     if (!error.isEmpty()) { finishCapture(error); return; }
     if (captureState_ == 1) {
@@ -1204,14 +1216,14 @@ void LiveTranslation::tickCapture(qint64 now) {
     }
     if (!active_ || !captureAvailable()) { finishCapture(QString{}); return; }
     if (now - captureStartedAt_ > captureMaxMs) { finishCapture(tr("翻译超时")); return; }
-    // Shown for the "Keep translation after source disappears" time, counted from the moment everything is translated and drawn: then it ends,
-    // whether the source text is still on the screen or not.
+    // Shown for its own time (captureShowMs_: a setting of the capture translation), counted from the moment everything is translated and drawn:
+    // then it ends, whether the source text is still on the screen or not.
     if (captureState_ == 2 && !captureShownAt_ && capture_.pending().empty() && !(request_ && requestIsCapture_)) {
         if (capture_.visible().empty()) { finishCapture(QString{}); return; } // nothing could be translated
         captureShownAt_ = now;
         emit captionChanged();
     }
-    if (captureShownAt_ && now - captureShownAt_ >= std::max<qint64>(overlayHoldMs_, captureMinShowMs)) { finishCapture(QString{}); return; }
+    if (captureShownAt_ && now - captureShownAt_ >= captureShowMs_) { finishCapture(QString{}); return; }
     if (now >= captureFailureResetAt_) {
         capture_.retryFailed();
         captureFailureResetAt_ = now + 5000;

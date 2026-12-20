@@ -484,6 +484,11 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
         bool ok = false; const double v = value.toDouble(&ok);
         if (!ok || !std::isfinite(v) || v < 0.0 || v > 5.0) return false;
         stored = std::round(v * 10.0) / 10.0;
+    } else if (key == QLatin1String("captureShowSeconds")) {
+        // Capture translation (the C key): seconds the translation of the screen stays once drawn (0.5-15, steps of 0.5).
+        bool ok = false; const double v = value.toDouble(&ok);
+        if (!ok || !std::isfinite(v) || v < 0.5 || v > 15.0) return false;
+        stored = std::round(v * 2.0) / 2.0;
     } else if (key == QLatin1String("sliderKeyStep")) {
         // Arrow-key step of a focused slider (设置 → 通用): 1, 0.1 or 0.01.
         bool ok = false; const double v = value.toDouble(&ok);
