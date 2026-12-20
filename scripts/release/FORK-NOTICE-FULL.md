@@ -23,6 +23,13 @@ and the affected files will be removed.
 - Fix: non-ASCII media paths opened from the command line.
 - Preview scaling: 16 filters with independent strength, including Anime4K CNN and retro filters.
   See `app/docs/PRESENTATION_SCALING_FILTERS.md` and `app/THIRD_PARTY_NOTICES.md`.
+- Live translation, "Overlay on source": the translation is drawn over the text it was read from (Blur or Smudge background),
+  follows moving text, can hide with the S key, offers a local translation model choice, OCR detail, text outline and
+  black/white letters by the source's brightness; a wave of dots shows text waiting for its translation.
+- C key: translates everything on the picture once, over its source, with its own display time (also while the live
+  translation is on, outside its area to read). Hold it to keep the translation until the key is let go.
+- Live translation settings: the area that is read is outlined on the video while the dialog is open (Custom Area), and the
+  dialog can be dragged by its title bar.
 
 ## Known limits
 - Maintainer tested on one LCC5046B card at 1080p60 (the four formats) with an earlier

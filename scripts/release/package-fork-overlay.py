@@ -9,7 +9,6 @@ from pathlib import Path
 
 DONOR = "33570e6958582fc73304f470ec5e0d1b88c1d7225cb042a5ee521b286eca5e4e"
 ROOT = "Veyra-2.2.5-NVIDIA-win64-portable"
-QML = ["CaptureSourceDialog", "CineBar", "DialogHost", "HomePage", "MinimalPage", "NodePage", "ProPage", "SettingsPage"]
 
 
 def sha(path_or_bytes):
@@ -34,20 +33,23 @@ def main():
     if sha(a.donor) != DONOR:
         raise SystemExit("donor ZIP hash mismatch")
     sources = {"app/veyra_qml_ui.exe": a.player, "Veyra.exe": a.launcher}
-    for name in QML:
-        sources[f"app/qml/Veyra/{name}.qml"] = a.repo / "qml/Veyra" / f"{name}.qml"
+    # Every QML file of the fork; only those that differ from the donor's end up in the overlay (below).
+    # (a fixed list missed DialogLayer/LiveTranslationDialog/VButton, changed by the live translation work)
+    for qml in sorted((a.repo / "qml/Veyra").glob("*.qml")):
+        sources[f"app/qml/Veyra/{qml.name}"] = qml
     shaders = sorted(a.built_shaders.rglob("*.dxil"))
     required = {"PresentScaling_ps.dxil", "PresentAdaptiveScaling_ps.dxil",
                 "PresentAdvanced_ps.dxil", "PresentAdaptiveAdvanced_ps.dxil"}
     required.update(f"AdvancedAnime4K{i}.dxil" for i in range(8))
     required.update(f"AdvancedScaleFx{i}.dxil" for i in range(5))
     required.update(f"AdvancedRetro2x{i}.dxil" for i in range(5))
-    required.add("AdvancedXbrz0.dxil")
+    required.update({"AdvancedXbrz0.dxil", "CaptureDeband.dxil"})
     if not required.issubset({p.relative_to(a.built_shaders).as_posix() for p in shaders}):
         raise SystemExit("incomplete scaling shader set")
     for shader in shaders:
         sources[f"app/shaders/{shader.relative_to(a.built_shaders).as_posix()}"] = shader
     sources.update({"app/THIRD_PARTY_NOTICES.md": a.repo / "THIRD_PARTY_NOTICES.md",
+                    "app/i18n/catalog.json": a.repo / "i18n/catalog.json",
                     "app/docs/PRESENTATION_SCALING_FILTERS.md": a.repo / "docs/PRESENTATION_SCALING_FILTERS.md"})
     rows = []
     with zipfile.ZipFile(a.donor) as z:
