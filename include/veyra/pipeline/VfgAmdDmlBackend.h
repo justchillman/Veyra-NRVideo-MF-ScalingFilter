@@ -95,6 +95,12 @@ public:
     void shutdown();
 
 private:
+    // initialize() tries the optimized path (fixed DirectML graphs replayed instead of rebuilt every frame) first and, when that cannot be
+    // created, once more with plain ORT DirectML. allowOptimized false: plain ORT only; retryPlainOrt is set when a failure is worth that retry.
+    bool initializeImpl(gfx::D3D12DeviceContext& context, ID3D12CommandQueue* queue,
+                        const std::wstring& runtimeRoot, unsigned width, unsigned height,
+                        DXGI_FORMAT format, unsigned multiplier, unsigned flowResolution,
+                        unsigned quality, bool allowOptimized, bool& retryPlainOrt);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

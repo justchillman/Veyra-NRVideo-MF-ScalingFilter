@@ -376,6 +376,9 @@ struct VfgAmdDmlBackend::Impl {
     ComPtr<IDMLDevice> dmlDevice;
     OrtMemoryInfo* dmlMemInfo = nullptr;
     OrtRunOptions* runOpts = nullptr;
+    // Upstream Veyra 2.2.6 (11b2ffd4, GPL-3.0): every session has fixed shapes and owns the same bound GPU buffers for its whole life, so its DirectML
+    // graph is recorded once while the pipeline is built and replayed afterwards. Ordinary fused runs on ORT 1.24.4 retain queue references every frame.
+    bool ortGraphReplay = false;
     std::array<OrtSession*, 9> bbSegSess{};
     std::array<OrtIoBinding*, 9> bbSegBind{};
     OrtSession* fb0Session = nullptr;
@@ -698,7 +701,7 @@ struct VfgAmdDmlBackend::Impl {
             ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16, &out.val), "CreateTensorWithDataAsOrtValue");
     }
 
-    bool createSessionFromBytes(const char* tag, const std::vector<uint8_t>& bytes, OrtSession*& outSession, bool enableGraphCapture = false) {
+    bool createSessionFromBytes(const char* tag, const std::vector<uint8_t>& bytes, OrtSession*& outSession) {
         auto tryCreate = [&](bool noFusion) -> bool {
             OrtSessionOptions* opts = nullptr;
             if (!checkOrt(rt.ort->CreateSessionOptions(&opts), "CreateSessionOptions")) return false;
@@ -715,9 +718,8 @@ struct VfgAmdDmlBackend::Impl {
             }
             if (OrtStatus* st = rt.ort->AddSessionConfigEntry(opts, "session.intra_op.allow_spinning", "0"))
                 rt.ort->ReleaseStatus(st);
-            if (enableGraphCapture) {
-                if (OrtStatus* st = rt.ort->AddSessionConfigEntry(opts, "ep.dml.enable_graph_capture", "1"))
-                    rt.ort->ReleaseStatus(st);
+            if (ortGraphReplay && !checkOrt(rt.ort->AddSessionConfigEntry(opts, "ep.dml.enable_graph_capture", "1"), "Enable DirectML graph capture")) {
+                cleanup(); return false;
             }
             if (noFusion) {
                 if (OrtStatus* st = rt.ort->AddSessionConfigEntry(opts, "ep.dml.disable_graph_fusion", "1"))
@@ -733,8 +735,27 @@ struct VfgAmdDmlBackend::Impl {
             return ok;
         };
         if (tryCreate(false)) return true;
+        if (ortGraphReplay) return false; // the plain ORT path is tried again as a whole (initialize)
         log::warn("amd-vfg", std::format("retrying session {} without DML graph fusion", tag));
         return tryCreate(true);
+    }
+
+    // Record every graph once, here, while the pipeline is built: the first run also compiles the graph and must stay off the live path.
+    // Fresh committed tensors are zeroed and the outputs are scratch only: neither the source history nor the pair is valid afterwards.
+    // All work uses the same direct queue as the preprocessing that follows.
+    bool primeOrtGraphs() {
+        hasGpuWork = true;
+        const auto prime = [&](OrtSession* session, OrtIoBinding* binding) {
+            return checkOrt(rt.ort->RunWithBinding(session, runOpts, binding), "Prime DirectML graph");
+        };
+        if (quality == 1u) {
+            for (size_t i = 0; i < medSegSess.size(); ++i)
+                if (!prime(medSegSess[i], medSegBind[i])) return false;
+            return prime(medS1Session, medS1Binding) && prime(medS2Session, medS2Binding);
+        }
+        for (size_t i = 0; i < bbSegSess.size(); ++i)
+            if (!prime(bbSegSess[i], bbSegBind[i])) return false;
+        return prime(fb0Session, fb0Binding) && prime(fb1Session, fb1Binding);
     }
 
     bool createPipelineFromDxil(const char* dxilName, uint32_t numConsts, uint32_t numSrvs, uint32_t numUavs,
@@ -1162,6 +1183,25 @@ bool VfgAmdDmlBackend::initialize(gfx::D3D12DeviceContext& context,
                                   unsigned multiplier,
                                   unsigned flowResolution,
                                   unsigned quality) {
+    bool retryPlainOrt = false;
+    const auto start = [&](bool allowOptimized) {
+        return initializeImpl(context, queue, runtimeRoot, width, height, format, multiplier,
+                              flowResolution, quality, allowOptimized, retryPlainOrt);
+    };
+    // VEYRA_VFG_DML_NO_GRAPH_REPLAY=1 (A/B and a way out): the plain ORT path, as in 2.2.5
+    wchar_t noReplay[8]{};
+    if (GetEnvironmentVariableW(L"VEYRA_VFG_DML_NO_GRAPH_REPLAY", noReplay, 8) > 0 && noReplay[0] == L'1') return start(false);
+    if (start(true)) return true;
+    // A driver may refuse a captured graph. Retry once with the original ORT path, never on a removed device.
+    if (!retryPlainOrt || !context.device() || FAILED(context.device()->GetDeviceRemovedReason())) return false;
+    log::warn("amd-vfg", "Graph replay initialization failed. Retrying with plain ORT DirectML.");
+    return start(false);
+}
+
+bool VfgAmdDmlBackend::initializeImpl(gfx::D3D12DeviceContext& context, ID3D12CommandQueue* queue,
+                                      const std::wstring& runtimeRoot, unsigned width, unsigned height,
+                                      DXGI_FORMAT format, unsigned multiplier, unsigned flowResolution,
+                                      unsigned quality, bool allowOptimized, bool& retryPlainOrt) {
     shutdown();
 
     // Supported on AMD (0x1002) and NVIDIA (0x10DE) D3D12 adapters.
@@ -1228,6 +1268,8 @@ bool VfgAmdDmlBackend::initialize(gfx::D3D12DeviceContext& context,
     p.maxMultiplier = multiplier;
     p.flowResolution = targetFlowRes;
     p.quality = quality;
+    p.ortGraphReplay = allowOptimized;
+    retryPlainOrt = allowOptimized;
     p.geo = (quality == 1u)
         ? amd_vfg_detail::computeFgxMediumGeometry(width, height, targetFlowRes)
         : amd_vfg_detail::computeFgxFlowGeometry(width, height, targetFlowRes);
@@ -1248,13 +1290,9 @@ bool VfgAmdDmlBackend::initialize(gfx::D3D12DeviceContext& context,
     amd_vfg_detail::FgxHybridBackbonePlan hybridPlan;
     amd_vfg_detail::FgxMediumHybridBackbonePlan medHybridPlan;
     if (quality == 1u) {
-        bool medGraphCapture = false;
         bool medHlslGelu = true; // Default: in-place HLSL ExactGelu (testable with VEYRA_TEST_MED_HLSL_GELU=0)
         {
             wchar_t envBuf[16]{};
-            if (GetEnvironmentVariableW(L"VEYRA_TEST_MED_GRAPH_CAPTURE", envBuf, 16) > 0 && envBuf[0] == L'1') {
-                medGraphCapture = true;
-            }
             if (GetEnvironmentVariableW(L"VEYRA_TEST_MED_HLSL_GELU", envBuf, 16) > 0 && envBuf[0] == L'0') {
                 medHlslGelu = false;
             }
@@ -1276,18 +1314,18 @@ bool VfgAmdDmlBackend::initialize(gfx::D3D12DeviceContext& context,
         }
         log::info("amd-vfg", std::format("loaded FGX_Medium weights & built {} hybrid ONNX graphs for {}x{} flow={}p (pad={}x{}, hlslGelu={}, graphCapture={})",
             medHybridPlan.segOnnx.size() + 2u, width, height, targetFlowRes, p.geo.padW, p.geo.padH,
-            medHlslGelu ? 1 : 0, medGraphCapture ? 1 : 0));
+            medHlslGelu ? 1 : 0, p.ortGraphReplay ? 1 : 0));
         p.medSegSess.assign(medHybridPlan.segOnnx.size(), nullptr);
         for (size_t i = 0; i < medHybridPlan.segOnnx.size(); ++i) {
             const std::string tag = std::format("med_seg{}", i);
-            if (!p.createSessionFromBytes(tag.c_str(), medHybridPlan.segOnnx[i], p.medSegSess[i], medGraphCapture)) {
+            if (!p.createSessionFromBytes(tag.c_str(), medHybridPlan.segOnnx[i], p.medSegSess[i])) {
                 return fail();
             }
             medHybridPlan.segOnnx[i].clear();
             medHybridPlan.segOnnx[i].shrink_to_fit();
         }
-        if (!p.createSessionFromBytes("med_s1", s1Bytes, p.medS1Session, medGraphCapture) ||
-            !p.createSessionFromBytes("med_s2", s2Bytes, p.medS2Session, medGraphCapture)) {
+        if (!p.createSessionFromBytes("med_s1", s1Bytes, p.medS1Session) ||
+            !p.createSessionFromBytes("med_s2", s2Bytes, p.medS2Session)) {
             return fail();
         }
         s1Bytes.clear(); s1Bytes.shrink_to_fit();
@@ -1634,14 +1672,16 @@ bool VfgAmdDmlBackend::initialize(gfx::D3D12DeviceContext& context,
         }
     }
 
+    if (p.ortGraphReplay && !p.primeOrtGraphs()) return fail();
     p.populateStaticDescriptors();
     p.ready = true;
     p.failed = false;
 
     const double initMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startTime).count();
     log::info("amd-vfg", std::format(
-        "VFG DirectML+HLSL ready ({}) vendor={} adapter={} size={}x{} flow={}x{} pad={}x{} format={} maxMult={}X flowShort={}p initMs={:.0f}",
+        "VFG DirectML+HLSL ready ({}, {}) vendor={} adapter={} size={}x{} flow={}x{} pad={}x{} format={} maxMult={}X flowShort={}p initMs={:.0f}",
         quality == 1u ? "FGX_Medium" : "FGXEMA32 High",
+        p.ortGraphReplay ? "ort-dml-replay" : "ort-dml",
         context.adapter().vendorIdHex,
         runtime::pathUtf8(fs::path(context.adapter().description)),
         width, height, p.geo.flowW, p.geo.flowH, p.geo.padW, p.geo.padH,
