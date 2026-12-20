@@ -162,6 +162,8 @@ public:
     // Capture translation (the C key): see captureState above.
     int captureState() const { return captureState_; }
     bool captureActive() const { return captureState_ != 0; }
+    // Being read or translated, not drawn yet: a turning ring is shown on the picture meanwhile.
+    bool captureWorking() const { return captureState_ == 1 || (captureState_ == 2 && !captureShownAt_); }
     // How long the capture translation stays on the picture once it is drawn (its own setting, apart from the live overlay's hold time).
     // The capture key is down: the translation stays on the picture for as long as it is, and goes its display time after the key is let go
     // (a tap: its display time after it is drawn). Set before startCapture() on the press, cleared on the release.

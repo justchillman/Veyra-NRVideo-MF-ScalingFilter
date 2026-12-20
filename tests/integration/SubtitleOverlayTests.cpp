@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <vector>
 #include <iostream>
+#include <fstream>
 static std::vector<unsigned long> pixels;
 static int imageWidth=0,imageHeight=0,updates=0;
 static BOOL captureLayer(HWND,HDC,POINT*,SIZE* size,HDC source,POINT*,COLORREF,BLENDFUNCTION*,DWORD){
@@ -492,6 +493,32 @@ int wmain(int argc,wchar_t** argv){
         fv.regionFrame.reset();
         updateSubtitleOverlay(overlay,{none},fv);
         check(std::ranges::none_of(pixels,[](auto px){return (px>>24)>0;}),"read-area outline: gone when switched off");
+        // the capture translation is working: a ring turns at the top centre of the picture (nothing else drawn), a step later it is elsewhere, and it is gone when done
+        SubtitleView sv;sv.videoWidth=1920;sv.videoHeight=1080;
+        sv.captureSpinner=0;
+        updateSubtitleOverlay(overlay,{none},sv);
+        RECT ring{imageWidth,imageHeight,-1,-1};size_t bright=0;
+        for(int y=0;y<imageHeight;++y)for(int x=0;x<imageWidth;++x){
+            const auto px=pixels[size_t(y)*imageWidth+x];
+            if((px>>24)>0){ring.left=std::min<LONG>(ring.left,x);ring.right=std::max<LONG>(ring.right,x);ring.top=std::min<LONG>(ring.top,y);ring.bottom=std::max<LONG>(ring.bottom,y);}
+            if((px>>24)>=250&&(px&0xffffffu)==0xffffffu)++bright;
+        }
+        const int midX=(ring.left+ring.right)/2;
+        std::cout<<"capture ring: ink "<<ring.left<<','<<ring.top<<" - "<<ring.right<<','<<ring.bottom<<" bright pixels "<<bright<<'\n';
+        check(ring.right>=ring.left&&std::abs(midX-320)<=3&&ring.top>=60&&ring.bottom<60+120&&ring.right-ring.left>30&&ring.right-ring.left<90,"capture ring: a small ring at the top centre of the picture");
+        check(bright>12,"capture ring: it has a bright head");
+        if(const char* dump=std::getenv("VEYRA_TEST_DUMP_RING")){ // (by hand: a look at the ring)
+            std::ofstream f(dump,std::ios::binary);const int x0=std::max<LONG>(0,ring.left-4),y0=std::max<LONG>(0,ring.top-4);
+            const int w=ring.right-ring.left+9,h=ring.bottom-ring.top+9;f<<w<<' '<<h<<'\n';
+            for(int y=y0;y<y0+h;++y)for(int x=x0;x<x0+w;++x){const auto px=pixels[size_t(y)*imageWidth+x];f.write(reinterpret_cast<const char*>(&px),4);}
+        }
+        const auto first=pixels;
+        sv.captureSpinner=4;
+        updateSubtitleOverlay(overlay,{none},sv);
+        check(pixels!=first,"capture ring: it turns from step to step");
+        sv.captureSpinner=-1;
+        updateSubtitleOverlay(overlay,{none},sv);
+        check(std::ranges::none_of(pixels,[](auto px){return (px>>24)>0;}),"capture ring: gone when the work is done");
     }
     DestroyWindow(overlay);DestroyWindow(parent);Gdiplus::GdiplusShutdown(token);
     return failures?1:0;

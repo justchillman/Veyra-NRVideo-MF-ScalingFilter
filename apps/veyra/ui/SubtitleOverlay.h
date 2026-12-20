@@ -75,6 +75,8 @@ struct SubtitleView {
     int overlayBlurStrength=50;               // percent: how far the blur reaches (about a line of the source text at 50)
     // The part of the picture that is read for the on-screen text (fractions u0,v0,u1,v1), outlined while the settings are open; unset: none.
     std::optional<std::array<double,4>> regionFrame;
+    // The capture translation (the C key) is being read and translated: a turning ring on the picture. The step (0..11) is where the ring is; -1: none.
+    int captureSpinner=-1;
     bool overlayBlurAvailable=true;           // the compositor can blur; false: a dark box takes its place
 };
 class SubtitleRasterizer {

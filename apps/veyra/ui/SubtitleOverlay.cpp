@@ -134,10 +134,11 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                                      const std::vector<SubtitleLine>& lines, const SubtitleView& view,
                                      bool& unchanged) {
     unchanged = false;
-    if ((lines.empty() && !view.regionFrame) || width < 1 || height < 1) return false;
+    if ((lines.empty() && !view.regionFrame && view.captureSpinner < 0) || width < 1 || height < 1) return false;
     const UINT effectiveDpi = dpi ? dpi : 96u;
     const RECT rect{0, 0, width, height};
     auto signature = signatureOf(lines, view, rect) + std::format(L"/dpi{}", effectiveDpi);
+    if (view.captureSpinner >= 0) signature += std::format(L"/spin{}", view.captureSpinner);
     if (view.regionFrame) signature += std::format(L"/frame{}:{}:{}:{}", (*view.regionFrame)[0], (*view.regionFrame)[1], (*view.regionFrame)[2], (*view.regionFrame)[3]);
     struct FilmArea { double width, height, left, top; };
     const auto filmArea = [&](double vw, double vh) -> FilmArea {
@@ -644,6 +645,30 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                 expandDirty(int(std::floor(r.Y - w - 2)), int(std::ceil(r.Y + r.Height + w + 2)));
             }
         }
+        if (view.captureSpinner >= 0 && view.videoWidth > 0 && view.videoHeight > 0) {
+            // Working on the capture translation: a ring of twelve strokes with a bright head and a fading tail, turning, on a faint dark disc
+            // (visible on light and dark pictures), at the top centre of the picture.
+            const auto picture = overlayPictureRect(view.preview, float(width), float(height), float(view.videoWidth), float(view.videoHeight));
+            if (picture.valid()) {
+                const float radius = float(dipForDpi(effectiveDpi, 20)), stroke = float(dipForDpi(effectiveDpi, 4));
+                const float cx = picture.x + picture.w * 0.5f;
+                const float cy = picture.y + std::min(picture.h * 0.5f, radius * 2.6f + picture.h * 0.08f);
+                const float disc = radius + stroke * 2.2f;
+                SolidBrush back(Color(120, 0, 0, 0));
+                graphics.FillEllipse(&back, RectF(cx - disc, cy - disc, disc * 2, disc * 2));
+                const RectF ring(cx - radius, cy - radius, radius * 2, radius * 2);
+                Pen track(Color(60, 255, 255, 255), stroke * 0.5f);
+                graphics.DrawEllipse(&track, ring);
+                for (int age = 7; age >= 0; --age) {
+                    const int k = ((view.captureSpinner - age) % 12 + 12) % 12;
+                    Pen stroke_(Color(BYTE(255 - age * 30), 255, 255, 255), stroke);
+                    stroke_.SetStartCap(LineCapRound);
+                    stroke_.SetEndCap(LineCapRound);
+                    graphics.DrawArc(&stroke_, ring, float(k * 30 - 90), 20.0f);
+                }
+                expandDirty(int(std::floor(cy - disc - 2)), int(std::ceil(cy + disc + 2)));
+            }
+        }
         graphics.Flush(FlushIntentionSync);
         lastSignature_ = std::move(signature);
         hadContent_ = true;
@@ -672,7 +697,7 @@ void SubtitleRasterizer::rasterize(int width, int height, UINT dpi,
                                    const std::vector<SubtitleLine>& lines, const SubtitleView& view,
                                    std::shared_ptr<const engine::GpuOverlayImage>& outImage,
                                    bool& unchanged) {
-    if ((lines.empty() && !view.regionFrame) || width < 1 || height < 1) {
+    if ((lines.empty() && !view.regionFrame && view.captureSpinner < 0) || width < 1 || height < 1) {
         if (hadContent_) {
             resetSignature();
             outImage.reset();

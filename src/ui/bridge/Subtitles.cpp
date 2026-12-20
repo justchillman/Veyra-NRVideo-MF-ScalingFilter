@@ -463,6 +463,8 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
         append(i.subPrimary, false);
     }
     SubtitleView view;
+    if (!gameSubEnabled() && liveTranslation_->captureWorking())
+        view.captureSpinner = int((QDateTime::currentMSecsSinceEpoch() / 70) % 12); // (about 14 steps a second)
     if (QRectF frame; liveTranslation_->regionFrame(frame))
         view.regionFrame = std::array<double, 4>{frame.left(), frame.top(), frame.right(), frame.bottom()};
     view.scale = double(i.prefInt("subtitleSize", 22)) / 22.0;
@@ -640,6 +642,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
             SubtitleView capView = view;
             capView.bottomMargin = i.prefInt("subtitleMargin", 0);
             capView.preview = engine::PreviewView{};
+            capView.captureSpinner = -1; // the ring is for the person pressing the key, not for a recording
             capView.regionFrame.reset(); // the outline of the read area is for the person setting it up, never in a recording
             capView.overlayBlurAvailable = false; // recordings and the virtual camera get a box, not the on-screen blur
             std::shared_ptr<const engine::GpuOverlayImage> capImg;
