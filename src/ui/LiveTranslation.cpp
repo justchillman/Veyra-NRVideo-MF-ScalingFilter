@@ -1083,6 +1083,7 @@ void LiveTranslation::resetCaption() {
 // translation off or on, but not while that one reads the whole picture (it would only translate the same text twice).
 namespace {
 constexpr qint64 captureGatherMs = 1500;      // blocks found within this time of the first one are the picture "as it was"
+constexpr qint64 captureTranslateMs = 15000;  // once the picture is taken, what is not translated by then is left out (a block the service keeps failing on, a slow model)
 constexpr qint64 captureNoTextMs = 8000;      // nothing found by then: nothing to translate
 constexpr qint64 captureMaxMs = 120000;       // a stuck translation (a server that never answers) is given up
 constexpr qint64 captureServerKeepMs = 60000; // the local model stays loaded this long after a capture: the next key press needs no load
@@ -1163,7 +1164,7 @@ void LiveTranslation::finishCapture(const QString& status) {
 std::vector<LiveTranslation::OverlayCaption> LiveTranslation::captureCaptions() const {
     std::vector<OverlayCaption> out;
     // nothing is drawn while the picture is still being read and translated: all of it appears together, for the hold time
-    if (captureState_ != 2 || !active_) return out;
+    if (captureState_ != 2 || !captureShownAt_ || !active_) return out;
     for (const auto& item : capture_.visible())
         out.push_back({item.id, item.source, item.translation,
                        QRectF(item.box.u0, item.box.v0, item.box.u1 - item.box.u0, item.box.v1 - item.box.v0), item.lines, double(item.lineH), item.hasColor, item.rgb});
@@ -1195,6 +1196,7 @@ void LiveTranslation::acceptCaptureBlocks(const std::vector<ScreenBlockInput>& a
         if (!captureGatherAt_) captureGatherAt_ = now;
         if (now - captureGatherAt_ >= captureGatherMs) {
             captureState_ = 2; // the picture is as it was found: blocks that come later are not part of it
+            captureStage2At_ = now;
             captureStatus_ = tr("正在翻译画面…");
             emit changed();
         } else {
@@ -1228,17 +1230,16 @@ void LiveTranslation::tickCapture(qint64 now) {
     if (now - captureStartedAt_ > captureMaxMs && !heldOnScreen) { finishCapture(tr("翻译超时")); return; }
     // Shown for its own time (captureShowMs_: a setting of the capture translation), counted from the moment everything is translated and drawn:
     // then it ends, whether the source text is still on the screen or not.
-    if (captureState_ == 2 && !captureShownAt_ && capture_.pending().empty() && !(request_ && requestIsCapture_)) {
-        if (capture_.visible().empty()) { finishCapture(QString{}); return; } // nothing could be translated
+    // (a block that keeps failing is asked for twice and then left out; at captureTranslateMs whatever is translated is drawn and nothing more is asked for)
+    if (captureState_ == 2 && !captureShownAt_ && ((capture_.pending().empty() && !(request_ && requestIsCapture_)) || now - captureStage2At_ >= captureTranslateMs)) {
+        if (capture_.visible().empty()) { finishCapture(now - captureStage2At_ >= captureTranslateMs ? tr("翻译超时") : QString{}); return; } // nothing could be translated
+        log::info("live-translate", std::format("capture translation drawn blocks={} untranslated={} after={}ms", capture_.visible().size(), capture_.pending().size(), now - captureStartedAt_));
         captureShownAt_ = now;
         captureHeldAtShow_ = captureKeyDown_;
         emit captionChanged();
     }
     if (captureShownAt_ && !(captureKeyDown_ && captureHeldAtShow_) && now - captureShownAt_ >= captureShowMs_) { finishCapture(QString{}); return; }
-    if (now >= captureFailureResetAt_) {
-        capture_.retryFailed();
-        captureFailureResetAt_ = now + 5000;
-    }
+    if (captureShownAt_) return; // drawn: nothing more is asked for, and the server is not needed any longer
     if (provider_ == Local) {
         if (downloading()) return;
         if (!modelInstalled()) {
@@ -1511,6 +1512,7 @@ void LiveTranslation::requestTranslation(Work work) {
 }
 
 void LiveTranslation::receiveTranslation(QNetworkReply* reply, const Work& work) {
+    if (work.capture && captureShownAt_) return; // it was drawn without this block: a late answer does not make it pop up
     if (!(work.capture ? captureState_ != 0 : enabled_) || !active_) return;
     const auto code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const bool screen = work.screenStart >= 0;

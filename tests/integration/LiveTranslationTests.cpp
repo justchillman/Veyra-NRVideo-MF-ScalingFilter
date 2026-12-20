@@ -631,8 +631,9 @@ void overlayChecks(const QString& root) {
                 : body.contains("Block beta") ? QStringLiteral("beta") : QStringLiteral("other");
             order << source;
             const QByteArray json = QByteArray(R"({"choices":[{"message":{"content":")") + source.toUtf8() + R"( translated"}}]})";
-            QTimer::singleShot(source == QStringLiteral("slow") ? slowMs : 0, socket, [socket, json] {
-                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+            const QByteArray status = body.contains("Broken block") ? "500 Internal Server Error" : "200 OK";
+            QTimer::singleShot(source == QStringLiteral("slow") ? slowMs : body.contains("Broken block") ? 2500 : 0, socket, [socket, json, status] { // (a refused block is also a slow one: a local model that answers late)
+                socket->write("HTTP/1.1 " + status + "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
                     + QByteArray::number(json.size()) + "\r\n\r\n" + json);
                 socket->disconnectFromHost();
             });
@@ -784,6 +785,21 @@ void overlayChecks(const QString& root) {
     qInfo().noquote() << "  capture shown for" << shownFor.elapsed() << "ms (own time 2000 ms, live hold 800 ms, the source stayed on screen)";
     check(ended && translation.captureCaptions().empty() && shownFor.elapsed() >= 1900 && shownFor.elapsed() < 2900,
           "capture: it goes after its own time although the source text is still there");
+    // a block the translation service always refuses does not keep the picture waiting or on screen: what was translated is drawn, and it goes on time
+    translation.setCaptureShowMs(1000);
+    check(translation.startCapture(), "capture with a broken block: starts");
+    const std::vector<Block> withBroken{found[0], found[1], {600, QStringLiteral("Broken block text here."), QRectF(0.2, 0.4, 0.3, 0.05), 1, 0.0, 0, 0}};
+    QElapsedTimer brokenFor; brokenFor.start();
+    bool brokenShown = false, brokenEnded = false;
+    qint64 shownAtMs = 0;
+    while (brokenFor.elapsed() < 45000 && !brokenEnded) {
+        translation.acceptCaptureBlocks(withBroken, QString());
+        if (translation.captureState() == 2 && !translation.captureCaptions().empty() && !brokenShown) { brokenShown = true; shownAtMs = brokenFor.elapsed(); }
+        brokenEnded = brokenShown && translation.captureState() == 0;
+        QTest::qWait(40);
+    }
+    check(brokenShown && brokenEnded && brokenFor.elapsed() - shownAtMs < 2000, "capture with a broken block: it is drawn and goes after its display time (the broken block is not retried for ever)");
+    translation.setCaptureShowMs(2000);
     // key held down: the translation stays until the key is let go (then it goes at once), however long that takes
     translation.setCaptureKeyHeld(true);
     check(translation.startCapture() && translation.captureState() == 1, "capture held: starts reading");
