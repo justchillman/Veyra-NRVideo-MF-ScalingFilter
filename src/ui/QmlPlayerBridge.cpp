@@ -34,21 +34,35 @@ namespace {bool prepareStartupPreset(const engine::PresetEntry& entry, engine::C
         auto draftSettings = settings;
         const auto result = engine::PresetLibrary::applyToEditor(entry, document, draftSettings);
         if (!result.accepted) { error = uiText(result.message); return false; }
+        const auto includes = [&](engine::PresetContent part) { return entry.contents & engine::presetContentMask(part); };
         auto runtime = configuration.chain;
-        const auto projected = document.layout.project(document.nodes, runtime);
+        auto projection = std::make_unique<engine::EffectChain>();
+        const auto projected = document.layout.project(document.nodes, *projection);
         if (!projected.accepted) {
             uint32_t end = document.layout.inputNext;
             while (end > engine::NodeGraphLayout::Output)
                 end = document.layout.next[size_t(document.layout.indexOf(document.nodes, end))];
             if (end != engine::NodeGraphLayout::Input) { error = uiText(projected.message); return false; }
-            runtime = configuration.chain;
-        } else {
-            document.globals->apply(settings);
+        } else if (includes(engine::PresetContent::Chain) || includes(engine::PresetContent::Color) ||
+                   includes(engine::PresetContent::FrameGeneration)) {
+            runtime = *projection;
+            // Apply only the selected rendering scopes to the accepted values;
+            // the editor snapshot can hold other settings for detached nodes.
+            auto runtimeEntry = std::make_unique<engine::PresetEntry>(entry);
+            if (!runtime.firstOf(engine::EffectType::FrameGeneration))
+                runtimeEntry->contents &= ~engine::presetContentMask(engine::PresetContent::FrameGeneration);
+            const auto previous = settings;
+            engine::PresetLibrary::apply(*runtimeEntry, settings);
+            if (!runtime.firstOf(engine::EffectType::SuperResolution))
+                preserveDetachedSr(previous, settings);
             engine::fromChain(runtime, settings);
         }
-        settings.audioSync = draftSettings.audioSync;
-        settings.audioOffsetMs = draftSettings.audioOffsetMs;
-        settings.content = draftSettings.content;
+        if (includes(engine::PresetContent::Audio)) {
+            settings.audioSync = draftSettings.audioSync;
+            settings.audioOffsetMs = draftSettings.audioOffsetMs;
+        }
+        if (entry.flow && includes(engine::PresetContent::Flow)) entry.flow->apply(settings);
+        if (entry.tuning) entry.tuning->apply(settings, entry.contents);
         configuration = engine::ChainConfiguration::capture(runtime, settings);
         configuration.editor = std::make_shared<engine::NodeEditorDocument>(std::move(document));
     }
@@ -113,6 +127,7 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
     // The compute GPU decides which effects exist, so it is settled before
     // anything below samples the capabilities or restores the saved chain.
     impl_->loadPrefs();
+    impl_->restoreExportPreferences();
     applySavedGamepadButtonMap();
     gameSub_->setTraditionalChinese(i18n::current() == QLatin1String("zh-TW"));
     gameSub_->setSourceLabels(tr("电台:") + QChar(0x00a0), tr("播客:") + QChar(0x00a0));
@@ -241,13 +256,38 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
     applyPreference(QStringLiteral("captureDebandStrength"));
     auto restored = impl_->session;
     QString restoreError;
-    if (!impl_->facade.loadChainSession(restored)) {
+    engine::ChainSessionStore::StoredOptions stored;
+    if (!impl_->facade.loadChainSession(restored, stored)) {
         restoreError = uiText(impl_->facade.error());
     } else {
         const auto migrationNotice = uiText(impl_->facade.error());
         if (!migrationNotice.isEmpty())
             QTimer::singleShot(0, this, [this, migrationNotice] { emit notice(migrationNotice, false); });
         const auto savedConfiguration = restored;
+        // Older builds only wrote the last manual VFG and SR choices to preferences.
+        // Seed both modes before applying hardware limits and the default preset.
+        if (!stored.vfg || !stored.sr) {
+            const auto medium = uint32_t(impl_->prefInt("vfgFlowResolution", 0));
+            const auto high = uint32_t(impl_->prefInt("vfgHighFlowResolution", 0));
+            const auto seed = [&](engine::ChainGlobalSettings& g) {
+                if (!stored.sr) {
+                    g.vsrStrength = uint32_t(std::clamp(impl_->prefInt("vsrStrength", int(g.vsrStrength)), 0, 100));
+                    g.nisSharpness = uint32_t(std::clamp(impl_->prefInt("nisSharpness", int(g.nisSharpness)), 0, 100));
+                }
+                if (stored.vfg) return;
+                if (engine::validVfgMediumFlowResolution(medium)) g.vfgFlowResolution = medium;
+                if (engine::validVfgHighFlowResolution(high)) g.vfgHighFlowResolution = high;
+                g.vfgPerfOptimized = impl_->prefBool("vfgPerfOptimized", g.vfgPerfOptimized);
+            };
+            for (auto& c : restored.configurations) {
+                seed(c);
+                if (c.editor && c.editor->globals) {
+                    auto editor = std::make_shared<engine::NodeEditorDocument>(*c.editor);
+                    seed(*editor->globals);
+                    c.editor = std::move(editor);
+                }
+            }
+        }
         QStringList disabled;
         for (auto& configuration : restored.configurations) {
             const auto reason = disableUnavailableEffects(configuration);
@@ -270,83 +310,24 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
             impl_->savedSession = savedConfiguration;
             impl_->restoreConfiguration(configuration);
             impl_->options = engine::PlayerOptions::from(settings,engine::runtimeOrder(impl_->activeRuntime()),&impl_->options);
-            impl_->revalidate();
+            impl_->validateRestoredChain();
         } else {
             impl_->facade.setPending(previous);
             restoreError = tr("模式会话未被引擎接受，保留初始状态");
         }
     }
-    // Custom: the Dolby Vision follow is a viewing preference rather than part of
-    // the grade, so it is stored in the shell preferences and re-applied here -
-    // after the restored session has reached the engine, so it wins over a value
-    // the session round trip never carried.
-    if (impl_->prefBool("doviFollow", false) && !settings().doviFollow) {
-        auto followed = settings();
-        followed.doviFollow = true;
-        commitHdrTuning(std::move(followed));
-    }
-    // The P7 composite is its own preference. It used to be restored inside the
-    // doviFollow branch above, so a profile without that flag could never turn it
-    // on no matter what the preferences said.
-    if (impl_->prefBool("doviP7Compose", false) && !settings().doviP7Compose) {
-        auto composed = settings();
-        composed.doviP7Compose = true;
-        commitHdrTuning(std::move(composed));
-    }
-    if (impl_->prefBool("doviFollowAverage", false) && !settings().doviFollowAverage) {
-        auto averaged = settings();
-        averaged.doviFollowAverage = true;
-        commitHdrTuning(std::move(averaged));
-    }
-    bool defaultFlowApplied = false;
-    if (!restoreError.isEmpty()) {
-        veyra::log::error("ui-session", restoreError.toStdString());
-        QTimer::singleShot(0, this, [this, restoreError] { emit notice(restoreError, true); });
-    } else if (presetsLoaded) {
-        const auto defaultIndex = impl_->facade.presets().defaultIndex();
-        if (defaultIndex) {
-            const auto before = impl_->currentSession();
-            auto candidate = before;
-            auto settings = impl_->facade.pendingSettings();
-            QString error;
-            const auto& entry = impl_->facade.presets().entries()[*defaultIndex];
-            if (!prepareStartupPreset(entry, candidate, settings, error)) {
-                veyra::log::error("ui-preset", error.toStdString());
-            } else {
-                auto& configuration = candidate.configurations[size_t(candidate.active)];
-                const auto disabled = disableUnavailableEffects(configuration);
-                configuration.apply(settings);
-                if (!disabled.isEmpty()) veyra::log::warn("effect-availability", "default preset disabled: " + disabled.toStdString());
-            if (!impl_->facade.applySettings(settings,
-                                                    engine::runtimeOrder(candidate.configurations[size_t(candidate.active)].chain))) {
-                error = tr("引擎未接受默认预设，已保留恢复会话");
-            } else {
-                candidate.originalHalfRate = settings.content == engine::ContentRate::Capture60To30Original;
-                impl_->session = candidate;
-                impl_->restoreConfiguration(candidate.configurations[size_t(candidate.active)]);
-                impl_->revalidate();
-                impl_->options = engine::PlayerOptions::from(settings, engine::runtimeOrder(impl_->activeRuntime()),&impl_->options);
-                defaultFlowApplied = entry.flow.has_value() &&
-                    (entry.contents & engine::presetContentMask(engine::PresetContent::Flow));
-                if (defaultFlowApplied) {
-                    impl_->prefs[QStringLiteral("contentRate")] = int(settings.content);
-                    if (!impl_->savePrefs()) veyra::log::warn("ui-prefs", "default preset content cadence not saved");
-                }
-                if (candidate != before && !impl_->facade.saveChainSession(candidate))
-                    error = tr("默认预设已应用，但会话保存失败：") + uiText(impl_->facade.error());
-                else impl_->savedSession = candidate;
-            }
-            }
-            if (!error.isEmpty())
-                QTimer::singleShot(0, this, [this, error] { emit notice(error, true); });
-        }
-    }
-    // These controls are global, outside either effect chain. Restore them
-    // from shell preferences after the session; old profiles keep defaults.
+    // Restore the last manual choices first. Only the checked groups of an
+    // accepted startup preset may take precedence over them.
     {
         auto s = impl_->facade.pendingSettings();
         const auto& p = impl_->prefs;
         bool changed = false;
+        // These independent Dolby Vision viewing preferences do not belong to the preset.
+        for (const auto& [key, field] : {std::pair{"doviFollow", &engine::EnhancementSettings::doviFollow},
+                                        std::pair{"doviP7Compose", &engine::EnhancementSettings::doviP7Compose},
+                                        std::pair{"doviFollowAverage", &engine::EnhancementSettings::doviFollowAverage}}) {
+            if (impl_->prefBool(key, false) && !(s.*field)) { s.*field = true; changed = true; }
+        }
         if (p.contains(QStringLiteral("audioSync"))) {
             const int m = p.value(QStringLiteral("audioSync")).toInt();
             if (m >= 0 && m <= 2 && int(s.audioSync) != m) { s.audioSync = static_cast<engine::AudioSyncMode>(m); changed = true; }
@@ -355,76 +336,12 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
             const int ms = p.value(QStringLiteral("audioOffsetMs")).toInt();
             if (ms >= -250 && ms <= 250 && s.audioOffsetMs != ms) { s.audioOffsetMs = ms; changed = true; }
         }
-        if (p.contains(QStringLiteral("edgeAegis"))) {
-            const bool on = p.value(QStringLiteral("edgeAegis")).toBool();
-            if (s.fgMotionRefine != on) { s.fgMotionRefine = on; changed = true; }
-        }
-        if (p.contains(QStringLiteral("fgBorderGuard"))) {
-            const bool on = p.value(QStringLiteral("fgBorderGuard")).toBool();
-            if (s.fgBorderGuard != on) { s.fgBorderGuard = on; changed = true; }
-        }
-        if (p.contains(QStringLiteral("fgAntiFlicker"))) {
-            const bool on = p.value(QStringLiteral("fgAntiFlicker")).toBool();
-            if (s.fgAntiFlicker != on) { s.fgAntiFlicker = on; changed = true; }
-        }
-        if (p.contains(QStringLiteral("amdFlowPyramid"))) {
-            const bool on = p.value(QStringLiteral("amdFlowPyramid")).toBool();
-            if (s.amdFlowPyramid != on) { s.amdFlowPyramid = on; changed = true; }
-        }
-        if (p.contains(QStringLiteral("amdFlowObject"))) {
-            const bool on = p.value(QStringLiteral("amdFlowObject")).toBool();
-            if (s.amdFlowObject != on) { s.amdFlowObject = on; changed = true; }
-        }
-        if (p.contains(QStringLiteral("dlssgPerformance"))) {
-            const bool on = p.value(QStringLiteral("dlssgPerformance")).toBool();
-            if (s.dlssgLite != on) { s.dlssgLite = on; changed = true; }
-        }
-        if (p.contains(QStringLiteral("vfgAutoRegulate"))) {
-            const bool on = p.value(QStringLiteral("vfgAutoRegulate")).toBool();
-            if (s.vfgAutoRegulate != on) { s.vfgAutoRegulate = on; changed = true; }
-        }
-        if (p.contains(QStringLiteral("fgSmooth"))) {
-            const bool on = p.value(QStringLiteral("fgSmooth")).toBool();
-            if (s.fgSmooth != on) { s.fgSmooth = on; changed = true; }
-        }
-        if (primaryGpuVendor() == 0x1002u) {
-            if (!s.vfgPerfOptimized) { s.vfgPerfOptimized = true; changed = true; }
-        } else if (p.contains(QStringLiteral("vfgPerfOptimized"))) {
-            const bool on = p.value(QStringLiteral("vfgPerfOptimized")).toBool();
-            if (s.vfgPerfOptimized != on) { s.vfgPerfOptimized = on; changed = true; }
-        }
-        if (p.contains(QStringLiteral("vfgFlowResolution"))) {
-            const uint32_t r = uint32_t(std::max(0, p.value(QStringLiteral("vfgFlowResolution")).toInt()));
-            if (engine::validVfgMediumFlowResolution(r) && s.vfgFlowResolution != r) { s.vfgFlowResolution = r; changed = true; }
-        }
-        if (p.contains(QStringLiteral("vfgHighFlowResolution"))) {
-            const uint32_t r = uint32_t(std::max(0, p.value(QStringLiteral("vfgHighFlowResolution")).toInt()));
-            if (engine::validVfgHighFlowResolution(r) && s.vfgHighFlowResolution != r) { s.vfgHighFlowResolution = r; changed = true; }
-        }
-        if (p.contains(QStringLiteral("vsrStrength"))) {
-            const int v = std::clamp(p.value(QStringLiteral("vsrStrength")).toInt(), 0, 100);
-            if (s.vsrStrength != uint32_t(v)) { s.vsrStrength = uint32_t(v); changed = true; }
-        }
-        if (p.contains(QStringLiteral("nisSharpness"))) {
-            const int v = std::clamp(p.value(QStringLiteral("nisSharpness")).toInt(), 0, 100);
-            if (s.nisSharpness != uint32_t(v)) { s.nisSharpness = uint32_t(v); changed = true; }
-        }
-        // Adaptive multiplier, frame pacing repair and Live HUD Lock (from PushFPS).
-        if (p.contains(QStringLiteral("fgAdaptive"))) {
-            const bool on = p.value(QStringLiteral("fgAdaptive")).toBool();
-            if (s.fgAdaptive != on) { s.fgAdaptive = on; changed = true; }
-        }
-        if (p.contains(QStringLiteral("pacingRepair"))) {
-            const bool on = p.value(QStringLiteral("pacingRepair")).toBool();
-            if (s.pacingRepair != on) { s.pacingRepair = on; changed = true; }
-        }
-        if (p.contains(QStringLiteral("hudAllEffects"))) {
-            const bool on = p.value(QStringLiteral("hudAllEffects")).toBool();
-            if (s.hudAllEffects != on) { s.hudAllEffects = on; changed = true; }
-        }
-        if (p.contains(QStringLiteral("hudLock"))) {
-            const bool on = p.value(QStringLiteral("hudLock")).toBool();
-            if (s.hudLock != on) { s.hudLock = on; changed = true; }
+        for (const auto& flag : Impl::presetFlags) {
+            const auto saved = p.constFind(QLatin1String(flag.key));
+            if (saved == p.cend()) continue;
+            const bool on = saved.value().toBool();
+            auto& target = s.*flag.field;
+            if (target != on) { target = on; changed = true; }
         }
         if(p.contains(QStringLiteral("hudProtect"))){
             const int mode=p.value(QStringLiteral("hudProtect"),-1).toInt();
@@ -433,34 +350,16 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
                 changed=true;
             }
         }
-        if (p.contains(QStringLiteral("subtitleHold"))) {
-            const bool on=p.value(QStringLiteral("subtitleHold")).toBool();
-            if(s.subtitleHold!=on){s.subtitleHold=on;changed=true;}
-        }
-        if (p.contains(QStringLiteral("dynamicHud"))) {
-            const bool on = p.value(QStringLiteral("dynamicHud")).toBool();
-            if (s.dynamicHud != on) { s.dynamicHud = on; changed = true; }
-        }
-        if (!defaultFlowApplied && p.contains(QStringLiteral("contentRate"))) {
-            const int rate = p.value(QStringLiteral("contentRate")).toInt();
-            if(engine::validContentRate(static_cast<engine::ContentRate>(rate))){
-                const auto mode=engine::currentContentRate(static_cast<engine::ContentRate>(rate));
-                if(s.content!=mode){s.content=mode;changed=true;}
-                if(rate!=int(mode)){
-                    impl_->prefs[QStringLiteral("contentRate")]=int(mode);
-                    if(!impl_->savePrefs())veyra::log::warn("ui-prefs","duplicate-removal mode migration not saved");
-                }
-            }
+        const auto savedCadence = p.value(QStringLiteral("contentRate"));
+        bool cadenceOk = false;
+        const int rate = savedCadence.toInt(&cadenceOk);
+        cadenceOk = cadenceOk && engine::validContentRate(static_cast<engine::ContentRate>(rate));
+        if (cadenceOk) {
+            const auto mode = engine::currentContentRate(static_cast<engine::ContentRate>(rate));
+            if (s.content != mode) { s.content = mode; changed = true; }
         }
         if (s.fgSmooth && s.content != engine::ContentRate::Capture60To30) {
-            if (defaultFlowApplied) {
-                s.fgSmooth = false;
-                impl_->prefs[QStringLiteral("fgSmooth")] = false;
-            } else {
-                s.content = engine::ContentRate::Capture60To30;
-                impl_->prefs[QStringLiteral("contentRate")] = int(s.content);
-            }
-            if (!impl_->savePrefs()) veyra::log::warn("ui-prefs", "fgSmooth content cadence binding not saved");
+            s.content = engine::ContentRate::Capture60To30;
             changed = true;
         }
         auto restoreHold = [&](const char* key, float& target) {
@@ -471,8 +370,10 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
                 target = float(value); changed = true;
             }
         };
-        restoreHold("nrHoldStrength", s.nrHoldStrength);
-        restoreHold("nrHoldTolerance", s.nrHoldTolerance);
+        if (impl_->chain.mode == engine::ChainMode::List && !impl_->chain.firstOf(engine::EffectType::NrStabilizer)) {
+            restoreHold("nrHoldStrength", s.nrHoldStrength);
+            restoreHold("nrHoldTolerance", s.nrHoldTolerance);
+        }
         if (p.contains(QStringLiteral("nrReuse"))) {
             const int value = p.value(QStringLiteral("nrReuse")).toInt();
             const auto mode = static_cast<engine::NrReuseMode>(value);
@@ -482,7 +383,61 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
             if(p.contains(QLatin1String(pair.first))){const bool value=p.value(QLatin1String(pair.first)).toBool();changed|=*pair.second!=value;*pair.second=value;}
         if(p.contains("captureAudioIngress")){const int value=p.value("captureAudioIngress").toInt();if(value>=0&&value<=2){changed|=int(s.captureAudio)!=value;s.captureAudio=static_cast<engine::CaptureAudioIngress>(value);}}
         if(p.contains("captureBufferMode")){const int value=p.value("captureBufferMode").toInt();if(value>=0&&value<=2){changed|=int(s.captureBuffer)!=value;s.captureBuffer=static_cast<source::CaptureBufferMode>(value);}}
-        if (changed && !impl_->commit(std::move(s))) veyra::log::warn("ui-prefs", "saved global controls not accepted");
+        bool accepted = true;
+        if (changed) {
+            // These controls belong to playback, not the node document.
+            const auto order = engine::runtimeOrder(impl_->activeRuntime());
+            accepted = impl_->facade.applySettings(s, order);
+            if (accepted) impl_->options = engine::PlayerOptions::from(s, order, &impl_->options);
+            else veyra::log::warn("ui-prefs", "saved global controls not accepted");
+        }
+        if (accepted && ((cadenceOk && rate != int(s.content)) || (s.fgSmooth && !cadenceOk))) {
+            impl_->prefs[QStringLiteral("contentRate")] = int(s.content);
+            if (!impl_->savePrefs()) veyra::log::warn("ui-prefs", "content cadence migration not saved");
+        }
+    }
+    if (!restoreError.isEmpty()) {
+        // Do not replace a session the engine refused just because the shell closes.
+        impl_->savedSession = impl_->currentSession();
+        veyra::log::error("ui-session", restoreError.toStdString());
+        QTimer::singleShot(0, this, [this, restoreError] { emit notice(restoreError, true); });
+    } else if (presetsLoaded) {
+        const auto defaultIndex = impl_->facade.presets().defaultIndex();
+        if (defaultIndex) {
+            const auto before = impl_->currentSession();
+            auto candidate = before;
+            auto settings = impl_->facade.pendingSettings();
+            const bool beforeSmooth = settings.fgSmooth;
+            QString error;
+            const auto& entry = impl_->facade.presets().entries()[*defaultIndex];
+            if (!prepareStartupPreset(entry, candidate, settings, error)) {
+                veyra::log::error("ui-preset", error.toStdString());
+            } else {
+                auto& configuration = candidate.configurations[size_t(candidate.active)];
+                const auto disabled = disableUnavailableEffects(configuration);
+                configuration.apply(settings);
+                if (!disabled.isEmpty()) veyra::log::warn("effect-availability", "default preset disabled: " + disabled.toStdString());
+                const bool clearSmooth = (beforeSmooth && !settings.fgSmooth) ||
+                    (settings.fgSmooth && settings.content != engine::ContentRate::Capture60To30);
+                if (clearSmooth) settings.fgSmooth = false;
+                if (!candidate.valid() || !settings.validate().empty() ||
+                    !impl_->facade.applySettings(settings, engine::runtimeOrder(configuration.chain))) {
+                    error = tr("引擎未接受默认预设，已保留恢复会话");
+                } else {
+                    candidate.originalHalfRate = settings.content == engine::ContentRate::Capture60To30Original;
+                    impl_->session = candidate;
+                    impl_->lastAppliedPresetName = entry.name;
+                    impl_->restoreConfiguration(candidate.configurations[size_t(candidate.active)]);
+                    impl_->validateRestoredChain();
+                    impl_->options = engine::PlayerOptions::from(settings, engine::runtimeOrder(impl_->activeRuntime()),&impl_->options);
+                    impl_->rememberPresetPreferences(entry, settings, clearSmooth);
+                    if (!impl_->persistSession())
+                        error = tr("默认预设已应用，但会话保存失败：") + uiText(impl_->facade.error());
+                }
+            }
+            if (!error.isEmpty())
+                QTimer::singleShot(0, this, [this, error] { emit notice(error, true); });
+        }
     }
     // Presentation (低延迟队列 / 显示同步 / 输出上限) and the picture aspect.
     {

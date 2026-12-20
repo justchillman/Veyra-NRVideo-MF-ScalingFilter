@@ -194,6 +194,19 @@ using namespace bridge_detail;
 QVariantMap currentEffectCapabilities(bool refresh=false);
 QString unavailableEffects(const engine::EnhancementSettings& settings);
 QString disableUnavailableEffects(engine::ChainConfiguration& configuration);
+inline void preserveDetachedSr(const engine::EnhancementSettings& previous, engine::EnhancementSettings& next) {
+    next.srTarget = previous.srTarget; next.videoSrQuality = previous.videoSrQuality;
+    next.srMotion = previous.srMotion;
+    next.dlssSrModel = previous.dlssSrModel;
+    next.fsrSrSharpness = previous.fsrSrSharpness;
+    next.fsrSrVersion = previous.fsrSrVersion;
+    next.vsrStrength = previous.vsrStrength;
+    next.nisSharpness = previous.nisSharpness;
+    next.srPrescale = previous.srPrescale; next.srOutput = previous.srOutput;
+    next.smartSr = previous.smartSr;
+    next.dualSrEnabled = previous.dualSrEnabled;
+    next.dualSrTarget = previous.dualSrTarget; next.dualSrQuality = previous.dualSrQuality;
+}
 ui::EffectGpu effectGpu();
 const DXGI_ADAPTER_DESC1* engineAdapterDesc();
 
@@ -290,6 +303,14 @@ struct QmlPlayerBridge::Impl {
         // Resolve the old QML-only layout fallback once so duplication, wires
         // and saved coordinates use the same physical rectangles.
         if (!c.editor) initializeDefaultNodePositions();
+    }
+    // Project only for the editor's status; the saved draft can differ from
+    // the runtime already accepted by the engine.
+    void validateRestoredChain() {
+        if (chain.mode == engine::ChainMode::Node) {
+            auto projected = std::make_unique<engine::EffectChain>();
+            validation = layout.project(chain, *projected);
+        } else validation = engine::validateChain(chain);
     }
     engine::ChainValidation validation;
     engine::ChainSession session;
@@ -914,6 +935,90 @@ struct QmlPlayerBridge::Impl {
         return file.commit();
     }
     int prefInt(const char* key, int fallback) const { return prefs.contains(key) ? prefs.value(key).toInt() : fallback; }
+    void restoreExportPreferences() {
+        const auto number = [&](const char* key, int low, int high, int fallback) {
+            const int value = QJsonValue::fromVariant(prefs.value(QLatin1String(key))).toInt(fallback);
+            return value >= low && value <= high ? value : fallback;
+        };
+        exportHevc = QJsonValue::fromVariant(prefs.value("exportHevc")).toBool(exportHevc);
+        exportBitrateMbps = uint32_t(number("exportBitrateMbps", 0, 300, int(exportBitrateMbps)));
+        exportRateControl = sink::ExportRateControl(number("exportRateControl", 0, 2, int(exportRateControl)));
+        exportResolutionIndex = number("exportSrTargetIndex", -1, 6, exportResolutionIndex);
+        exportContainer = number("exportContainer", 0, 1, exportContainer);
+        exportQueue.queue().setContainer(engine::ExportContainer(exportContainer));
+    }
+    void rememberExportPreferences() {
+        prefs["exportHevc"] = exportHevc;
+        prefs["exportBitrateMbps"] = int(exportBitrateMbps);
+        prefs["exportRateControl"] = int(exportRateControl);
+        prefs["exportSrTargetIndex"] = exportResolutionIndex;
+        prefs["exportContainer"] = exportContainer;
+        if (prefsSaveTimer) prefsSaveTimer->start();
+        else if (!savePrefs()) veyra::log::warn("ui-prefs", "export choices not saved");
+    }
+    // Restore and preset application must refer to the same preference key,
+    // including controls that were renamed after their keys shipped.
+    struct PresetFlag {
+        const char* key;
+        bool engine::EnhancementSettings::*field;
+        engine::PresetContent group;
+    };
+    static constexpr PresetFlag presetFlags[] = {
+        {"amdFlowPyramid", &engine::EnhancementSettings::amdFlowPyramid, engine::PresetContent::Flow},
+        {"amdFlowObject", &engine::EnhancementSettings::amdFlowObject, engine::PresetContent::Flow},
+        {"edgeAegis", &engine::EnhancementSettings::fgMotionRefine, engine::PresetContent::FrameGeneration},
+        {"fgBorderGuard", &engine::EnhancementSettings::fgBorderGuard, engine::PresetContent::FrameGeneration},
+        {"fgAntiFlicker", &engine::EnhancementSettings::fgAntiFlicker, engine::PresetContent::FrameGeneration},
+        {"dlssgPerformance", &engine::EnhancementSettings::dlssgLite, engine::PresetContent::FrameGeneration},
+        {"vfgAutoRegulate", &engine::EnhancementSettings::vfgAutoRegulate, engine::PresetContent::FrameGeneration},
+        {"fgSmooth", &engine::EnhancementSettings::fgSmooth, engine::PresetContent::FrameGeneration},
+        {"fgAdaptive", &engine::EnhancementSettings::fgAdaptive, engine::PresetContent::FrameGeneration},
+        {"pacingRepair", &engine::EnhancementSettings::pacingRepair, engine::PresetContent::FrameGeneration},
+        {"hudAllEffects", &engine::EnhancementSettings::hudAllEffects, engine::PresetContent::FrameGeneration},
+        {"hudLock", &engine::EnhancementSettings::hudLock, engine::PresetContent::FrameGeneration},
+        {"subtitleHold", &engine::EnhancementSettings::subtitleHold, engine::PresetContent::FrameGeneration},
+        {"dynamicHud", &engine::EnhancementSettings::dynamicHud, engine::PresetContent::FrameGeneration},
+    };
+    // The last preset whose groups were mirrored into the shell, so a rejection that arrives after the engine accepted the request
+    // (a GPU/provider failure) can put the mirrored values back to what the engine really runs.
+    std::optional<engine::PresetEntry> lastPresetMirror;
+    std::chrono::steady_clock::time_point lastPresetMirrorAt{};
+    static constexpr auto kPresetMirrorRollbackWindow = std::chrono::seconds(30); // a rejection comes back within moments
+    void rememberPresetPreferences(const engine::PresetEntry& entry, const engine::EnhancementSettings& s,
+                                   bool clearSmooth) {
+        lastPresetMirror = entry;
+        lastPresetMirrorAt = std::chrono::steady_clock::now();
+        // Mirror only accepted, checked groups into the shell. These are also
+        // the values a subsequent launch without a default preset will read.
+        const auto includes = [&](engine::PresetContent part) { return entry.contents & engine::presetContentMask(part); };
+        bool changed = false;
+        const auto set = [&](const char* key, const QVariant& value) {
+            if (prefs.value(QLatin1String(key)) == value) return;
+            prefs[QLatin1String(key)] = value;
+            changed = true;
+        };
+        if (includes(engine::PresetContent::Audio)) {
+            set("audioSync", int(s.audioSync));
+            set("audioOffsetMs", s.audioOffsetMs);
+        }
+        if (entry.flow && includes(engine::PresetContent::Flow)) set("contentRate", int(s.content));
+        if (entry.tuning && includes(engine::PresetContent::Chain)) {
+            set("vsrStrength", int(s.vsrStrength));
+            set("nisSharpness", int(s.nisSharpness));
+            set("nrReuse", int(s.nrReuse));
+            if (entry.kind == engine::ChainMode::List) {
+                set("nrHoldStrength", double(s.nrHoldStrength));
+                set("nrHoldTolerance", double(s.nrHoldTolerance));
+            }
+        }
+        if (entry.tuning) {
+            for (const auto& flag : presetFlags)
+                if (includes(flag.group)) set(flag.key, s.*flag.field);
+            if (includes(engine::PresetContent::FrameGeneration)) set("hudProtect", int(s.hudProtect));
+        }
+        if (clearSmooth) set("fgSmooth", false);
+        if (changed && !savePrefs()) veyra::log::warn("ui-prefs", "preset preferences not saved");
+    }
     GameSubAppearance gameSubAppearance() const {
         return {std::clamp(prefInt("gameSubSize", 1), 0, 2),
                 static_cast<GameSubPosition>(std::clamp(prefInt("gameSubPosition", 0), 0, 2))};
@@ -1114,8 +1219,12 @@ struct QmlPlayerBridge::Impl {
         }
         const auto restored=facade.pendingSettings();
         const bool fgRollback=before.frameGenerationBackend!=restored.frameGenerationBackend||before.multiplier!=restored.multiplier||before.vfgQuality!=restored.vfgQuality||before.vfgAutoRegulate!=restored.vfgAutoRegulate||
-            before.fgSmooth!=restored.fgSmooth||before.vfgPerfOptimized!=restored.vfgPerfOptimized||before.amdVfgFlowResolution!=restored.amdVfgFlowResolution;
+            before.fgSmooth!=restored.fgSmooth||before.vfgPerfOptimized!=restored.vfgPerfOptimized||before.amdVfgFlowResolution!=restored.amdVfgFlowResolution||
+            before.vfgFlowResolution!=restored.vfgFlowResolution||before.vfgHighFlowResolution!=restored.vfgHighFlowResolution;
         const bool nrRollback=before.nrRuntime!=restored.nrRuntime;
+        bool nrTierRollback=before.nrAntiFlicker!=restored.nrAntiFlicker;
+        for(uint32_t i=0;i<restored.nrLayerCount&&i<restored.nrLayers.size();++i)
+            nrTierRollback|=before.nrLayers[i].antiFlicker!=restored.nrLayers[i].antiFlicker;
         const bool nrLabRollback=before.nrModelLab!=restored.nrModelLab;
         const bool srRollback=before.videoSrQuality!=restored.videoSrQuality||before.dualSrQuality!=restored.dualSrQuality;
         bool nrEnableRollback=before.nr!=restored.nr;
@@ -1142,6 +1251,17 @@ struct QmlPlayerBridge::Impl {
             for(auto* c:{&chain,&acceptedChain})for(uint32_t i=0;i<c->nodeCount;++i)
                 if(c->nodes[i].type==engine::EffectType::NrEnhance)c->nodes[i].nr.runtime=restored.nrRuntime;
         }
+        if(nrTierRollback){
+            // The anti-flicker tier the engine refused goes back with its layer; other layer fields stay as the user left them.
+            for(auto* c:{&chain,&acceptedChain}){
+                uint32_t nrIndex=0;
+                for(uint32_t i=0;i<c->nodeCount;++i){
+                    if(c->nodes[i].type!=engine::EffectType::NrEnhance)continue;
+                    c->nodes[i].nr.antiFlicker=nrIndex<restored.nrLayerCount&&nrIndex<restored.nrLayers.size()?restored.nrLayers[nrIndex].antiFlicker:restored.nrAntiFlicker;
+                    ++nrIndex;
+                }
+            }
+        }
         if(fgRollback){
             const auto restoreFg=[&](engine::EffectChain& value){
                 if(restored.multiplier>1)value.fgMultiplier=restored.multiplier;
@@ -1154,6 +1274,8 @@ struct QmlPlayerBridge::Impl {
             if(draftGlobals.vfgPerfOptimized==before.vfgPerfOptimized)draftGlobals.vfgPerfOptimized=restored.vfgPerfOptimized;
             if(draftGlobals.amdVfgFlowResolution==before.amdVfgFlowResolution)
                 draftGlobals.amdVfgFlowResolution=restored.amdVfgFlowResolution;
+            if(draftGlobals.vfgFlowResolution==before.vfgFlowResolution)draftGlobals.vfgFlowResolution=restored.vfgFlowResolution;
+            if(draftGlobals.vfgHighFlowResolution==before.vfgHighFlowResolution)draftGlobals.vfgHighFlowResolution=restored.vfgHighFlowResolution;
             if(before.vfgAutoRegulate!=restored.vfgAutoRegulate){
                 prefs[QStringLiteral("vfgAutoRegulate")]=restored.vfgAutoRegulate;
                 if(!savePrefs())veyra::log::warn("ui-prefs","rolled-back VFG auto regulation not saved");
@@ -1173,9 +1295,20 @@ struct QmlPlayerBridge::Impl {
             if (draftGlobals.dualSrQuality == before.dualSrQuality)
                 draftGlobals.dualSrQuality = restored.dualSrQuality;
         }
-        if (fgRollback || srRollback || nrEnableRollback || srEnableRollback)
+        if (fgRollback || srRollback || nrEnableRollback || srEnableRollback || nrTierRollback)
             options=engine::PlayerOptions::from(restored,engine::runtimeOrder(acceptedChain));
-        const bool rolledBack = fgRollback || nrRollback || nrLabRollback || srRollback || nrEnableRollback || srEnableRollback;
+        const bool rolledBack = fgRollback || nrRollback || nrLabRollback || srRollback || nrEnableRollback || srEnableRollback || nrTierRollback;
+        if (rolledBack && lastPresetMirror) {
+            // A preset the engine accepted was rejected afterwards: mirror what it really runs, and keep the saved session in step.
+            // Used once, and only for a rejection that follows the preset: a later, unrelated rollback must not write an old preset back.
+            const auto mirrored = *lastPresetMirror;
+            const bool recent = std::chrono::steady_clock::now() - lastPresetMirrorAt <= kPresetMirrorRollbackWindow;
+            lastPresetMirror.reset();
+            if (recent) {
+            rememberPresetPreferences(mirrored, restored, false);
+            if (!persistSession()) veyra::log::warn("ui-prefs", "rolled-back preset session not saved");
+            }
+        }
         if (!frame.changed && haveSnapshot) return rolledBack;
         snapshot = frame.snapshot;
         publishedRevision = frame.revision;
@@ -1265,20 +1398,16 @@ struct QmlPlayerBridge::Impl {
         if (chain.mode == engine::ChainMode::Node && !incomplete) {
             draftGlobals.apply(s);
             // A detached singleton owns editable values, not live resources.
-            if (!projected->firstOf(engine::EffectType::SuperResolution)) {
-                s.srTarget = previous.srTarget; s.videoSrQuality = previous.videoSrQuality;
-                s.dlssSrModel = previous.dlssSrModel;
-                s.fsrSrSharpness=previous.fsrSrSharpness;
-                s.fsrSrVersion=previous.fsrSrVersion;
-                s.vsrStrength=previous.vsrStrength;
-                s.nisSharpness=previous.nisSharpness;
-                s.srPrescale = previous.srPrescale; s.srOutput = previous.srOutput;
-                s.smartSr = previous.smartSr;
-                s.dualSrEnabled=previous.dualSrEnabled;s.dualSrTarget=previous.dualSrTarget;s.dualSrQuality=previous.dualSrQuality;
-            }
-            if (!projected->firstOf(engine::EffectType::FrameGeneration)){
+            if (!projected->firstOf(engine::EffectType::SuperResolution))
+                preserveDetachedSr(previous, s);
+            if (!projected->firstOf(engine::EffectType::FrameGeneration)) {
                 s.frameGenerationBackend = previous.frameGenerationBackend;
+                s.fgMotion = previous.fgMotion;
                 s.vfgQuality = previous.vfgQuality;
+                s.vfgFlowResolution = previous.vfgFlowResolution;
+                s.vfgHighFlowResolution = previous.vfgHighFlowResolution;
+                s.amdVfgFlowResolution = previous.amdVfgFlowResolution;
+                s.vfgPerfOptimized = previous.vfgPerfOptimized;
             }
         }
         engine::fromChain(*projected, s);
