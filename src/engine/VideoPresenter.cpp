@@ -552,8 +552,13 @@ bool VideoPresenter::presentImpl(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRi
             GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &mi) &&
             ClientToScreen(window_, &origin) &&
             origin.x == mi.rcMonitor.left && origin.y == mi.rcMonitor.top &&
-            origin.x + rc.right == mi.rcMonitor.right && origin.y + rc.bottom == mi.rcMonitor.bottom)
+            origin.x + rc.right == mi.rcMonitor.right && origin.y + rc.bottom == mi.rcMonitor.bottom) {
+            // Clear the stale state, not just this frame's decision. Otherwise
+            // prepare-ahead stays disabled and leaving fullscreen can stick again.
+            RemovePropW(window_, L"Veyra.InteractiveMove");
+            if (marked && marked != window_) RemovePropW(marked, L"Veyra.InteractiveMove");
             moving = false;
+        }
     }
     const bool windowChanging = moving || GetPropW(window_, L"Veyra.DpiTransition");
     if(prepareOnly&&(windowChanging||targetWidth!=sink_.width()||targetHeight!=sink_.height()))return false;

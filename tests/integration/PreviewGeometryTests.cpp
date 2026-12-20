@@ -220,7 +220,7 @@ int wmain(int argc,wchar_t** argv){
         SetWindowPos(window, nullptr, r.left, r.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
         Sleep(180);
         ok = ok && present() && image.width == w && image.height == h;
-        RemovePropW(window, L"Veyra.InteractiveMove");
+        ok = ok && !GetPropW(window, L"Veyra.InteractiveMove");
         int contrast = 255;
         if (ok) for (int x = 16; x + 16 < w; x += 2) {
             auto* p = image.pixels.data() + ((h / 2) * w + x) * 4;
@@ -230,6 +230,11 @@ int wmain(int argc,wchar_t** argv){
         std::cout << "PREVIEW_GEOMETRY fullscreen target=" << w << "x" << h << " buffer="
                   << image.width << "x" << image.height << " stripeContrast=" << (ok ? contrast : -1)
                   << " pass=" << ok << std::endl;
+        SetWindowPos(window, nullptr, r.left, r.top, w / 2, h / 2, SWP_NOZORDER | SWP_NOACTIVATE);
+        Sleep(180);
+        ok = ok && present() && image.width == w / 2 && image.height == h / 2;
+        std::cout << "PREVIEW_GEOMETRY exit-fullscreen buffer=" << image.width << 'x' << image.height << " pass=" << ok << std::endl;
+        RemovePropW(window, L"Veyra.InteractiveMove");
         ring.drainQueue(); out = {}; presenter.close(); graph.shutdown();
     }
     av_frame_free(&f);ring.shutdown();ctx.shutdown();DestroyWindow(window);CoUninitialize();return ok?0:1;

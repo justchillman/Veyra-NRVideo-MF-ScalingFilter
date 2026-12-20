@@ -212,7 +212,7 @@ bool FFmpegDeinterlacer::open(const AVFrame* frame,const HardwareSurfaceView* su
         i.extendedHeight=int(surface->edgeExtendedHeight);
         // The NVIDIA NV12 custom processor returns A0,A0,A1,B0,B1,...
         // Keep the input clocks intact and remove its one-field warmup.
-        i.discardWarmup=true;
+        i.discardWarmup=(frame->flags & AV_FRAME_FLAG_INTERLACED) != 0;
     }
     auto* input=i.input(frame,surface);if(!input)return false;
     i.graph=a.avfilter_graph_alloc();
@@ -267,6 +267,9 @@ int FFmpegDeinterlacer::push(const AVFrame* frame,const HardwareSurfaceView* sur
     Impl::Clock clock{};
     if(input){
         clock.pts=input->pts;clock.duration=input->duration;clock.fields=(input->flags&AV_FRAME_FLAG_INTERLACED)?2:1;
+        // A progressive frame can bypass the field processor. Do not drop a
+        // potentially real output on a mixed startup/seek boundary.
+        if (clock.fields == 1) i.discardWarmup = false;
         if(clock.duration<=0&&i.inputRate.num>0&&i.inputRate.den>0)
             clock.duration=av_rescale_q(1,av_inv_q(i.inputRate),i.inputTimeBase);
     }
@@ -283,8 +286,10 @@ int FFmpegDeinterlacer::push(const AVFrame* frame,const HardwareSurfaceView* sur
         i.clocks.push_back(clock);
         if(i.extendedHeight){
             av_frame_free(&i.lastInput);
-            i.lastInput=input;
-            input=nullptr;
+            if (clock.fields == 2) {
+                i.lastInput=input;
+                input=nullptr;
+            }
         }
     }
     av_frame_free(&input);return result;

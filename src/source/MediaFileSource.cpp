@@ -935,6 +935,11 @@ bool MediaFileSource::open(const SourceOpenDesc& desc)
                 demuxer_.videoTimeBaseDen(), desc.d3d12AdapterLuid,
                 static_cast<ID3D12Device*>(desc.d3d12Device));
             if (decoderOpen) {
+                // D3D11VA gives MPEG-2 only six decode surfaces. Our asynchronous
+                // D3D12 deinterlacer retains its inputs across eight field jobs,
+                // so reserve references before the first packet creates the pool.
+                if (deinterlaceEnabled_ && interlaced && params->codec_id == AV_CODEC_ID_MPEG2VIDEO)
+                    decoder_.setExtraHardwareFrames(8);
                 veyra::log::info("source-file", "D3D11VA decode active (HEVC/interlaced compatibility; NT-handle surfaces shared to D3D12)");
             } else {
                 veyra::log::warn("source-file", "D3D11VA open failed; falling back to software decode (explicit)");

@@ -177,6 +177,15 @@ bool FFmpegDemuxer::open(const std::wstring& path,const std::atomic<bool>* cance
     videoStreamIndex_ = streamIndex;
     stats_ = DemuxerStats{};
     const AVStream* stream = raw->streams[streamIndex];
+    // Some interlaced MPEG-PS files omit PTS on the last reordered picture.
+    // Let the demuxer recover it from decode timestamps before splitting fields.
+    // Keep packet lookahead out of the shared network and live paths.
+    const auto order = stream->codecpar->field_order;
+    if (!network && !remoteMediaPath(path) && raw->iformat == av_find_input_format("mpeg") &&
+        stream->codecpar->codec_id == AV_CODEC_ID_MPEG2VIDEO &&
+        order != AV_FIELD_UNKNOWN && order != AV_FIELD_PROGRESSIVE) {
+        raw->flags |= AVFMT_FLAG_GENPTS;
+    }
     log::info("media", std::format("demuxer: opened codecId={} streams={} videoStream={} durationUs={} timeBase={}/{}",
         static_cast<int>(stream->codecpar->codec_id), raw->nb_streams, streamIndex,
         stream->duration >= 0 ? stream->duration : raw->duration,
