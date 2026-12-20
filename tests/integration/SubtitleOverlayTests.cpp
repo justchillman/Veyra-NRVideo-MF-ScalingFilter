@@ -416,6 +416,19 @@ int wmain(int argc,wchar_t** argv){
             updateSubtitleOverlay(overlay,{tall},ov);const auto d=redInk();
             updateSubtitleOverlay(overlay,{big},ov);const auto e=redInk();
             check((e.bottom-e.top)>(d.bottom-d.top)+10,"overlay: Match source mode follows the source height");
+            // the capture translation (the C key) sizes its letters like Match source text whatever the live setting is (here: Font size)
+            static_assert(veyra::ui::CaptureTranslationStyle::fontMode==1,"the capture translation matches the source text");
+            ov.overlayFontMode=0;
+            auto snapTall=tall;snapTall.snapshot=true;snapTall.overlayFontMode=veyra::ui::CaptureTranslationStyle::fontMode;
+            auto snapBig=big;snapBig.snapshot=true;snapBig.overlayFontMode=veyra::ui::CaptureTranslationStyle::fontMode;
+            updateSubtitleOverlay(overlay,{snapTall},ov);const auto f=redInk();
+            updateSubtitleOverlay(overlay,{snapBig},ov);const auto g=redInk();
+            check((g.bottom-g.top)>(f.bottom-f.top)+10,"capture line: letters follow the source height although the live setting is Font size");
+            check(std::abs((f.bottom-f.top)-(d.bottom-d.top))<=2&&std::abs((g.bottom-g.top)-(e.bottom-e.top))<=2,"capture line: same size as the live Match source text");
+            // and a live line beside it keeps the live setting
+            updateSubtitleOverlay(overlay,{tall},ov);const auto h=redInk();
+            updateSubtitleOverlay(overlay,{big},ov);const auto k=redInk();
+            check(std::abs((h.bottom-h.top)-(k.bottom-k.top))<=2,"capture line: the live line keeps its own Font size setting");
             ov.overlayFontMode=0;
         }
         // the translation does not run wider than its source box (a long text wraps and grows downwards)
