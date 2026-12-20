@@ -1,4 +1,15 @@
 #include "veyra/source/CaptureMediaType.h"
+
+using veyra::pipeline::ChromaLocation;
+using veyra::source::CapturePacking;
+using veyra::source::mfPackedChromaLocation;
+static_assert(mfPackedChromaLocation(CapturePacking::Yuy2, MFVideoChromaSubsampling_MPEG1) == ChromaLocation::Center);
+static_assert(mfPackedChromaLocation(CapturePacking::Yvyu, MFVideoChromaSubsampling_MPEG1 | MFVideoChromaSubsampling_ProgressiveChroma) == ChromaLocation::Center);
+static_assert(mfPackedChromaLocation(CapturePacking::Uyvy, MFVideoChromaSubsampling_MPEG2) == ChromaLocation::Left);
+static_assert(mfPackedChromaLocation(CapturePacking::Yuy2, MFVideoChromaSubsampling_Cosited) == ChromaLocation::TopLeft);
+static_assert(mfPackedChromaLocation(CapturePacking::Yuy2, MFVideoChromaSubsampling_ProgressiveChroma) == ChromaLocation::Unknown);
+static_assert(mfPackedChromaLocation(CapturePacking::Yuy2, 0x80u) == ChromaLocation::Unknown);
+static_assert(mfPackedChromaLocation(CapturePacking::Nv12, MFVideoChromaSubsampling_MPEG1) == ChromaLocation::Unknown);
 #include "veyra/source/NativeCaptureSink.h"
 #include "veyra/source/CaptureCompressedDecoder.h"
 #include "veyra/source/CaptureColorOverride.h"

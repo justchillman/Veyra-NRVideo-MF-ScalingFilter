@@ -6,6 +6,7 @@
 #include <dvdmedia.h>
 #include <d3d9.h>
 #include <dxva2api.h>
+#include <mfobjects.h>
 #include <cstring>
 #include <limits>
 #include <cmath>
@@ -24,6 +25,19 @@ struct CaptureMediaLayout {
     size_t chromaOffset=0,secondChromaOffset=0;
     unsigned chromaRows() const { return packing==CapturePacking::P210?height:height/2; }
 };
+// MF uses different flag values from DXVA2. Only interpret explicit packed
+// 4:2:2 siting; unknown metadata retains the previous sampling path.
+inline constexpr pipeline::ChromaLocation mfPackedChromaLocation(CapturePacking packing, unsigned siting) {
+    using pipeline::ChromaLocation;
+    if (packing != CapturePacking::Yuy2 && packing != CapturePacking::Uyvy && packing != CapturePacking::Yvyu)
+        return ChromaLocation::Unknown;
+    switch (siting & ~unsigned(MFVideoChromaSubsampling_ProgressiveChroma)) {
+    case MFVideoChromaSubsampling_MPEG1: return ChromaLocation::Center;
+    case MFVideoChromaSubsampling_MPEG2: return ChromaLocation::Left;
+    case MFVideoChromaSubsampling_Cosited: return ChromaLocation::TopLeft;
+    default: return ChromaLocation::Unknown;
+    }
+}
 // Walk the AM_MEDIA_TYPE's format block without assuming VideoInfo vs
 // VideoInfo2; used to read/rewrite the DIB orientation flag in place.
 inline BITMAPINFOHEADER* captureBitmapHeader(AM_MEDIA_TYPE& type){
