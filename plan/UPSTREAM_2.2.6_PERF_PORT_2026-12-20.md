@@ -35,3 +35,11 @@
 - `IdleWake.h` + `EngineController`: `idleWake_.notify()` ในคำสั่ง pause/seek/comparison/previewView/rotate/setPlaybackRate/stop/selectAudioTrack/settings/saveFrame/presentation (+ `setPresentationUpscaler` ของเราเอง) และ 3 จุดรอ (ลูปหยุด/ภาพนิ่ง 50 ms, รอ reconnect backoff 20 ms, รอ driver ≤10 ms ผ่าน `CaptureDriverWorker::waitForResult`) — ตรวจจำนวนจุด `idleWake_` ตรงกับ upstream (header 5, cpp 9).
 - เทสต์: IdleWakeTests (5), LivePresentationTimingTests รวมเคสใหม่ 3 (history ไม่ถูกล้างตอนเข้าแก้, Elgato 4K Pro flapping, ออกไป PTS ที่ถอยหลังยังต้อง hard break) — ผ่าน 849 ข้อ.
 - Gate 60 Hz เสมือน A/B สลับ 5 รอบ (ฐาน = main ก่อนพอร์ต vs ตัวใหม่): ฐานล้ม 2/5 ตัวใหม่ล้ม 1/5 ด้วยอาการเดียวกัน (หน้าต่าง 10 วินาทีหนึ่งช่วงมี 1% low = 30 fps; drops 0, multi-repeat 0) → ความไม่เสถียรของ gate มีอยู่เดิม (ตรงกับบันทึก 12 ธ.ค.) ไม่ใช่การถดถอย แต่เครื่องมี Veyra อีกตัวเปิดอยู่ตอนวัด และ gate นี้ไม่ได้ผ่านเส้นทางจับภาพ (CapturePreviewClock/IdleWake) จึง**ไม่ได้ทดสอบสองตัวนี้กับ capture card จริง**.
+
+## Gate 60 Hz จอจริง (real-60hz) A/B — 2026-12-20, จอ LG TV 60.002 Hz, VRR ปิด (display-vrr: requested=false active=false), คลิป 4K30, 30 วินาที, สลับ 5 รอบ
+| | ผ่านทั้งหมด | ล้ม | สาเหตุที่ล้ม |
+|---|---|---|---|
+| ฐาน (main ก่อนพอร์ต) | 2/5 | 3/5 | low1 10 วิ = 30 fps (2 ครั้ง), multi-repeat ≥3 ครั้งเดียว (1 ครั้ง) |
+| ตัวใหม่ (perf branch) | 3/5 | 2/5 | low1 10 วิ = 30 fps (2 ครั้ง) |
+- ทุกรอบ: true scanout drops = 0, display lock anchored, refresh 60.002 Hz. ความไม่นิ่งของเกณฑ์ low1 มีทั้งสองฝั่งและในจำนวนใกล้กัน → ไม่เห็นการถดถอย แต่ตัวอย่างน้อยเกินกว่าจะสรุปว่าดีขึ้น.
+- ผลนี้เป็นการเล่นซ้ำ VFG High 2× บนจอจริง ไม่ผ่านเส้นทางจับภาพ (CapturePreviewClock/IdleWake ไม่ถูกใช้ในเทสต์นี้) และใช้ clip 4K30 ที่ไม่ใช่ capture card.
