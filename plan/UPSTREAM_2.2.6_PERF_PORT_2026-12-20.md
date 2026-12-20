@@ -28,3 +28,10 @@
 - `CapturePreviewClock` retimed (เก็บประวัติ NR/FG เมื่อนาฬิกาพรีวิวถูกปรับ) และ `IdleWake` (ปลุกลูปตอนหยุด/นิ่ง) — อยู่ใน commit ใหญ่ 079b7f62 ผูกกับ EngineController หลายจุด.
 - AMD native DirectML + FP16 (#675) — เฉพาะ AMD.
 - HUD lock/มินิแมป VFG — เป็นคุณภาพภาพ ไม่ใช่ประสิทธิภาพ และแก้ shader/EngineController มาก.
+
+## เพิ่มเติม (คำสั่งผู้ใช้: "เอามาใช้เลย อย่าให้ตกหล่น, คุณภาพก่อนความเร็ว") — commit 558d2e36
+พอร์ตส่วนของ 079b7f62 ที่เกี่ยวกับ `CapturePreviewClock` และ `IdleWake` ครบ:
+- `CapturePreviewClock.h`: ผลลัพธ์ `retimed` — เข้า/ออกโหมดแก้ PTS บน timeline ที่ต่อเนื่อง (เดินหน้า ≥ ครึ่งคาบ และไม่เกิน 2 คาบจากตาราง) ไม่ล้างประวัติ NR/FG, ล้างเฉพาะ hard break (boundary/หยุดนิ่งจริง/PTS ถอยหลัง); EngineController ใช้ `captureClockRetimed` ตั้ง cadence sampler ใหม่ (`cadenceBoundary`) โดยไม่ล้างประวัติ + log `historyReset=`.
+- `IdleWake.h` + `EngineController`: `idleWake_.notify()` ในคำสั่ง pause/seek/comparison/previewView/rotate/setPlaybackRate/stop/selectAudioTrack/settings/saveFrame/presentation (+ `setPresentationUpscaler` ของเราเอง) และ 3 จุดรอ (ลูปหยุด/ภาพนิ่ง 50 ms, รอ reconnect backoff 20 ms, รอ driver ≤10 ms ผ่าน `CaptureDriverWorker::waitForResult`) — ตรวจจำนวนจุด `idleWake_` ตรงกับ upstream (header 5, cpp 9).
+- เทสต์: IdleWakeTests (5), LivePresentationTimingTests รวมเคสใหม่ 3 (history ไม่ถูกล้างตอนเข้าแก้, Elgato 4K Pro flapping, ออกไป PTS ที่ถอยหลังยังต้อง hard break) — ผ่าน 849 ข้อ.
+- Gate 60 Hz เสมือน A/B สลับ 5 รอบ (ฐาน = main ก่อนพอร์ต vs ตัวใหม่): ฐานล้ม 2/5 ตัวใหม่ล้ม 1/5 ด้วยอาการเดียวกัน (หน้าต่าง 10 วินาทีหนึ่งช่วงมี 1% low = 30 fps; drops 0, multi-repeat 0) → ความไม่เสถียรของ gate มีอยู่เดิม (ตรงกับบันทึก 12 ธ.ค.) ไม่ใช่การถดถอย แต่เครื่องมี Veyra อีกตัวเปิดอยู่ตอนวัด และ gate นี้ไม่ได้ผ่านเส้นทางจับภาพ (CapturePreviewClock/IdleWake) จึง**ไม่ได้ทดสอบสองตัวนี้กับ capture card จริง**.
