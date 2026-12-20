@@ -759,28 +759,30 @@ void overlayChecks(const QString& root) {
     const std::vector<Block> found{{300, QStringLiteral("Capture text one here."), boxA, 1, 0.0, 0, 0, -1, false, false, -1, false, true, 0x202020},
                                    {301, QStringLiteral("Capture text two here."), boxB, 2, 0.0, 0, 0}};
     translation.acceptCaptureBlocks(found, QString());
-    check(QTest::qWaitFor([&] { return translation.captureCaptions().size() == 2; }, 8000), "capture: every block found is translated (live translation off)");
+    check(QTest::qWaitFor([&] { return order.size() == requestsBefore + 2; }, 8000), "capture: every block found is translated (live translation off)");
+    check(translation.captureCaptions().empty(), "capture: nothing is drawn while the picture is still being read: it all appears together");
+    // the blocks are kept coming (as the reader reports them every tick); text that appears after the picture was taken is not translated
+    auto later = found;
+    later.push_back({999, QStringLiteral("Capture text three later."), boxC, 1, 0.0, 0, 0});
+    QElapsedTimer sinceStart; sinceStart.start();
+    while (sinceStart.elapsed() < 1700 && translation.captureState() == 1) { translation.acceptCaptureBlocks(found, QString()); QTest::qWait(50); }
+    check(QTest::qWaitFor([&] { translation.acceptCaptureBlocks(later, QString()); return translation.captureCaptions().size() == 2; }, 3000),
+          "capture: everything is drawn at once when the picture is translated");
+    QElapsedTimer shownFor; shownFor.start();
     auto shown = translation.captureCaptions();
     check(order.size() == requestsBefore + 2 && shown.size() == 2 && shown[0].translated == QStringLiteral("other translated") &&
           shown[0].hasColor && shown[0].rgb == 0x202020 && std::abs(shown[1].box.top() - 0.6) < 1e-5,
-          "capture: translated with its own requests, over the box the text was read from, with the source colour");
+          "capture: translated with its own requests, over the box the text was read from, with the source colour; text from later is not translated");
     check(translation.overlayCaptions().empty() && !translation.enabled(), "capture: the live overlay is not used and stays off");
-    // text that appears after the picture was taken is not translated
-    QTest::qWait(2700);
-    auto later = found;
-    later.push_back({999, QStringLiteral("Capture text three later."), boxC, 1, 0.0, 0, 0});
+    // the "Keep translation after source disappears" time (800 ms here) counts from when it is drawn: it goes then, although its source is still on screen
+    QTest::qWait(300);
     translation.acceptCaptureBlocks(later, QString());
-    QTest::qWait(600);
-    check(translation.captureState() == 2 && translation.captureCaptions().size() == 2 && order.size() == requestsBefore + 2,
-          "capture: text that appears after the key press is not translated");
-    // the hold time applies: still shown a little after the source left, then it ends by itself
-    auto gone = found;
-    for (auto& b : gone) { b.missedReads = 2; b.unseenMs = 300; }
-    translation.acceptCaptureBlocks(gone, QString());
-    check(translation.captureState() == 2 && translation.captureCaptions().size() == 2, "capture: kept while the hold time has not passed");
-    for (auto& b : gone) b.unseenMs = 900;
-    translation.acceptCaptureBlocks(gone, QString());
-    check(translation.captureState() == 0 && translation.captureCaptions().empty(), "capture: ends when everything it translated is gone");
+    check(translation.captureState() == 2 && translation.captureCaptions().size() == 2, "capture: still shown before the hold time has passed");
+    bool ended = false;
+    while (shownFor.elapsed() < 2500 && !ended) { translation.acceptCaptureBlocks(later, QString()); ended = translation.captureState() == 0; QTest::qWait(30); }
+    qInfo().noquote() << "  capture shown for" << shownFor.elapsed() << "ms (hold time 800 ms, the source stayed on screen)";
+    check(ended && translation.captureCaptions().empty() && shownFor.elapsed() >= 700 && shownFor.elapsed() < 1600,
+          "capture: it goes after the hold time although the source text is still there");
     // pressed again while showing: the picture is taken again
     check(translation.startCapture() && translation.captureState() == 1, "capture: pressed again, it reads again");
     translation.acceptCaptureBlocks({}, QStringLiteral("reader failed"));

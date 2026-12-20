@@ -302,7 +302,7 @@ private:
     int captureState_ = 0;
     QString captureStatus_;
     std::set<quint64> captureIds_;           // the blocks of the picture as it was when the key was pressed (later ones are not translated)
-    qint64 captureStartedAt_ = 0, captureGatherAt_ = 0, captureServerUntil_ = 0, captureFailureResetAt_ = 0, captureRetryAt_ = 0, captureStatusClearAt_ = 0;
+    qint64 captureStartedAt_ = 0, captureGatherAt_ = 0, captureServerUntil_ = 0, captureFailureResetAt_ = 0, captureRetryAt_ = 0, captureStatusClearAt_ = 0, captureShownAt_ = 0;
     bool requestIsCapture_ = false;          // the request in flight (request_) is a capture's, not the live translation's
     bool regionPreview_ = false;
     bool captionsHeldHidden_ = false, restoring_ = false;
