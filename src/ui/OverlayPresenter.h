@@ -163,6 +163,12 @@ public:
     }
     void clear() { entries_.clear(); }
     bool empty() const { return entries_.empty(); }
+    // Where the blocks that are still on screen are (translated or not).
+    std::vector<Box> aliveBoxes() const {
+        std::vector<Box> out;
+        for (const auto& e : entries_) if (e.eligible && !e.gone) out.push_back(e.box);
+        return out;
+    }
     // Blocks that are still on screen (translated or not): what is left to show.
     size_t alive() const { return size_t(std::ranges::count_if(entries_, [](const Entry& e) { return e.eligible && !e.gone; })); }
 

@@ -516,6 +516,45 @@ int wmain(int argc,wchar_t** argv){
         sv.captureSpinner=4;
         updateSubtitleOverlay(overlay,{none},sv);
         check(pixels!=first,"capture ring: it turns from step to step");
+        // once text was found: a ring on each text (no ring at the top any more), centred on its box, each at its own step
+        sv.captureSpinner=0;
+        sv.captureSpinnerBoxes={{0.20,0.50,0.50,0.56},{0.60,0.75,0.90,0.81}};
+        updateSubtitleOverlay(overlay,{none},sv);
+        auto inkIn=[&](double u0,double v0,double u1,double v1){
+            // 16:9 picture in 640x480: x 0..639, y 60..419
+            const int x0=int(u0*640),x1=int(u1*640),y0=60+int(v0*360),y1=60+int(v1*360);size_t n=0;
+            for(int y=std::max(0,y0);y<std::min(imageHeight,y1);++y)for(int x=std::max(0,x0);x<std::min(imageWidth,x1);++x)if((pixels[size_t(y)*imageWidth+x]>>24)>0)++n;
+            return n;
+        };
+        const size_t inFirst=inkIn(0.20,0.50,0.50,0.56),inSecond=inkIn(0.60,0.75,0.90,0.81),atTop=inkIn(0.30,0.0,0.70,0.30);
+        check(inFirst>40&&inSecond>40&&atTop==0,"capture dots: a wave of dots on each text found, no ring at the top then");
+        const auto both=pixels;
+        sv.captureSpinnerBoxes={{0.60,0.75,0.90,0.81},{0.20,0.50,0.50,0.56}}; // (the same two places, swapped: each gets the other's step)
+        updateSubtitleOverlay(overlay,{none},sv);
+        check(pixels!=both,"capture dots: each text has its own step of the wave");
+        // what it costs on a 4K canvas with a screenful of rings (the canvas is drawn whole every step): measured, printed
+        {
+            SubtitleRasterizer raster;
+            SubtitleView big;big.videoWidth=3840;big.videoHeight=2160;big.captureSpinner=0;
+            for(int k=0;k<30;++k)big.captureSpinnerBoxes.push_back({0.05+0.03*(k%10),0.1+0.08*(k/10)*3,0.07+0.03*(k%10)+0.1,0.14+0.08*(k/10)*3});
+            std::vector<double> ms;
+            for(int k=0;k<24;++k){
+                big.captureSpinner=k%12;
+                std::shared_ptr<const veyra::engine::GpuOverlayImage> image;bool same=false;
+                const auto t0=std::chrono::steady_clock::now();
+                raster.rasterize(3840,2160,96,{},big,image,same);
+                ms.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t0).count());
+            }
+            std::sort(ms.begin(),ms.end());
+            std::cout<<"capture dots: 30 boxes on a 3840x2160 canvas, rasterize median "<<ms[ms.size()/2]<<" ms, worst "<<ms.back()<<" ms\n";
+            { // the same with one box: what is the cost of the canvas itself
+                SubtitleRasterizer one;SubtitleView v1=big;v1.captureSpinnerBoxes.resize(1);std::vector<double> m1;
+                for(int k=0;k<24;++k){v1.captureSpinner=k%12;std::shared_ptr<const veyra::engine::GpuOverlayImage> image;bool same=false;const auto t0=std::chrono::steady_clock::now();
+                    one.rasterize(3840,2160,96,{},v1,image,same);m1.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t0).count());}
+                std::sort(m1.begin(),m1.end());std::cout<<"capture dots: 1 box on the same canvas, median "<<m1[m1.size()/2]<<" ms\n";
+            }
+            check(ms[ms.size()/2]<40.0,"capture dots: 30 boxes on a 4K canvas rasterize in under 40 ms (median)");
+        }
         sv.captureSpinner=-1;
         updateSubtitleOverlay(overlay,{none},sv);
         check(std::ranges::none_of(pixels,[](auto px){return (px>>24)>0;}),"capture ring: gone when the work is done");

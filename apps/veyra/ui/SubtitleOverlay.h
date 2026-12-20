@@ -77,6 +77,8 @@ struct SubtitleView {
     std::optional<std::array<double,4>> regionFrame;
     // The capture translation (the C key) is being read and translated: a turning ring on the picture. The step (0..11) is where the ring is; -1: none.
     int captureSpinner=-1;
+    // Once blocks of text were found: a small ring on each (fractions u0,v0,u1,v1) instead of the one at the top, each at its own step.
+    std::vector<std::array<double,4>> captureSpinnerBoxes;
     bool overlayBlurAvailable=true;           // the compositor can blur; false: a dark box takes its place
 };
 class SubtitleRasterizer {

@@ -138,7 +138,10 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
     const UINT effectiveDpi = dpi ? dpi : 96u;
     const RECT rect{0, 0, width, height};
     auto signature = signatureOf(lines, view, rect) + std::format(L"/dpi{}", effectiveDpi);
-    if (view.captureSpinner >= 0) signature += std::format(L"/spin{}", view.captureSpinner);
+    if (view.captureSpinner >= 0) {
+        signature += std::format(L"/spin{}", view.captureSpinner);
+        for (const auto& b : view.captureSpinnerBoxes) signature += std::format(L"/{}:{}:{}:{}", b[0], b[1], b[2], b[3]);
+    }
     if (view.regionFrame) signature += std::format(L"/frame{}:{}:{}:{}", (*view.regionFrame)[0], (*view.regionFrame)[1], (*view.regionFrame)[2], (*view.regionFrame)[3]);
     struct FilmArea { double width, height, left, top; };
     const auto filmArea = [&](double vw, double vh) -> FilmArea {
@@ -647,26 +650,52 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
         }
         if (view.captureSpinner >= 0 && view.videoWidth > 0 && view.videoHeight > 0) {
             // Working on the capture translation: a ring of twelve strokes with a bright head and a fading tail, turning, on a faint dark disc
-            // (visible on light and dark pictures), at the top centre of the picture.
+            // (visible on light and dark pictures). On each text found (at its own step); before the first is found, one at the top centre.
             const auto picture = overlayPictureRect(view.preview, float(width), float(height), float(view.videoWidth), float(view.videoHeight));
-            if (picture.valid()) {
-                const float radius = float(dipForDpi(effectiveDpi, 20)), stroke = float(dipForDpi(effectiveDpi, 4));
-                const float cx = picture.x + picture.w * 0.5f;
-                const float cy = picture.y + std::min(picture.h * 0.5f, radius * 2.6f + picture.h * 0.08f);
-                const float disc = radius + stroke * 2.2f;
+            const auto ringAt = [&](float cx, float cy, float radius, float stroke, int step) {
+                const float disc = radius + stroke * 1.6f;
                 SolidBrush back(Color(120, 0, 0, 0));
                 graphics.FillEllipse(&back, RectF(cx - disc, cy - disc, disc * 2, disc * 2));
                 const RectF ring(cx - radius, cy - radius, radius * 2, radius * 2);
                 Pen track(Color(60, 255, 255, 255), stroke * 0.5f);
                 graphics.DrawEllipse(&track, ring);
                 for (int age = 7; age >= 0; --age) {
-                    const int k = ((view.captureSpinner - age) % 12 + 12) % 12;
-                    Pen stroke_(Color(BYTE(255 - age * 30), 255, 255, 255), stroke);
-                    stroke_.SetStartCap(LineCapRound);
-                    stroke_.SetEndCap(LineCapRound);
-                    graphics.DrawArc(&stroke_, ring, float(k * 30 - 90), 20.0f);
+                    const int k = ((step - age) % 12 + 12) % 12;
+                    Pen arc(Color(BYTE(255 - age * 30), 255, 255, 255), stroke);
+                    arc.SetStartCap(LineCapRound);
+                    arc.SetEndCap(LineCapRound);
+                    graphics.DrawArc(&arc, ring, float(k * 30 - 90), 20.0f);
                 }
                 expandDirty(int(std::floor(cy - disc - 2)), int(std::ceil(cy + disc + 2)));
+            };
+            if (picture.valid()) {
+                if (view.captureSpinnerBoxes.empty()) {
+                    const float radius = float(dipForDpi(effectiveDpi, 20)), stroke = float(dipForDpi(effectiveDpi, 4));
+                    ringAt(picture.x + picture.w * 0.5f, picture.y + std::min(picture.h * 0.5f, radius * 2.6f + picture.h * 0.08f), radius, stroke, view.captureSpinner);
+                } else {
+                    // On each text found: three dots going up and down in a wave on a small dark pill (cheap: four shapes, no arcs), each text at its own step
+                    int index = 0;
+                    for (const auto& f : view.captureSpinnerBoxes) {
+                        const auto box = overlayIntersect(overlayDisplayRect(view.preview, {float(f[0]), float(f[1]), float(f[2]), float(f[3])}, float(width), float(height),
+                                                                             float(view.videoWidth), float(view.videoHeight)), picture);
+                        if (!box.valid()) continue;
+                        const float r = std::clamp(std::min(box.h, box.w) * 0.13f, float(dipForDpi(effectiveDpi, 2.5)), float(dipForDpi(effectiveDpi, 6)));
+                        const float gap = r * 2.7f, cx = box.x + box.w * 0.5f, cy = box.y + box.h * 0.5f;
+                        const float padX = r * 1.8f, padY = r * 2.1f, half = gap + padX;
+                        SolidBrush back(Color(130, 0, 0, 0));
+                        graphics.FillEllipse(&back, RectF(cx - half - padY, cy - padY, padY * 2, padY * 2));
+                        graphics.FillEllipse(&back, RectF(cx + half - padY, cy - padY, padY * 2, padY * 2));
+                        graphics.FillRectangle(&back, RectF(cx - half, cy - padY, half * 2, padY * 2));
+                        const int step = view.captureSpinner + 2 * index++;
+                        for (int d = 0; d < 3; ++d) {
+                            const float h = 0.5f + 0.5f * std::sin(float(((step - d * 2) % 12 + 12) % 12) / 12.0f * 6.2831853f); // 0..1, the wave runs along the dots
+                            SolidBrush dot(Color(BYTE(110 + 145 * h), 255, 255, 255));
+                            const float rr = r * (0.8f + 0.35f * h);
+                            graphics.FillEllipse(&dot, RectF(cx + (d - 1) * gap - rr, cy - h * r * 1.1f - rr, rr * 2, rr * 2));
+                        }
+                        expandDirty(int(std::floor(cy - padY - 2)), int(std::ceil(cy + padY + 2)));
+                    }
+                }
             }
         }
         graphics.Flush(FlushIntentionSync);
