@@ -172,6 +172,8 @@ log จริง (Area=Bottom subtitles, ภาพ 3840×2160, crop เริ่
 
 ## 22. ปัญหาที่รู้แต่ยังไม่แก้: โมเดล local ตอบเป็น "ผู้ช่วย" แทนการแปล (typhoon-translate-4b, Screenshot 2026-12-20 050150/050158)
 
+> **อัปเดต:** ปัญหานี้เกิดกับโมเดลรุ่นเก่า (typhoon-translate-4b) ผู้ใช้เปลี่ยนไปใช้รุ่นใหม่ 1.5b แล้วไม่พบปัญหา จึงปิดเรื่อง ไม่แก้ prompt (ข้อมูลด้านล่างเก็บไว้เป็นประวัติ)
+
 อาการ: ซับไทยแสดง "ขออภัยค่ะ ฉันไม่สามารถช่วยแปลข้อความนี้ได้ เนื่องจากคุณได้ระบุว่าต้องการให้ฉันรักษาชื่อ สถานที่ ตัวเลข และความหมายดั้งเดิมไว้เท่านั้น…" แทนคำแปล; source คือ "Regulars like you are always much appreciated! Any other purchases I can help you with?"
 - สาเหตุ (ยืนยันด้วย llama-server แยกของโมเดลเดียวกัน, CPU, temperature 0 = ผลซ้ำเดิมทุกครั้ง): prompt ระบบของแอป (`chatRequest`, ภาษาอังกฤษ "Translate the user message into Thai. Preserve names, places, numbers and the original meaning. Return only the translation in Thai. Input language: English.") ทำให้โมเดลที่เป็น translation fine-tune มองประโยคที่พูดกับผู้ฟัง("…I can help you with?") เป็นคำสั่งถึงตัวมัน แล้วตอบ/ปฏิเสธโดยอ้างประโยค "Preserve names…" ของเรา. ไม่ใช่บริบท (โมเดล local ไม่ได้รับซับก่อนหน้า และ Overlay ไม่ส่งบริบท)
 - วัด: prompt ปัจจุบันปฏิเสธ 1/12 ประโยคเกมทั่วไป (ประโยคนี้) และ "Preserve the original meaning, please."; prompt สั้น "Translate the user's text into Thai." แปลครบทั้งหมด; ใส่บริบทกลับเข้าไปแย่กว่ามาก (ผิด 5/10) → ถูกแล้วที่ไม่ส่ง; ไม่ใส่ system เลยก็ได้ผล แต่ใช้ไม่ได้กับปลายทางอื่นนอกจากไทย. ข้อควรระวัง: ชุดทดสอบเล็ก (12–14 ประโยค), ตัวนับ "ขออภัย" มี false positive (เช่น "Sorry, I can't do that." แปลถูกว่า "ขออภัย…")
