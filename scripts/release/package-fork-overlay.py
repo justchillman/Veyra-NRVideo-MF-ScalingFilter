@@ -44,6 +44,8 @@ def main():
     required.update(f"AdvancedScaleFx{i}.dxil" for i in range(5))
     required.update(f"AdvancedRetro2x{i}.dxil" for i in range(5))
     required.update({"AdvancedXbrz0.dxil", "CaptureDeband.dxil"})
+    # shaders changed by the 2.2.6 backports (NR anti-flicker tiers, centred chroma siting)
+    required.update({"NrTemporal.dxil", "NrTemporalReduce.dxil", "Yuy2ToLinear.dxil", "PackedCaptureToLinear.dxil"})
     if not required.issubset({p.relative_to(a.built_shaders).as_posix() for p in shaders}):
         raise SystemExit("incomplete scaling shader set")
     for shader in shaders:
