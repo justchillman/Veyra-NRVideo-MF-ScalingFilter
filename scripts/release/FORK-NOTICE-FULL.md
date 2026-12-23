@@ -38,6 +38,9 @@ and the affected files will be removed.
   (local files); presets, VFG resolutions/performance mode, enhancement, audio and export choices are saved and restored per scope across presets and restarts.
   The C-key screen translation sizes its letters like "Match source text" (2.2.6-mf.2).
   This is **not** the full upstream 2.2.6: its HUD lock/minimap changes, IPTV, capture profiles, recording timer, AMD native DirectML and GameSub updater are not included, and the base runtime is still the official 2.2.5 package.
+- Screen translation reworked (2.2.6-mf.3), one core for the live translation (every area to read, as a caption or over the source) and the C key: several looks at the picture are put together word by word;
+  the lines of a sentence are translated as one text, list entries and two-line titles are kept apart; white subtitles over a moving picture are read. The next line of a dialogue never gets the old translation,
+  and lines that change faster than they are translated are queued and shown in order. A chat model's reply is not taken for a translation. The C key reads faster and its translation no longer flickers.
 
 ## Known limits
 - Maintainer tested on one LCC5046B card at 1080p60 (the four formats) with an earlier
