@@ -1396,49 +1396,50 @@ bool estimateTextColor(const Crop& crop,int x0,int y0,int x1,int y1,uint32_t& rg
     return true;
 }
 
+// How much of `part` is a piece of `whole`: the share of its words that stand in the whole in the same order and side by side (one word lost or
+// torn in two is allowed for). Counting words wherever they are took "Thank you fur your patronage!" for a piece of "We're happy to look after
+// your Monsties fur you!", and the old translation stayed over the new sentence. Short words must be the same ("you" is not "your").
+static double pieceShare(const std::vector<std::wstring>& part,const std::vector<std::wstring>& whole,double alike,bool fromStart){
+    if(part.empty()||whole.empty())return 0;
+    auto same=[&](const std::wstring& a0,const std::wstring& b0){
+        const auto a=lowered(core(a0)),b=lowered(core(b0));
+        if(a.empty()||b.empty())return a0==b0;
+        return a==b||(std::min(a.size(),b.size())>=5&&similarAtLeast(a,b,alike));
+    };
+    size_t best=0;
+    const size_t span=part.size()+1;
+    for(size_t from=0;from<whole.size();++from){
+        if(fromStart&&from>1)break;
+        const size_t to=std::min(whole.size(),from+span);
+        std::vector<size_t> prev(to-from+1,0),cur(to-from+1,0); // longest common run in order
+        for(const auto& a:part){
+            for(size_t k=from;k<to;++k)cur[k-from+1]=same(a,whole[k])?prev[k-from]+1:std::max(prev[k-from+1],cur[k-from]);
+            std::swap(prev,cur);
+        }
+        best=std::max(best,prev[to-from]);
+    }
+    return double(best)/double(part.size());
+}
+
 bool partialOf(const std::wstring& part,const std::wstring& whole){
     if(part.size()<3||part.size()*5>=whole.size()*4)return false;
-    auto words=[](const std::wstring& t){
-        std::vector<std::wstring> out;std::wstring cur;
-        for(wchar_t c:t){if(iswspace(c)){if(!cur.empty())out.push_back(std::move(cur));cur.clear();}else cur.push_back(c);}
-        if(!cur.empty())out.push_back(std::move(cur));
-        return out;
-    };
-    const auto p=words(part),w=words(whole);
-    if(p.empty())return false;
-    size_t found=0;
-    for(const auto& a:p){
-        for(const auto& b:w)if(similarAtLeast(a,b,0.7)){++found;break;}
-    }
-    return double(found)>=0.7*double(p.size());
+    return pieceShare(splitWhitespace(part),splitWhitespace(whole),0.7,false)>=0.7;
 }
 
 bool fragmentOf(const Block& part,const std::wstring& wholeText,float u0,float v0,float u1,float v1){
-    if(partialOf(part.text,wholeText))return true;
+    // a piece that starts where the text starts, on a text of one line, has the text's first words
+    const bool oneLine=(part.v1-part.v0)>=0.6f*(v1-v0);
+    const bool fromStart=oneLine&&std::fabs(part.u0-u0)<0.25f*std::max(0.0f,part.u1-part.u0)&&part.u1>part.u0;
     if(part.text.size()*5>=wholeText.size()*4)return false; // a read of the whole text is the block's, whatever its box (the box jitters)
+    const auto pw=splitWhitespace(part.text),ww=splitWhitespace(wholeText);
+    if(part.text.size()>=3&&pieceShare(pw,ww,0.7,fromStart)>=0.7)return true;
     const double areaPart=double(std::max(0.0f,part.u1-part.u0))*std::max(0.0f,part.v1-part.v0);
     const double areaWhole=double(std::max(0.0f,u1-u0))*std::max(0.0f,v1-v0);
     if(areaPart<=0||areaWhole<=0||areaPart>0.8*areaWhole)return false;
     const double ix=std::min(part.u1,u1)-std::max(part.u0,u0),iy=std::min(part.v1,v1)-std::max(part.v0,v0);
     if(ix<=0||iy<=0||ix*iy<0.8*areaPart)return false;
-    // inside the box: a fragment when about half or more of its words are words of the whole (a misread piece keeps some of them). One shared
-    // word is not enough: a new sentence of the same dialogue box shares words with the one before it ("imposter"), and taking it for a piece of
-    // the old one kept the old translation on screen.
-    std::vector<std::wstring> pw,ww;
-    auto split=[](const std::wstring& t,std::vector<std::wstring>& out){
-        std::wstring cur;
-        for(wchar_t c:t){if(iswspace(c)){if(!cur.empty())out.push_back(cur);cur.clear();}else cur.push_back(c);}
-        if(!cur.empty())out.push_back(cur);
-    };
-    split(part.text,pw);split(wholeText,ww);
-    size_t counted=0,matched=0;
-    for(const auto& a:pw){
-        if(a.size()<3)continue;
-        ++counted;
-        for(const auto& b:ww)if(similarAtLeast(a,b,0.6)){++matched;break;}
-    }
-    if(counted&&matched>=1&&matched*2>=counted)return true;
-    return false;
+    // inside the box: a fragment when about half or more of its words are the whole's, in its order (a misread piece keeps some of them)
+    return pieceShare(pw,ww,0.6,fromStart)>=0.5;
 }
 
 bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,const StillThere& stillThere){
@@ -1543,6 +1544,22 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
     }
     for(size_t e=0;e<entries_.size();++e){
         if(entryTaken[e])continue;
+        {
+            // Another text is written where this one was (a shorter sentence in the same dialogue box): it has left. The picture under it is no
+            // proof of the contrary: most of it is the paper of the box, which looks the same whatever is written on it.
+            const auto& kb=entries_[e].block;
+            const bool other=entries_[e].settled&&std::any_of(blocks.begin(),blocks.end(),[&](const Block& b){
+                const float ix=std::min(b.u1,kb.u1)-std::max(b.u0,kb.u0),iy=std::min(b.v1,kb.v1)-std::max(b.v0,kb.v0);
+                return ix>0&&iy>0&&ix*iy>=0.5f*(b.u1-b.u0)*(b.v1-b.v0)&&!similarAtLeast(b.text,kb.text,0.6)&&!partialOf(kb.text,b.text)
+                    &&!fragmentOf(b,kb.text,kb.u0,kb.v0,kb.u1,kb.v1);
+            });
+            if(other){
+                ++entries_[e].other;
+                if(kb.missedReads>0||entries_[e].other>=2)entries_[e].block.replaced=true;
+                ++entries_[e].block.missedReads;
+                continue;
+            }
+        }
         if(stillThere&&entries_[e].settled&&stillThere(entries_[e].block)){
             entries_[e].block.missedReads=0;entries_[e].block.lastSeenMs=now;
             continue;

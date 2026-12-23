@@ -510,6 +510,30 @@ void blockTracker() {
     check(never.shown().empty(), "a block that was never settled is not kept alive by the picture");
     // the next line of a dialogue at the place of the last one (which was gone): the old text is reported as replaced until the new one settles
     BlockTracker talk;
+    // Seen in a game: two sentences of one dialogue box that share words ("you", "fur", "your"), the second one shorter. It is no piece of the first.
+    const wchar_t* hello = L"Hello! We're happy to look after your Monsties fur you!";
+    check(!partialOf(L"Thank you fur your patronage!", hello) && partialOf(L"happy to look after your", hello) && partialOf(L"Hello! Wc're happy to", hello), "a piece of a text has its words in the text's order, side by side");
+    check(!fragmentOf(blk(L"Thank you fur your", .25f, .87f, .38f, .90f), hello, .25f, .87f, .59f, .90f) &&
+          fragmentOf(blk(L"after your Monsties fnr", .42f, .87f, .55f, .90f), hello, .25f, .87f, .59f, .90f), "nor is it one inside the box of the first");
+    for (int variant = 0; variant < 3; ++variant) {
+        // 0: the dialogue box closes in between; 1: the next sentence follows at once; 2: at once, typed out, short enough to be a block of its own
+        BlockTracker box;
+        const Block h = blk(hello, .25f, .87f, .59f, .90f), name = blk(L"Stable Paw", .24f, .77f, .30f, .79f);
+        int64_t at = 0;
+        for (int i = 0; i < 4; ++i, at += 250) box.feed({h, name}, true, at);
+        // the box looks the same whatever is written in it: the picture is no proof that the first sentence is still there
+        const auto same = [](const TrackedBlock&) { return true; };
+        if (variant == 0) for (int i = 0; i < 8; ++i, at += 250) box.feed({}, true, at);
+        if (variant == 2) for (const wchar_t* t : {L"Thank", L"Thank you fur"}) { box.feed({blk(t, .25f, .87f, .33f, .90f), name}, true, at, same); at += 250; }
+        const Block thanks = blk(L"Thank you fur your patronage!", .25f, .87f, variant == 2 ? .34f : .44f, .90f);
+        bool stale = false, there = false;
+        for (int i = 0; i < 5; ++i, at += 250) {
+            box.feed({thanks, name}, true, at, same);
+            stale = false; there = false;
+            for (const auto& b : box.shown()) { stale |= b.text == hello && !b.replaced && b.missedReads < 2; there |= b.text == thanks.text && !b.replaced; }
+        }
+        check(there && !stale, variant == 0 ? "dialogue box: the second sentence after a pause takes the place of the first" : variant == 1 ? "dialogue box: the second sentence at once" : "dialogue box: a much shorter second sentence, typed out");
+    }
     BlockTracker tail;
     const Block t1 = blk(L"Send word to the captain.", .3f, .85f, .7f, .92f), t2 = blk(L"Then we fight them here.", .3f, .85f, .7f, .92f);
     tail.feed({t1}, true, 0); tail.feed({t1}, true, 400);
