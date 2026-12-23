@@ -60,12 +60,21 @@ struct Reading {
 };
 
 Prepared preprocess(const Crop& crop,Prep mode,uint32_t maxDim);
-std::vector<Word> recognizeWith(const Crop& crop,Prep mode,const Engine& engine,uint32_t maxDim);
-// Reads the crop twice (Brightest and WhiteOrColour), a third time (Outlined) when
-// the two disagree or look wrong, and keeps the most word-like reading.
+std::vector<Word> recognizeWith(const Crop& crop,Prep mode,const Engine& engine,uint32_t maxDim,bool strokedZeros=false); // strokedZeros: "\u00D8" is a 0 (English text)
+// Several readings of one crop put together word by word: the first one leads; a word the others read alike, but differently from it, is
+// replaced; words only the others found are added.
+struct Merged {
+    std::vector<Word> words;
+    double agreement=1;     // share of the letters that at least two readings have alike
+    bool unsupported=false; // some word was read that way only once
+};
+Merged mergeReadings(const std::vector<std::vector<Word>>& readings,bool english=true);
+// Reads the crop twice (Brightest, then again at three quarters of the size, or WhiteOrColour when the text is small), a third time when the
+// two disagree on a word, and puts the readings together (mergeReadings).
 // english: the heuristics that only hold for English text (plain ASCII letters,
 // lost apostrophes) apply.
-Reading recognize(const Crop& crop,const Engine& engine,uint32_t maxDim,bool english=true);
+// together: the looks run at the same time on threads of their own (the engine must allow that): sooner done, more of the CPU at once.
+Reading recognize(const Crop& crop,const Engine& engine,uint32_t maxDim,bool english=true,bool together=false);
 
 // Subtitles are centred: words in a block off to the side (a menu entry, a HUD
 // panel) are dropped; nothing is left when even the centred block is off-centre.
@@ -88,7 +97,6 @@ std::vector<Word> dropJunk(std::vector<Word> words);
 // is scenery read as a letter (a lamp, a sign); it would pull the line off-centre.
 std::vector<Word> dropTallWords(std::vector<Word> words);
 bool wordsOutOfOrder(const std::vector<Word>& words);
-std::vector<Word> fillGaps(const std::vector<Word>& best,const std::vector<const std::vector<Word>*>& others,bool english=true);
 std::vector<bool> outlinedLetters(const Crop& crop);
 
 // When a reading is a new line to show, and when the shown line is gone.
@@ -133,7 +141,8 @@ bool estimateTextColor(const Crop& crop,int x0,int y0,int x1,int y1,uint32_t& rg
 int colorBrightness(uint32_t rgb);
 int colorDistance(uint32_t a,uint32_t b); // largest difference of one channel
 // Words -> blocks. Lines are the OCR's lines (split where a wide gap separates two columns);
-// lines stacked closely, of alike height and overlapping horizontally, form one block.
+// lines stacked closely, of alike height and overlapping horizontally, form one block; lines set further apart do when the sentence goes on
+// from one to the next. A list mark (">", a bullet) starts a new block.
 // Blocks with no real text (numbers, scores, noise, scripts misread as Latin) are dropped.
 // At most maxBlocks are returned, the ones most worth translating (big, near the centre) first.
 std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& map,bool english=true,size_t maxBlocks=12);

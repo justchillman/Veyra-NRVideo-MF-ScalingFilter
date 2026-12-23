@@ -181,7 +181,8 @@ public:
     Q_INVOKABLE bool startCapture();
     Q_INVOKABLE void cancelCapture();
     // The blocks the second reader found on the whole picture (call while captureActive()); error: the reader failed.
-    void acceptCaptureBlocks(const std::vector<ScreenBlockInput>& blocks, const QString& error);
+    // `reads`: how many times the reader has read the picture (0: not known): three reads that found the same end the gathering early.
+    void acceptCaptureBlocks(const std::vector<ScreenBlockInput>& blocks, const QString& error, quint64 reads = 0);
     std::vector<OverlayCaption> captureCaptions() const;
     // maxBlocks: blocks translated at once (0: no limit)
     // A moving block (a bubble over a running character) that is no longer found goes at once; holdMs only applies to blocks that stood still.
@@ -317,6 +318,9 @@ private:
     int captureState_ = 0;
     QString captureStatus_;
     std::set<quint64> captureIds_;           // the blocks of the picture as it was when the key was pressed (later ones are not translated)
+    quint64 captureReads_ = 0;
+    int captureSameReads_ = 0; // reads in a row that found the same texts
+    QString captureFound_;
     qint64 captureStartedAt_ = 0, captureGatherAt_ = 0, captureServerUntil_ = 0, captureFailureResetAt_ = 0, captureRetryAt_ = 0, captureStatusClearAt_ = 0, captureShownAt_ = 0, captureStage2At_ = 0;
     int captureShowMs_ = 2500;
     bool captureKeyDown_ = false;

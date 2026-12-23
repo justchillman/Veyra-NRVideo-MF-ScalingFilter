@@ -840,6 +840,18 @@ void overlayChecks(const QString& root) {
     }
     check(tapShown && tapEnded && shownFor.elapsed() >= 1900, "capture tap: released before it was drawn, it is shown for its display time");
     // pressed again while showing: the picture is taken again
+    // three reads that found the same: the picture is taken without waiting out the gathering time; until then the wait goes on
+    check(translation.startCapture() && translation.captureState() == 1, "capture early: starts");
+    {
+        QElapsedTimer early; early.start();
+        quint64 read = 1;
+        auto changing = found;
+        while (early.elapsed() < 700) { changing[0].text = QStringLiteral("Capture text one here %1.").arg(read); translation.acceptCaptureBlocks(changing, QString(), read++); QTest::qWait(60); }
+        check(translation.captureState() == 1, "capture early: texts that still change are waited for");
+        for (int i = 0; i < 3; ++i) translation.acceptCaptureBlocks(found, QString(), read++);
+        check(translation.captureState() == 2 && early.elapsed() < 1300, "capture early: three reads alike end the gathering");
+        translation.cancelCapture();
+    }
     check(translation.startCapture() && translation.captureState() == 1, "capture: pressed again, it reads again");
     translation.acceptCaptureBlocks({}, QStringLiteral("reader failed"));
     check(translation.captureState() == 0 && translation.captureStatus() == QStringLiteral("reader failed"), "capture: a reader error ends it and says why");

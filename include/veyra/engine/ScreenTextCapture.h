@@ -32,6 +32,10 @@ struct ScreenTextOptions {
     // read cheap; 2560 reads a 1440p picture as it is (small text is 12 px high after the halving a 2560 picture got at 1920: far more misreads).
     uint32_t maxOcrWidth=1920;
     bool follow=false;           // with blocks: between two reads, follow each block as it moves (BlockFollow.h)
+    // How long a text must be read alike before it is shown (three times as long when the reading is unsure). 0: two reads that agree are
+    // enough, for one picture that is read now and not followed for long (the capture translation).
+    uint32_t settleMs=300;
+    bool burst=false; // the looks of one read run at the same time (the capture translation: a second or two, not a stream)
     bool operator==(const ScreenTextOptions&) const=default;
 };
 

@@ -32,6 +32,8 @@ void contractions() {
     check(fixContractions(L"Dont even think about it. Im serious, youre dead.") ==
           L"Don't even think about it. I'm serious, you're dead.", "several contractions in one line");
     check(fixContractions(L"Were going in!") == L"We're going in!", "line start without subject");
+    check(fixContractions(L"Go there and you wilt fall.") == L"Go there and you will fall.", "a curled l read as t in 'will'");
+    check(fixContractions(L"The flowers wilt quickly.") == L"The flowers wilt quickly.", "flowers may wilt");
     check(fixContractions(L"Go to the guard.") == L"Go to the guard.", "plain line untouched");
 }
 
@@ -508,6 +510,76 @@ void blockTracker() {
     v.reset();
     check(v.shown().empty(), "reset clears");
 }
+// Readings put together word by word, and paragraphs of games that set their lines far apart (measured on a capture card at 3840x2160:
+// letters 33 px high, a line every 83 px).
+void paragraphs() {
+    const FrameMap full{0, 0, 1, 3840, 2160};
+    auto l = [](const wchar_t* text, uint32_t x, uint32_t y, uint32_t line) {
+        std::vector<Word> out;
+        std::wstring t = text; size_t at = 0;
+        while (at < t.size()) { // a monospaced font: 23.4 px a letter
+            const size_t end = std::min(t.find(L' ', at), t.size());
+            out.push_back({t.substr(at, end - at), {uint32_t(x + at * 23.4), y, uint32_t((end - at) * 23.4), 34}, line});
+            at = end + 1;
+        }
+        return out;
+    };
+    auto all = [](std::initializer_list<std::vector<Word>> parts) { std::vector<Word> out; for (const auto& p : parts) out.insert(out.end(), p.begin(), p.end()); return out; };
+    const auto page = all({l(L"> To those who were sent here after me.", 2128, 758, 0), l(L"> If you have been tasked with finding a Target", 2128, 842, 1),
+        l(L"that is located in A-0, or any sector in the", 2128, 924, 2), l(L"vicinity of the Unity Hospital - you will fall.", 2128, 1007, 3),
+        l(L"> I am cutting off the path. The chances of", 2128, 1091, 4), l(L"traversing it are close to zero.", 2128, 1174, 5)});
+    auto find = [](const std::vector<Block>& b, const wchar_t* text) { return std::find_if(b.begin(), b.end(), [&](const Block& x) { return x.text == text; }); };
+    const auto read = groupBlocks(page, full);
+    const auto second = find(read, L"If you have been tasked with finding a Target that is located in A-0, or any sector in the vicinity of the Unity Hospital - you will fall.");
+    check(read.size() == 3 && second != read.end() && second->lines == 3, "lines set far apart: a sentence over three lines is one block, each list mark starts another");
+    check(second != read.end() && near(second->u0, 2128.0 / 3840) && second->v0 <= 842.f / 2160 + 1e-5f && second->v1 >= 1041.f / 2160 - 1e-5f, "its box covers every line from the list mark on");
+    check(find(read, L"I am cutting off the path. The chances of traversing it are close to zero.") != read.end(), "the last entry is whole");
+    // the OCR reports the end of a line as a line of its own
+    auto torn = page;
+    for (auto& w : torn) if (w.line == 3 && w.rect.x > 2128 + 31 * 23) w.line = 9;
+    check(groupBlocks(torn, full).size() == 3, "a line the OCR tore in two is put together again");
+    const auto menu = groupBlocks(all({l(L"New Game", 400, 300, 0), l(L"Load Game", 400, 383, 1), l(L"Change Options", 400, 466, 2), l(L"Quit to Desktop", 400, 549, 3)}), full);
+    check(menu.size() == 4, "menu entries set as far apart stay entries");
+    const auto noise = groupBlocks(all({l(L"A faint noise comes from the hall.", 400, 300, 0)}), full);
+    check(noise.size() == 1 && noise[0].text == L"A faint noise comes from the hall.", "the word A at the start of a sentence is kept");
+    std::vector<Word> book;
+    for (uint32_t i = 0; i < 30; ++i) { const auto line = l(i % 4 == 3 ? L"and that was how it all ended there." : L"the river went on and on for many long", 400, 100 + i * 50, i); book.insert(book.end(), line.begin(), line.end()); }
+    const auto cut = groupBlocks(book, full);
+    check(cut.size() > 1 && std::all_of(cut.begin(), cut.end(), [](const Block& b) { return b.text.size() <= 480; }), "a page of text is cut into pieces a translator takes");
+
+    const auto right = l(L"sent here after me. A-0, or", 100, 100, 0);
+    auto wrong = right;
+    wrong[1].text = L"hepe"; wrong[3].text = L"Ille";
+    check(texts(mergeReadings({right, wrong, right}).words) == texts(right), "a word two readings have alike stays");
+    check(texts(mergeReadings({wrong, right, right}).words) == texts(right), "a word the others read alike replaces the first reading's");
+    auto missing = right;
+    missing.erase(missing.begin() + 2, missing.begin() + 4);
+    const auto below = l(L"another line under it", 100, 150, 1);
+    check(texts(mergeReadings({all({missing, below}), all({right, below})}).words) == texts(right) + L" another line under it",
+          "words the first reading lost are put back although another line has words at that place across");
+    auto capitals = right;
+    capitals[0].text = L"SENT";
+    check(texts(mergeReadings({right, capitals, capitals}).words) == texts(right) && texts(mergeReadings({capitals, right}).words) == texts(right),
+          "a word in capitals in a line of small letters follows the reading that has it small");
+    auto split = right;
+    split[2].text = L"r"; split[2].rect.w = 20;
+    split.insert(split.begin() + 3, Word{L"after", {split[2].rect.x + 25, 100, 90, 34}, 0});
+    auto whole = right;
+    whole[2].text = L"rafter";
+    check(texts(mergeReadings({split, whole}).words) == texts(whole), "a word the first reading tore apart is put together");
+    {
+        const auto crop = picture();
+        Engine same = [](const uint8_t*, uint32_t w, uint32_t) {
+            const double k = w / 200.0; // (also called with the smaller picture, from other threads)
+            return std::vector<RawWord>{{0, L"Get", 40 * k, 30 * k, 30 * k, 24 * k}, {0, L"in", 80 * k, 30 * k, 20 * k, 24 * k}, {0, L"now.", 110 * k, 30 * k, 40 * k, 24 * k}};
+        };
+        const auto together = recognize(crop, same, 2600, true, true);
+        check(together.sure && texts(together.words) == L"Get in now." && texts(recognize(crop, same, 2600).words) == L"Get in now.", "the looks at the same time read what they read one after the other");
+    }
+    const auto merged = mergeReadings({below, all({right, below})});
+    check(merged.words.front().text == L"sent", "a line only another reading saw takes its place from the top");
+    check(mergeReadings({right, right}).agreement == 1.0 && !mergeReadings({right, right}).unsupported && mergeReadings({right, wrong}).unsupported, "agreement of the readings");
+}
 } // namespace
 
 int main() {
@@ -524,5 +596,6 @@ int main() {
     blockRelocate();
     partialReads();
     textColors();
+    paragraphs();
     return failures ? 1 : 0;
 }

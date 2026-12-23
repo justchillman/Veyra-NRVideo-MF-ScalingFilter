@@ -224,7 +224,9 @@ void QmlPlayerBridge::tickSubtitles() {
         captureOptions.x = 0.0f; captureOptions.y = 0.0f; captureOptions.w = 1.0f; captureOptions.h = 1.0f;
         captureOptions.centeredOnly = false;
         captureOptions.language = liveTranslation_->screenTextLanguage().toStdWString();
-        captureOptions.intervalMs = 500;
+        captureOptions.intervalMs = 100;                  // read after read (one at a time): the picture is translated once two of them agree
+        captureOptions.settleMs = 0;
+        captureOptions.burst = true;
         captureOptions.blocks = true;
         captureOptions.follow = true;                     // the box keeps up with moving text (like the live one)
         captureOptions.maxOcrWidth = 3840u;               // read as it is, even on a 4K picture: this is one read, not a stream
@@ -237,7 +239,7 @@ void QmlPlayerBridge::tickSubtitles() {
     }
     if (captureText) {
         const auto onScreen = i.engine.captureTextSnapshot();
-        liveTranslation_->acceptCaptureBlocks(translationBlocks(onScreen), onScreen.error.empty() ? QString() : uiText(onScreen.error));
+        liveTranslation_->acceptCaptureBlocks(translationBlocks(onScreen), onScreen.error.empty() ? QString() : uiText(onScreen.error), onScreen.reads);
     }
     drawSubtitleOverlay();
 }

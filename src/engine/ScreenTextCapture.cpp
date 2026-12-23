@@ -297,10 +297,15 @@ public:
         error=L"无法启动 Windows 文字识别（OCR）";
         return false;
     }
-    void close(){engine_=nullptr;language_.clear();}
+    void close(){
+        engine_=nullptr;language_.clear();
+        std::lock_guard lock(idleMutex_);
+        idle_.clear();
+    }
     bool ready()const{return static_cast<bool>(engine_);}
     const std::wstring& language()const{return language_;}
     uint32_t maxDim()const{return maxDim_;}
+    // May be called from several threads at once: an OcrEngine refuses a second read while one is running, so each has its own.
     std::vector<screentext::RawWord> read(const uint8_t* bgra,uint32_t w,uint32_t h)const{
         using namespace winrt::Windows::Graphics::Imaging;
         using winrt::Windows::Storage::Streams::DataWriter;
@@ -309,7 +314,18 @@ public:
         DataWriter writer;
         writer.WriteBytes(winrt::array_view<const uint8_t>(bgra,bgra+size_t(w)*h*4));
         const auto bitmap=SoftwareBitmap::CreateCopyFromBuffer(writer.DetachBuffer(),BitmapPixelFormat::Bgra8,int32_t(w),int32_t(h));
-        const auto result=engine_.RecognizeAsync(bitmap).get();
+        winrt::Windows::Media::Ocr::OcrEngine engine{nullptr};
+        {
+            std::lock_guard lock(idleMutex_);
+            if(!idle_.empty()){engine=std::move(idle_.back());idle_.pop_back();}
+        }
+        if(!engine)engine=winrt::Windows::Media::Ocr::OcrEngine::TryCreateFromLanguage(engine_.RecognizerLanguage());
+        if(!engine)return out;
+        const auto result=engine.RecognizeAsync(bitmap).get(); // (one that throws is not used again)
+        {
+            std::lock_guard lock(idleMutex_);
+            idle_.push_back(std::move(engine));
+        }
         uint32_t line=0;
         // When the engine finds the text tilted (a few degrees is enough: a round minimap, a diagonal edge) it reports the
         // words' boxes in the straightened picture, not in ours. Turn each box's centre back about the picture's centre
@@ -340,6 +356,8 @@ public:
         return out;
     }
 private:
+    mutable std::mutex idleMutex_;
+    mutable std::vector<winrt::Windows::Media::Ocr::OcrEngine> idle_;
     winrt::Windows::Media::Ocr::OcrEngine engine_{nullptr};
     std::wstring language_;
     uint32_t maxDim_=2600;
@@ -519,7 +537,7 @@ void ScreenTextCapture::State::run(){
         screentext::Reading reading;
         try{
             reading=screentext::recognize(crop,[&](const uint8_t* bgra,uint32_t w,uint32_t h){return reader.read(bgra,w,h);},
-                                          reader.maxDim(),english);
+                                          reader.maxDim(),english,o.burst);
         }catch(const winrt::hresult_error& e){
             if(!readFailureLogged){readFailureLogged=true;log::warn("screen-text",std::format("OCR read hr=0x{:08X}",uint32_t(e.code())));}
             reading={};
@@ -549,6 +567,7 @@ void ScreenTextCapture::State::run(){
         const int64_t readAt=nowMs();
         const bool changed=tracker.feed(text,reading.sure,readAt);
         blockTracker.maxBlocks=size_t(o.maxBlocks)+4;
+        blockTracker.stableMs=int64_t(o.settleMs);
         if(o.blocks){
             constexpr int gridW=32,gridH=8;
             // brightness grid of the picture where a block is (crop pixels); empty when the box is too small or outside the crop
@@ -636,8 +655,11 @@ void ScreenTextCapture::State::run(){
                     const int gxMin=int((left+cell-1)/cell),gyMin=int((top+cell-1)/cell);
                     const int gxMax=int((uint64_t(left)+uint64_t(crop.w)*factor)/cell),gyMax=int((uint64_t(top)+uint64_t(crop.h)*factor)/cell);
                     const int gx0=std::max(gxMin,int(std::floor((bx0-padX)/cell))),gy0=std::max(gyMin,int(std::floor((by0-padY)/cell)));
-                    const int gx1=std::min(gxMax,int(std::ceil((bx1+padX)/cell))),gy1=std::min(gyMax,int(std::ceil((by1+padY)/cell)));
-                    if(gx1-gx0<4||gy1-gy0<2||size_t(gx1-gx0)*size_t(gy1-gy0)>30000)continue;
+                    const int gx1=std::min(gxMax,int(std::ceil((bx1+padX)/cell)));
+                    int gy1=std::min(gyMax,int(std::ceil((by1+padY)/cell)));
+                    // a large paragraph is followed by its first lines (matching all of it would cost too much)
+                    if(gx1>gx0)gy1=std::min(gy1,gy0+30000/(gx1-gx0));
+                    if(gx1-gx0<4||gy1-gy0<2)continue;
                     follow::Seed seed;
                     seed.id=b.id;seed.tx=gx0*int(cell);seed.ty=gy0*int(cell);seed.box={bx0,by0,bx1,by1};
                     seed.tmpl=cellsFromCrop(crop,left,top,factor,cell,gx0,gy0,gx1-gx0,gy1-gy0);
@@ -911,6 +933,7 @@ void ScreenTextCapture::start(const ScreenTextOptions& requested){
     o.intervalMs=std::clamp(o.intervalMs,100u,2000u);
     o.maxBlocks=std::clamp(o.maxBlocks,1u,256u);
     o.maxOcrWidth=std::clamp(o.maxOcrWidth,1280u,3840u);
+    o.settleMs=std::min(o.settleMs,3000u);
     if(o.language.size()>35||o.language.empty()||!std::all_of(o.language.begin(),o.language.end(),[](wchar_t c){
         return (c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||c==L'-';}))o.language=L"en";
     std::lock_guard lock(s.mutex);

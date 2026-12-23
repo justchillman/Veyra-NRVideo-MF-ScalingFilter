@@ -127,7 +127,7 @@ bool loopbackListenerIsOwned(quint16 port, DWORD pid) {
 }
 
 QByteArray chatRequest(const QString& text, const QStringList& context, const QString& model,
-                       const QString& source, const QString& target, bool local) {
+                       const QString& source, const QString& target, bool local, int maxTokens = 160) {
     QString instruction;
     // The local model follows a Chinese prompt more consistently for Chinese
     // outputs. The UI language never changes the selected translation target.
@@ -162,7 +162,7 @@ QByteArray chatRequest(const QString& text, const QStringList& context, const QS
         // Models with a thinking mode (Qwen3.5 based ones such as ChindaMT) would put the translation into reasoning_content and
         // leave content empty; other chat templates ignore this.
         request.insert(QStringLiteral("chat_template_kwargs"), QJsonObject{{"enable_thinking", false}});
-        request.insert(QStringLiteral("max_tokens"), int(std::min<qsizetype>(160, text.size() * 3 / 2 + 16)));
+        request.insert(QStringLiteral("max_tokens"), int(std::min<qsizetype>(maxTokens, text.size() * 3 / 2 + 16)));
     }
     return QJsonDocument(request).toJson(QJsonDocument::Compact);
 }
@@ -1076,6 +1076,7 @@ void LiveTranslation::resetCaption() {
 // translation off or on, but not while that one reads the whole picture (it would only translate the same text twice).
 namespace {
 constexpr qint64 captureGatherMs = 1500;      // blocks found within this time of the first one are the picture "as it was"
+constexpr qint64 captureSettledMs = 500;      // but no longer than this when the reads agree (nothing is being typed out or fading in)
 constexpr qint64 captureTranslateMs = 15000;  // once the picture is taken, what is not translated by then is left out (a block the service keeps failing on, a slow model)
 constexpr qint64 captureNoTextMs = 8000;      // nothing found by then: nothing to translate
 constexpr qint64 captureMaxMs = 120000;       // a stuck translation (a server that never answers) is given up
@@ -1120,6 +1121,9 @@ bool LiveTranslation::startCapture() {
     captureIds_.clear();
     captureStartedAt_ = now;
     captureGatherAt_ = 0;
+    captureReads_ = 0;
+    captureSameReads_ = 0;
+    captureFound_.clear();
     captureFailureResetAt_ = 0;
     captureRetryAt_ = 0;
     captureState_ = 1;
@@ -1190,7 +1194,7 @@ bool LiveTranslation::inLiveArea(const QRectF& box) const {
     return boxArea > 0 && common.width() > 0 && common.height() > 0 && common.width() * common.height() >= 0.4 * boxArea;
 }
 
-void LiveTranslation::acceptCaptureBlocks(const std::vector<ScreenBlockInput>& all, const QString& error) {
+void LiveTranslation::acceptCaptureBlocks(const std::vector<ScreenBlockInput>& all, const QString& error, quint64 reads) {
     if (captureState_ == 0) return;
     std::vector<ScreenBlockInput> blocks;
     blocks.reserve(all.size());
@@ -1203,7 +1207,16 @@ void LiveTranslation::acceptCaptureBlocks(const std::vector<ScreenBlockInput>& a
             return;
         }
         if (!captureGatherAt_) captureGatherAt_ = now;
-        if (now - captureGatherAt_ >= captureGatherMs) {
+        if (reads != captureReads_) {
+            captureReads_ = reads;
+            QString found;
+            for (const auto& b : blocks) found += QString::number(b.id) + u':' + b.text + u'\n';
+            captureSameReads_ = found == captureFound_ ? captureSameReads_ + 1 : 0;
+            captureFound_ = std::move(found);
+        }
+        const bool settled = captureSameReads_ >= 2 && now - captureGatherAt_ >= captureSettledMs;
+        if (settled || now - captureGatherAt_ >= captureGatherMs) {
+            for (const auto& b : blocks) captureIds_.insert(b.id); // found by the read this decision is made on
             captureState_ = 2; // the picture is as it was found: blocks that come later are not part of it
             captureStage2At_ = now;
             captureStatus_ = tr("正在翻译画面…");
@@ -1482,7 +1495,7 @@ void LiveTranslation::requestTranslation(Work work) {
     } else if (provider_ == Local) {
         url = completionEndpoint(QStringLiteral("http://127.0.0.1:%1/v1").arg(serverPort_));
         token = serverKey_;
-        payload = chatRequest(text, work.context, QString::fromLatin1(localAlias), source, targetLanguage_, true);
+        payload = chatRequest(text, work.context, QString::fromLatin1(localAlias), source, targetLanguage_, true, work.overlay ? 640 : 160); // (a whole paragraph over its source; a caption is short)
     } else {
         url = completionEndpoint(apiBase_);
         token = apiKey_;
@@ -1572,7 +1585,7 @@ void LiveTranslation::receiveTranslation(QNetworkReply* reply, const Work& work)
         if (!choices.isEmpty()) translation = choices.first().toObject().value(QStringLiteral("message"))
             .toObject().value(QStringLiteral("content")).toString();
     }
-    translation = translation.simplified().left(500);
+    translation = translation.simplified().left(work.overlay ? 2000 : 500);
     const bool echoed = !screen && provider_ == Local && work.sentence.text.count(u' ') >= 2 &&
         languageCode(work.sentence.language) &&
         QLocale(work.sentence.language).language() != QLocale(targetLanguage_).language() &&
