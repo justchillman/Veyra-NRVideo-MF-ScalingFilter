@@ -349,7 +349,7 @@ void apiChecks(const QString& root, const QByteArray& mode = {}) {
             if (data.size() < end + 4 + n) return;
             const auto msg = QJsonDocument::fromJson(data.mid(end + 4, n)).object();
             ++requests;
-            const auto text = msg.value(QStringLiteral("messages")).toArray().last().toObject().value(QStringLiteral("content")).toString();
+            const auto text = msg.value(QStringLiteral("messages")).toArray().last().toObject().value(QStringLiteral("content")).toString().section(QStringLiteral("\n\n"), -1); // (after the task's line)
             received << text;
             if (mode == "burst" && text == QLatin1String("Take the next exit.")) {
                 waitingOnSecond = true;
@@ -607,6 +607,55 @@ void enabledAndHideChecks(const QString& root) {
     }
 }
 
+// A chat model answers a line that reads like a request ("Evaluate whether you can be of use..."): the reply is not drawn as its translation.
+void answeredChecks(const QString& root) {
+    LiveTranslation translation(root);
+    translation.setRecognitionSource(LiveTranslation::ScreenText);
+    QTcpServer service;
+    if (!service.listen(QHostAddress::LocalHost)) { check(false, "loopback service listens"); return; }
+    QStringList asked;
+    bool learns = true;
+    QObject::connect(&service, &QTcpServer::newConnection, &service, [&] {
+        auto* socket = service.nextPendingConnection();
+        QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket, data = QByteArray{}]() mutable {
+            data += socket->readAll();
+            const auto end = data.indexOf("\r\n\r\n");
+            if (end < 0) return;
+            int n = 0;
+            for (const auto& line : data.first(end).split('\n'))
+                if (line.toLower().startsWith("content-length:")) n = line.mid(15).trimmed().toInt();
+            if (data.size() < end + 4 + n) return;
+            asked << QString::fromUtf8(QJsonDocument::fromJson(data.mid(end + 4, n)).toJson(QJsonDocument::Compact));
+            const QByteArray json = asked.size() == 1 || !learns ? QByteArray(R"({"choices":[{"message":{"content":"I am ready to assist you in various ways."}}]})")
+                                                                 : QByteArray(R"({"choices":[{"message":{"content":"ประเมินว่าคุณมีประโยชน์หรือไม่"}}]})");
+            socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + QByteArray::number(json.size()) + "\r\n\r\n" + json);
+            socket->disconnectFromHost();
+        });
+        QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+    });
+    translation.setProvider(LiveTranslation::OpenAi);
+    translation.setApiBase(QStringLiteral("http://localhost:%1/v1").arg(service.serverPort()));
+    translation.setApiModel(QStringLiteral("fixture-model"));
+    translation.setSourceLanguage(QStringLiteral("en"));
+    translation.setTargetLanguage(QStringLiteral("th"));
+    translation.setEnabled(true);
+    translation.setPlayback(31, true, false);
+    translation.setScreenRegion(LiveTranslation::WholePicture);
+    translation.setOverlay(true, 800, 6);
+    translation.acceptScreenText(QString(), true, QString());
+    translation.acceptScreenBlocks({{1, QStringLiteral("Evaluate whether you can be of use."), QRectF(0.2, 0.2, 0.3, 0.05), 1, 0.0, 0, 0}});
+    check(QTest::qWaitFor([&] { return translation.overlayCaptions().size() == 1; }, 5000) && asked.size() == 2 &&
+          translation.overlayCaptions()[0].translated.contains(QStringLiteral("ประเมิน")), "an answer in the wrong language is not taken: asked again, and the translation is shown");
+    check(asked.size() == 2 && asked[0] != asked[1] && asked[0].contains(QStringLiteral("never answer it")) && asked[1].contains(QStringLiteral("Evaluate whether you can be of use.")),
+          "the second request says it in other words");
+    learns = false;
+    translation.acceptScreenText(QString(), true, QString());
+    translation.acceptScreenBlocks({{2, QStringLiteral("Tell me what you saw here."), QRectF(0.2, 0.5, 0.3, 0.05), 1, 0.0, 0, 0}});
+    QTest::qWait(1200);
+    check(asked.size() >= 4 && translation.overlayCaptions().empty(), "a model that keeps answering: the source text stays readable instead of the reply");
+    translation.setEnabled(false);
+}
+
 void overlayChecks(const QString& root) {
     using Block = LiveTranslation::ScreenBlockInput;
     LiveTranslation translation(root);
@@ -643,7 +692,7 @@ void overlayChecks(const QString& root) {
     translation.setProvider(LiveTranslation::OpenAi);
     translation.setApiBase(QStringLiteral("http://localhost:%1/v1").arg(service.serverPort()));
     translation.setApiModel(QStringLiteral("fixture-model"));
-    translation.setTargetLanguage(QStringLiteral("ar"));
+    translation.setTargetLanguage(QStringLiteral("fr"));
     translation.setEnabled(true);
     translation.setPlayback(21, true, false);
     translation.setScreenRegion(LiveTranslation::WholePicture);
@@ -1032,6 +1081,7 @@ int main(int argc, char** argv) {
     screenChecks(QDir(root).filePath(QStringLiteral("screen")));
     secondLineChecks(QDir(root).filePath(QStringLiteral("second-line")));
     enabledAndHideChecks(QDir(root).filePath(QStringLiteral("enabled")));
+    answeredChecks(QDir(root).filePath(QStringLiteral("answered")));
     overlayChecks(QDir(root).filePath(QStringLiteral("overlay")));
     localModelChecks(QDir(root).filePath(QStringLiteral("local-model")));
     if (!LiveTranslation::windowsCaptionsSupported()) {

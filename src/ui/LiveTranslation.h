@@ -240,6 +240,7 @@ private:
         QString cacheKey;
         qint64 screenStart = -1;
         bool overlay = false;
+        bool plain = false;     // asked again in other words: the first answer was not a translation
         bool capture = false;   // a block of the capture translation (the C key)
         int phrases = 1;
         std::vector<qint64> wordEnds;

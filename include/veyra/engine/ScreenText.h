@@ -69,6 +69,7 @@ struct Merged {
     bool unsupported=false; // some word was read that way only once
 };
 Merged mergeReadings(const std::vector<std::vector<Word>>& readings,bool english=true);
+void fixBarlessT(const Crop& crop,std::vector<Word>& words); // letters read as t that have no bar in the picture are l
 // Reads the crop twice (Brightest, then again at three quarters of the size, or WhiteOrColour when the text is small), a third time when the
 // two disagree on a word, and puts the readings together (mergeReadings).
 // english: the heuristics that only hold for English text (plain ASCII letters,

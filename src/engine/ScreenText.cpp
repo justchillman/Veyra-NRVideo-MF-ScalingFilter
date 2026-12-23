@@ -213,7 +213,11 @@ std::vector<Word> recognizeWith(const Crop& crop,Prep mode,const Engine& engine,
     for(auto& r:engine(prepared.bgra.data(),prepared.w,prepared.h)){
         Word w;
         w.text=std::move(r.text);
-        if(zeros)for(auto& c:w.text)if(c==L'\u00D8'||c==L'\u00F8')c=L'0'; // a zero with a stroke through it (monospaced game fonts)
+        // a zero with a stroke through it (monospaced game fonts): "A-\u00D8", "A-@"
+        if(zeros)for(size_t i=0;i<w.text.size();++i){
+            auto& c=w.text[i];
+            if(c==L'\u00D8'||c==L'\u00F8'||(c==L'@'&&i>0&&(w.text[i-1]==L'-'||asciiDigit(w.text[i-1]))))c=L'0';
+        }
         w.line=r.line;
         w.rect={toU32(r.x*back),toU32(r.y*back),toU32(std::ceil(r.w*back))+1,toU32(std::ceil(r.h*back))+1};
         words.push_back(std::move(w));
@@ -530,6 +534,57 @@ Merged mergeReadings(const std::vector<std::vector<Word>>& readings,bool english
     return out;
 }
 
+// In some game fonts the l ends in a curl and the OCR reads it as t at random ("calling" / "catting", "will" / "wilt"), at any size. The
+// picture tells them apart: a t has a bar across it at the height of the small letters, an l is only its stem there.
+void fixBarlessT(const Crop& crop,std::vector<Word>& words){
+    if(crop.rgba.size()<size_t(crop.w)*crop.h*4)return;
+    for(auto& w:words){
+        if(w.rect.h<14||w.text.find(L't')==std::wstring::npos||w.text.find(L' ')!=std::wstring::npos)continue;
+        const uint32_t margin=std::max(2u,w.rect.h/8);
+        const uint32_t x0=w.rect.x>2?w.rect.x-2:0,x1=std::min(crop.w,w.rect.x+w.rect.w+2);
+        const uint32_t y0=w.rect.y>margin?w.rect.y-margin:0,y1=std::min(crop.h,w.rect.y+w.rect.h+margin);
+        uint32_t rgb=0;
+        if(x1<=x0||y1<=y0||!estimateTextColor(crop,int(x0),int(y0),int(x1),int(y1),rgb))continue;
+        auto light=[&](uint32_t x,uint32_t y){const uint8_t* p=&crop.rgba[(size_t(y)*crop.w+x)*4];return int((p[0]*2126u+p[1]*7152u+p[2]*722u)/10000u);};
+        const int ink=colorBrightness(rgb);
+        std::vector<int> all;
+        for(uint32_t y=y0;y<y1;y+=2)for(uint32_t x=x0;x<x1;x+=2)all.push_back(light(x,y));
+        std::nth_element(all.begin(),all.begin()+std::ptrdiff_t(all.size()/2),all.end());
+        const int back=all[all.size()/2]; // most of a word's box is background
+        if(std::abs(ink-back)<60)continue;
+        auto inked=[&](uint32_t x,uint32_t y){return std::abs(light(x,y)-back)*2>std::abs(ink-back);};
+        // the letters: runs of columns with ink in them; only when there are as many as characters is it known which is which
+        struct Run{uint32_t x0,x1,top,bottom;};
+        std::vector<Run> runs;
+        bool inside=false;
+        for(uint32_t x=x0;x<x1;++x){
+            uint32_t top=y1,bottom=0;
+            for(uint32_t y=y0;y<y1;++y)if(inked(x,y)){top=std::min(top,y);bottom=y;}
+            if(top==y1){inside=false;continue;}
+            if(!inside)runs.push_back({x,x+1,top,bottom});
+            else{auto& r=runs.back();r.x1=x+1;r.top=std::min(r.top,top);r.bottom=std::max(r.bottom,bottom);}
+            inside=true;
+        }
+        if(runs.size()!=w.text.size())continue;
+        std::vector<uint32_t> tops,bottoms; // of the small letters: where the bar of a t is, and the line they stand on
+        for(size_t c=0;c<runs.size();++c)if(contains(L"aceimnorsuvwxz",w.text[c])&&w.text[c]!=L'i'){tops.push_back(runs[c].top);bottoms.push_back(runs[c].bottom);}
+        if(tops.empty())continue;
+        const uint32_t top=median(tops),bottom=median(bottoms);
+        if(bottom<top+8)continue;
+        const uint32_t size=bottom-top;
+        for(size_t c=0;c<runs.size();++c){
+            if(w.text[c]!=L't')continue;
+            const auto& r=runs[c];
+            if(r.top+size/8>=top||r.bottom+size/4<bottom)continue; // not a letter that rises over the small ones and stands on their line
+            auto width=[&](uint32_t y){uint32_t n=0;for(uint32_t x=r.x0;x<r.x1;++x)n+=inked(x,y);return n;};
+            uint32_t bar=0,stem=UINT32_MAX;
+            for(uint32_t y=top-std::min(top,size/8);y<=top+size/4;++y)bar=std::max(bar,width(y));
+            for(uint32_t y=top+size*2/5;y<=top+size*3/5;++y)stem=std::min(stem,width(y));
+            if(stem>=2&&stem!=UINT32_MAX&&bar*10<stem*14)w.text[c]=L'l';
+        }
+    }
+}
+
 Reading recognize(const Crop& crop,const Engine& engine,uint32_t maxDim,bool english,bool together){
     auto read=[&](Prep mode){return dropJunk(recognizeWith(crop,mode,engine,maxDim,english));};
     auto readSmaller=[&]{
@@ -567,6 +622,7 @@ Reading recognize(const Crop& crop,const Engine& engine,uint32_t maxDim,bool eng
         if(wordsOutOfOrder(readings[0])&&!wordsOutOfOrder(readings.back())&&!readings.back().empty())std::swap(readings[0],readings.back());
         merged=mergeReadings(readings,english);
     }
+    fixBarlessT(crop,merged.words);
     return {std::move(merged.words),merged.agreement>=0.85};
 }
 

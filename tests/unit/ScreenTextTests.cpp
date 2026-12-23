@@ -576,6 +576,21 @@ void paragraphs() {
         const auto together = recognize(crop, same, 2600, true, true);
         check(together.sure && texts(together.words) == L"Get in now." && texts(recognize(crop, same, 2600).words) == L"Get in now.", "the looks at the same time read what they read one after the other");
     }
+    {
+        // "tt" drawn as stems only, between small letters: they are l; with a bar at the height of the small letters they are t
+        auto draw = [](bool bars) {
+            Crop c; c.w = 140; c.h = 60; c.rgba.assign(size_t(c.w) * c.h * 4, 10);
+            auto box = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) { for (uint32_t y = y0; y < y1; ++y) for (uint32_t x = x0; x < x1; ++x) for (int k = 0; k < 3; ++k) c.rgba[(size_t(y) * c.w + x) * 4 + k] = 240; };
+            for (uint32_t x : {10u, 100u}) { box(x, 22, x + 16, 26); box(x, 22, x + 4, 46); box(x + 12, 22, x + 16, 46); }
+            for (uint32_t x : {40u, 70u}) { box(x, 12, x + 4, 46); box(x, 42, x + 14, 46); if (bars) box(x - 5, 22, x + 12, 26); }
+            return c;
+        };
+        std::vector<Word> word{{L"atta", {10, 12, 106, 34}, 0}};
+        fixBarlessT(draw(true), word);
+        check(word[0].text == L"atta", "a t with its bar stays");
+        fixBarlessT(draw(false), word);
+        check(word[0].text == L"alla", "a letter read as t that has no bar is an l");
+    }
     const auto merged = mergeReadings({below, all({right, below})});
     check(merged.words.front().text == L"sent", "a line only another reading saw takes its place from the top");
     check(mergeReadings({right, right}).agreement == 1.0 && !mergeReadings({right, right}).unsupported && mergeReadings({right, wrong}).unsupported, "agreement of the readings");
