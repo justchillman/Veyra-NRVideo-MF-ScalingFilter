@@ -63,6 +63,9 @@ struct ScreenTextBlock {
     // the scenery, and a block that is not found or whose picture changed is not taken for gone.
     bool panning=false;
     bool recentlyMoving=false; // it moved within the last couple of seconds (found or not): a bubble over a character, not a box standing still
+    std::vector<std::wstring> passed; // see TrackedBlock
+    uint64_t passedCount=0;
+    bool replaced=false;    // another text is read where it was: it has left the screen (the new one is not settled yet)
     bool followed=false;    // the box is where the block was found in the latest pictures, not where the last read put it
 };
 
@@ -71,6 +74,8 @@ struct ScreenTextStatus {
     bool ready=false;     // the OCR engine for the language is loaded
     bool failed=false;    // see error
     std::wstring text;    // the settled line on screen now; empty: none
+    std::vector<std::wstring> passed; // lines that were there too short to settle, before `text` (LineTracker)
+    uint64_t passedCount=0;
     uint64_t sequence=0;  // changes whenever text does
     uint64_t reads=0;     // OCR reads since enabled
     double readMs=0;      // duration of the last read (all passes)

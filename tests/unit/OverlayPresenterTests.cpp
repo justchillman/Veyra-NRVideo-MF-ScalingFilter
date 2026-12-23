@@ -293,6 +293,92 @@ void choosing() {
 
 int main() {
     {
+        // seen in a recording: a line is gone, the next one comes at the same place, and until it settles the reader still reports the old text
+        // there: the old translation must not come back
+        Presenter q;
+        q.readMs = [](const std::string& s, const std::string&) { return s.size() > 6 ? int64_t(1000) : int64_t(0); };
+        q.sync({src(1, "First line here")}, 800, 32, 0, 0);
+        q.ready(1, "First line here", "T1");
+        q.tick(100);
+        check(q.visible().size() == 1, "dialogue: the first line is shown");
+        q.sync({src(1, "First line here", .2f, .2f, .5f, .25f, 5, 1500)}, 800, 32, 0, 5000);
+        check(q.visible().empty(), "dialogue: it goes with its source");
+        auto old = src(1, "First line here"); old.replaced = true;
+        check(!q.sync({old}, 800, 32, 0, 6000) && q.visible().empty(), "dialogue: the next line at its place does not bring it back");
+        q.sync({src(1, "Second line here")}, 800, 32, 0, 6500);
+        check(q.visible().empty() && q.next() && q.next()->source == "Second line here", "dialogue: nothing is shown until the new one is translated");
+        q.ready(1, "Second line here", "T2");
+        check(q.visible().size() == 1 && q.visible()[0].translation == "T2", "dialogue: then the new one");
+        // it had its time: a direct change takes it down at once
+        auto second = src(1, "Second line here"); second.replaced = true;
+        q.tick(6600);
+        q.sync({second}, 800, 32, 0, 9000);
+        check(q.visible().empty(), "dialogue: replaced on screen: the old translation does not stay over the new text");
+    }
+    {
+        // lines that change faster than they are translated: all are shown, in order
+        Presenter q;
+        q.readMs = [](const std::string& s, const std::string&) { return s.size() > 6 ? int64_t(1000) : int64_t(0); };
+        q.sync({src(1, "Line number 1")}, 800, 32, 0, 0);
+        q.sync({src(1, "Line number 2")}, 800, 32, 0, 400);
+        q.sync({src(1, "Line number 3")}, 800, 32, 0, 800);
+        check(q.next() && q.next()->source == "Line number 1", "fast dialogue: the oldest line is translated first");
+        q.ready(1, "Line number 1", "T1");
+        q.tick(1000);
+        std::string seen = q.visible().empty() ? "" : q.visible()[0].translation;
+        q.ready(1, "Line number 2", "T2");
+        q.ready(1, "Line number 3", "T3");
+        for (int64_t t = 1100; t < 5000; t += 100) { q.tick(t); const auto v = q.visible(); if (v.size() == 1 && !seen.ends_with(v[0].translation)) seen += v[0].translation; }
+        check(seen == "T1T2T3", "fast dialogue: every line is shown, in order");
+        // the last one's source goes before it was read: it still has its time, then goes
+        q.sync({src(1, "Line number 4")}, 800, 32, 0, 6000);
+        q.sync({src(1, "Line number 4", .2f, .2f, .5f, .25f, 5, 900)}, 800, 32, 0, 6900);
+        q.ready(1, "Line number 4", "T4");
+        q.tick(7000);
+        check(q.visible().size() == 1 && q.visible()[0].translation == "T4", "fast dialogue: a line that left before its translation came is still shown");
+        q.tick(8000);
+        check(q.visible().empty(), "fast dialogue: for its time only");
+        // the next line is a block of its own that overlaps the first
+        q.clear();
+        q.sync({src(1, "Line number 5")}, 800, 32, 0, 10000);
+        q.sync({src(1, "Line number 5", .2f, .2f, .5f, .25f, 1, 200), src(2, "Line number 6", .2f, .2f, .7f, .25f)}, 800, 32, 0, 10400);
+        q.ready(2, "Line number 5", "T5"); q.ready(1, "Line number 5", "T5"); q.ready(2, "Line number 6", "T6");
+        q.sync({src(1, "Line number 5", .2f, .2f, .5f, .25f, 5, 900), src(2, "Line number 6", .2f, .2f, .7f, .25f)}, 800, 32, 0, 10500);
+        q.tick(12500);
+        check(q.visible().size() == 1 && q.visible()[0].translation == "T6", "fast dialogue: two blocks at one place never pile up and end with the newest");
+        // a line that was there for one read, and the text changed under a block the follower lost for a moment
+        q.clear();
+        q.sync({src(1, "Line number 7")}, 800, 32, 0, 15000);
+        q.ready(1, "Line number 7", "T7"); q.tick(15000);
+        auto nine = src(1, "Line number 9"); nine.passed = {"Line number 8"}; nine.passedCount = 1; nine.movingLostMs = 40; nine.recentlyMoving = true;
+        q.sync({nine}, 800, 32, 0, 15300);
+        check(q.visible().size() == 1 && q.visible()[0].translation == "T7", "fast dialogue: no gap when the text changes");
+        q.ready(1, "Line number 8", "T8"); q.ready(1, "Line number 9", "T9");
+        seen.clear();
+        for (int64_t t = 15300; t < 18000; t += 100) { if (t > 15700) { nine.movingLostMs = -1; nine.recentlyMoving = false; } /* (read again: found again) */ q.sync({nine}, 800, 32, 0, t); const auto v = q.visible(); if (v.size() != 1) seen += "-"; else if (!seen.ends_with(v[0].translation)) seen += v[0].translation; }
+        check(seen == "T7T8T9", "fast dialogue: the line in between has its turn, once");
+        // the last line of a dialogue, read once: after the one before it, and that one does not come back
+        q.clear();
+        q.sync({src(1, "Line number 1")}, 800, 32, 0, 30000);
+        q.ready(1, "Line number 1", "T1"); q.tick(30000);
+        auto over = src(1, "Line number 1", .2f, .2f, .5f, .25f, 2, 500); over.replaced = true; over.passed = {"Line number 2"}; over.passedCount = 1;
+        seen.clear();
+        for (int64_t t = 33000; t < 36000; t += 100) {
+            q.sync({over}, 800, 32, 0, t);
+            if (t == 33200) q.ready(1, "Line number 2", "T2");
+            const auto v = q.visible();
+            if (!v.empty() && !seen.ends_with(v[0].translation)) seen += v[0].translation;
+        }
+        check(seen == "T2" && q.visible().empty(), "fast dialogue: the last line, read once, is shown and nothing after it");
+        // a menu's label goes with its source
+        q.clear();
+        q.sync({src(1, "Menu")}, 800, 32, 0, 20000);
+        q.ready(1, "Menu", "M");
+        auto label = src(1, "Menu"); label.replaced = true;
+        q.sync({label}, 800, 32, 0, 20100);
+        check(q.visible().empty(), "a label is not kept after its source");
+    }
+    {
         // a text read a little differently keeps its translation until the new one is there; another text does not
         Presenter q;
         q.sameText = [](const std::string& a, const std::string& b) { return a.substr(0, 4) == b.substr(0, 4); };

@@ -546,8 +546,22 @@ void secondLineChecks(const QString& root) {
     check(QTest::qWaitFor([&] { return translation.translated() == QString::fromUtf8("السطر الأول"); }, 5000)
           && order.size() == 2, "a line that comes back is shown from the recent translations");
 
-    // A line replaced while another is being translated is skipped: it has gone, and
-    // translating it would only put the translator further behind the dialogue.
+    // a line that was on screen for one read only comes with the count of such lines; the reader still reports the line before it meanwhile
+    {
+        translation.setEnabled(false);
+        translation.setEnabled(true);
+        translation.setPlayback(11, true, false);
+        order.clear();
+        const auto old = QStringLiteral("Line three was here."), quick = QStringLiteral("Line two, one read.");
+        QStringList seen;
+        const auto look = [&] { const auto t = translation.translated(); if (!t.isEmpty() && (seen.isEmpty() || seen.last() != t)) seen << t; };
+        for (int i = 0; i < 25; ++i) { translation.acceptScreenText(old, true, QString()); QTest::qWait(100); look(); }
+        for (int i = 0; i < 60; ++i) { translation.acceptScreenText(old, true, QString(), {}, 0, {quick}, 1); QTest::qWait(100); look(); }
+        check(seen == QStringList({QString::fromUtf8("السطر الثالث"), QString::fromUtf8("السطر الثاني")}) && translation.translated().isEmpty(),
+              "a line read once has its turn, and the one before it does not come back");
+    }
+
+    // Lines that change faster than they are translated: every one is translated and shown, in order.
     translation.setEnabled(false);
     translation.setEnabled(true);
     translation.setPlayback(10, true, false);
@@ -558,9 +572,16 @@ void secondLineChecks(const QString& root) {
     translation.acceptScreenText(QStringLiteral("Line two, briefly."), true, QString());
     QTest::qWait(300);
     translation.acceptScreenText(QStringLiteral("Line three stays."), true, QString());
-    check(QTest::qWaitFor([&] { return translation.translated() == QString::fromUtf8("السطر الثالث"); }, 8000)
-          && order == QStringList({QStringLiteral("one"), QStringLiteral("three")}),
-          "a translator behind the dialogue goes on with the line on screen now");
+    QStringList shownLines;
+    check(QTest::qWaitFor([&] {
+              translation.acceptScreenText(QStringLiteral("Line three stays."), true, QString()); // (the reader goes on)
+              const auto t = translation.translated();
+              if (!t.isEmpty() && (shownLines.isEmpty() || shownLines.last() != t)) shownLines << t;
+              return t == QString::fromUtf8("السطر الثالث");
+          }, 12000)
+          && order == QStringList({QStringLiteral("one"), QStringLiteral("two"), QStringLiteral("three")})
+          && shownLines == QStringList({QString::fromUtf8("السطر الأول"), QString::fromUtf8("السطر الثاني"), QString::fromUtf8("السطر الثالث")}),
+          "a translator behind the dialogue: no line is left out, and they come in order");
     translation.setEnabled(false);
 }
 
@@ -703,15 +724,15 @@ void overlayChecks(const QString& root) {
     translation.acceptScreenText(QString(), true, QString());
     const QRectF alphaBox(0.2, 0.2, 0.3, 0.05), betaBox(0.4, 0.7, 0.3, 0.05);
     auto blocks = [&](QRectF a, QRectF b, unsigned missed = 0, qint64 unseen = 0) {
-        return std::vector<Block>{{1, QStringLiteral("Block alpha text."), a, 1, 0.0, missed, unseen},
-                                  {2, QStringLiteral("Block beta text."), b, 2, 0.0, missed, unseen}};
+        return std::vector<Block>{{1, QStringLiteral("Block alpha text"), a, 1, 0.0, missed, unseen},
+                                  {2, QStringLiteral("Block beta text"), b, 2, 0.0, missed, unseen}};
     };
     translation.acceptScreenBlocks(blocks(alphaBox, betaBox));
     check(QTest::qWaitFor([&] { return translation.overlayCaptions().size() == 2; }, 6000) && order.size() == 2,
           "each block is translated with its own request");
     auto captions = translation.overlayCaptions();
     check(captions.size() == 2 && captions[0].translated == QStringLiteral("alpha translated") &&
-          captions[1].translated == QStringLiteral("beta translated") && captions[0].original == QStringLiteral("Block alpha text.") &&
+          captions[1].translated == QStringLiteral("beta translated") && captions[0].original == QStringLiteral("Block alpha text") &&
           captions[1].lines == 2, "translations are kept with their own block");
     check(std::abs(captions[0].box.left() - 0.2) < 1e-5 && std::abs(captions[1].box.top() - 0.7) < 1e-5,
           "the box is the one the source was read from (fractions of the picture)");
@@ -732,7 +753,7 @@ void overlayChecks(const QString& root) {
     translation.acceptScreenBlocks(blocks(alphaBox, betaBox, 2, 800));
     check(translation.overlayCaptions().empty(), "hidden once the hold time has passed");
     // a block that was taken down stays down while it is missing, even when new blocks are read (a new scene)
-    translation.acceptScreenBlocks({{1, QStringLiteral("Block alpha text."), alphaBox, 1, 0.0, 3, 1900}, {2, QStringLiteral("Block beta text."), betaBox, 2, 0.0, 3, 1900},
+    translation.acceptScreenBlocks({{1, QStringLiteral("Block alpha text"), alphaBox, 1, 0.0, 3, 1900}, {2, QStringLiteral("Block beta text"), betaBox, 2, 0.0, 3, 1900},
                                     {50, QStringLiteral("Brand new scene text."), QRectF(0.3, 0.3, 0.3, 0.05), 1, 0.0, 0, 0}});
     check(translation.overlayCaptions().empty() || translation.overlayCaptions()[0].id == 50, "new blocks being read do not bring the old translations back");
     translation.acceptScreenBlocks(blocks(alphaBox, betaBox));   // they are read again
@@ -744,20 +765,20 @@ void overlayChecks(const QString& root) {
     translation.setOverlay(true, 800, 6);
 
     // the same text elsewhere comes from the recent translations
-    translation.acceptScreenBlocks({{7, QStringLiteral("Block alpha text."), QRectF(0.1, 0.5, 0.3, 0.05), 1, 0.0, 0, 0}});
+    translation.acceptScreenBlocks({{7, QStringLiteral("Block alpha text"), QRectF(0.1, 0.5, 0.3, 0.05), 1, 0.0, 0, 0}});
     check(translation.overlayCaptions().size() == 1 && translation.overlayCaptions()[0].id == 7 && order.size() == 2,
           "a block read before is translated from the recent translations");
 
     // a translation that comes after its block is gone is dropped
     slowMs = 700;
-    translation.acceptScreenBlocks({{9, QStringLiteral("Slow block text here."), QRectF(0.3, 0.3, 0.3, 0.05), 1, 0.0, 0, 0}});
+    translation.acceptScreenBlocks({{9, QStringLiteral("Slow block text"), QRectF(0.3, 0.3, 0.3, 0.05), 1, 0.0, 0, 0}});
     {
         const auto waiting = translation.overlayPendingBoxes();
         check(waiting.size() == 1 && std::abs(waiting[0].left() - 0.3) < 1e-5 && std::abs(waiting[0].top() - 0.3) < 1e-5,
               "overlay: a block waiting for its translation is reported (the dots are drawn there)");
     }
     QTest::qWaitFor([&] { return order.size() == 3; }, 3000);
-    translation.acceptScreenBlocks({{9, QStringLiteral("Slow block text here."), QRectF(0.3, 0.3, 0.3, 0.05), 1, 0.0, 2, 5000}});
+    translation.acceptScreenBlocks({{9, QStringLiteral("Slow block text"), QRectF(0.3, 0.3, 0.3, 0.05), 1, 0.0, 2, 5000}});
     QTest::qWait(1200);
     check(order.size() == 3 && translation.overlayCaptions().empty(), "a translation that arrives after its block left is dropped");
 

@@ -110,6 +110,10 @@ uint8_t prepValue(Prep mode,int r,int g,int b){
         const int v=mx-mn>80?mx:mn; // coloured: its brightness; grey/white: its whiteness
         return uint8_t(std::min(255,(std::max(0,v-150)*255)/105));
     }
+    case Prep::White:{
+        const int mx=std::max({r,g,b}),mn=std::min({r,g,b});
+        return mx-mn>45?uint8_t(0):uint8_t(std::min(255,(std::max(0,mn-130)*255)/90));
+    }
     case Prep::Brightest:
     case Prep::Outlined:
     default:
@@ -409,11 +413,21 @@ bool touches(const Word& a,const Word& b){
 } // namespace
 
 // Word by word instead of one reading for the whole picture: a pass that reads one paragraph best may lose letters of the next one.
-Merged mergeReadings(const std::vector<std::vector<Word>>& readings,bool english){
+Merged mergeReadings(const std::vector<std::vector<Word>>& readings,bool english,size_t lead){
     Merged out;
     if(readings.empty())return out;
     size_t baseAt=0;
     while(baseAt+1<readings.size()&&readings[baseAt].empty())++baseAt;
+    {
+        // The first reading leads, unless another one has all of its text and not one odd word (white letters over a colourful picture).
+        const auto [firstGood,firstBad]=quality(readings[baseAt],english);
+        int most=firstGood;
+        if(lead<readings.size()&&!readings[lead].empty())baseAt=lead;
+        else if(firstBad>0)for(size_t r=baseAt+1;r<readings.size();++r){
+            const auto [g,b]=quality(readings[r],english);
+            if(b==0&&g>=8&&g>most){most=g;baseAt=r;}
+        }
+    }
     auto base=readings[baseAt];
     auto good=[&](const Word& w){const auto [g,b]=quality({w},english);return g>=2&&b==0;};
     // a word the first reading tore apart ("T Urn") that another has whole
@@ -461,7 +475,8 @@ Merged mergeReadings(const std::vector<std::vector<Word>>& readings,bool english
             said.push_back(std::move(at));
         }
         Word pick=w;
-        if(!agreed){
+        // (a reading known to be the clear one: the others lose the same letters where the picture shows through)
+        if(!agreed&&!(baseAt==lead&&good(w))){
             for(size_t a=0;a<said.size()&&!agreed;++a)for(size_t b=a+1;b<said.size();++b){
                 const auto ca=core(said[a].text);
                 if(ca.empty()||ca!=core(said[b].text))continue;
@@ -753,6 +768,30 @@ void addListMarks(const Crop& crop,std::vector<Word>& words){
 }
 } // namespace
 
+// White letters over a picture (a scene, not a dark box): how bright the picture between the letters is, over the words of a reading.
+static bool overPicture(const Crop& crop,const std::vector<Word>& words){
+    std::vector<uint32_t> between;
+    for(const auto& w:words)for(uint32_t y=w.rect.y;y<std::min(crop.h,w.rect.y+w.rect.h);y+=3)for(uint32_t x=w.rect.x;x<std::min(crop.w,w.rect.x+w.rect.w);x+=3){
+        const uint8_t* p=&crop.rgba[(size_t(y)*crop.w+x)*4];
+        if(prepValue(Prep::White,p[0],p[1],p[2])==0)between.push_back(std::max({p[0],p[1],p[2]}));
+    }
+    return between.size()>=50&&median(std::move(between))>=50;
+}
+// Two words of one line with room for more than one word between them: something there was not read.
+static bool hasHole(const std::vector<Word>& words){
+    for(const auto& a:words){
+        const Word* next=nullptr;
+        for(const auto& b:words){
+            if(b.rect.x<=a.rect.x||shared(a.rect.y,a.rect.h,b.rect.y,b.rect.h)<0.5*std::min(a.rect.h,b.rect.h))continue;
+            if(!next||b.rect.x<next->rect.x)next=&b;
+        }
+        if(!next)continue;
+        const double gap=double(next->rect.x)-(double(a.rect.x)+a.rect.w);
+        if(gap>2.0*a.rect.h&&gap<12.0*a.rect.h)return true;
+    }
+    return false;
+}
+
 Reading recognize(const Crop& crop,const Engine& engine,uint32_t maxDim,bool english,bool together){
     auto read=[&](Prep mode){return dropJunk(recognizeWith(crop,mode,engine,maxDim,english));};
     auto readSmaller=[&]{
@@ -763,14 +802,14 @@ Reading recognize(const Crop& crop,const Engine& engine,uint32_t maxDim,bool eng
         for(auto& w:words)w.rect={uint32_t(w.rect.x*sx),uint32_t(w.rect.y*sy),uint32_t(std::ceil(w.rect.w*sx)),uint32_t(std::ceil(w.rect.h*sy))};
         return dropJunk(std::move(words));
     };
-    // Together: the three looks a whole picture usually takes run at the same time (a future of std::async waits in its destructor, also when
+    // Together: three looks a whole picture usually takes run at the same time (a future of std::async waits in its destructor, also when
     // the engine throws).
     std::future<std::vector<Word>> smallerAhead,whiteAhead;
     if(together){
         smallerAhead=std::async(std::launch::async,readSmaller);
-        whiteAhead=std::async(std::launch::async,read,Prep::WhiteOrColour);
+        whiteAhead=std::async(std::launch::async,read,Prep::White);
     }
-    auto readWhite=[&]{return whiteAhead.valid()?whiteAhead.get():read(Prep::WhiteOrColour);};
+    auto readWhite=[&]{return whiteAhead.valid()?whiteAhead.get():read(Prep::White);};
     std::vector<std::vector<Word>> readings;
     readings.push_back(read(Prep::Brightest));
     std::vector<uint32_t> heights;
@@ -778,17 +817,32 @@ Reading recognize(const Crop& crop,const Engine& engine,uint32_t maxDim,bool eng
     // Text large enough to be read at three quarters of its size: that is the second look (cheaper, and as good as the first).
     // Else the near-white and strongly coloured pixels only.
     const bool large=heights.size()>=3&&median(heights)>=20;
-    readings.push_back(!large?readWhite():together?smallerAhead.get():readSmaller());
+    readings.push_back(!large?read(Prep::WhiteOrColour):together?smallerAhead.get():readSmaller());
     auto merged=mergeReadings(readings,english);
     const bool nothing=readings[0].empty()&&readings[1].empty();
-    if(merged.unsupported||readings[0].empty()!=readings[1].empty()||wordsOutOfOrder(readings[0])||nothing){
+    // (a band of the picture is quick to read: always looked at a third time; the whole picture only when there is a reason)
+    const bool band=large&&size_t(crop.w)*crop.h<=3000000;
+    size_t lead=SIZE_MAX;
+    if(merged.unsupported||band||(large&&hasHole(merged.words))||readings[0].empty()!=readings[1].empty()||wordsOutOfOrder(readings[0])||nothing){
         // The two disagree: a third look decides. (The outline search is made for an area of about one line: over a whole picture it finds
         // nothing, so there the near-white pixels are read.)
         const bool line=!large||(crop.h<240&&nothing);
         auto third=line?read(Prep::Outlined):readWhite();
         if(!wordsOutOfOrder(third))readings.push_back(std::move(third));
         if(wordsOutOfOrder(readings[0])&&!wordsOutOfOrder(readings.back())&&!readings.back().empty())std::swap(readings[0],readings.back());
-        merged=mergeReadings(readings,english);
+        if(!line&&readings.size()==3){
+            // White subtitles over a scene: this look sees nothing but the letters, the others see them in front of everything else.
+            const auto [firstGood,firstBad]=quality(readings[0],english);
+            const auto [g,b]=quality(readings[2],english);
+            (void)firstBad;
+            if(b==0&&g>=8&&g*10>=firstGood*9&&overPicture(crop,readings[2]))lead=2;
+        }
+        merged=mergeReadings(readings,english,lead);
+        // still words that only one look has: the coloured letters too
+        if(!line&&lead==SIZE_MAX&&merged.agreement<0.9){
+            auto fourth=read(Prep::WhiteOrColour);
+            if(!wordsOutOfOrder(fourth)){readings.push_back(std::move(fourth));merged=mergeReadings(readings,english);}
+        }
     }
     mendTornWords(crop,merged.words,engine,maxDim,english);
     finishLines(crop,merged.words,engine,maxDim,english);
@@ -944,28 +998,52 @@ std::wstring clean(const std::vector<Word>& words,bool english){
     return {};
 }
 
+// Of two reads of one line: more letters in ordinary words, or (as good as that) the one that has the full stop at its end.
+namespace {bool endsSentence(const std::wstring& t);}
+static bool cleaner(const std::wstring& now,const std::wstring& before){
+    const int a=textScore(now),b=textScore(before);
+    return a>b||(a+2>=b&&endsSentence(now)&&!endsSentence(before));
+}
+
+// A whole line of a dialogue, read well, that something else (or nothing) took the place of before it settled: it was said all the same.
+static bool saidLine(const std::wstring& line,const std::wstring& next){
+    return !line.empty()&&!partialOf(line,next)&&!partialOf(next,line)&&splitWhitespace(line).size()>=3&&endsSentence(line)&&looksLikeWords(line);
+}
+bool LineTracker::pass(const std::wstring& next){
+    if(!good_||similarAtLeast(candidate_,current_,0.6)||!saidLine(candidate_,next))return false;
+    passed_.push_back(candidate_);++passedCount_;
+    if(passed_.size()>4)passed_.erase(passed_.begin());
+    good_=false;
+    return true;
+}
+
 bool LineTracker::feed(const std::wstring& text,bool sure,int64_t now){
     if(!text.empty()){
         lastSeen_=now;
         bool isNew=false;
-        if(!similar(text,candidate_)){candidate_=text;candidateSince_=now;isNew=true;}
-        const int64_t wait=sure?stableMs:stableMs*3;
+        alike_=similarAtLeast(text,candidate_,0.9)?alike_+1:0;
+        bool passedOne=false;
+        if(!similar(text,candidate_)){passedOne=!similarAtLeast(text,candidate_,0.6)&&pass(text);candidate_=text;candidateSince_=now;good_=sure;isNew=true;}
+        else if(!similar(candidate_,current_)&&cleaner(text,candidate_))candidate_=text; // (still fading in: the cleanest read of it)
+        const int64_t wait=sure||alike_>=2?stableMs:stableMs*3; // (three reads alike are as good as a sure one)
         const bool settled=!isNew&&candidateSince_>=0&&now-candidateSince_>=wait;
         if(settled&&!similar(candidate_,current_)){current_=candidate_;return true;}
-        return false;
+        return passedOne;
     }
     if(lastSeen_<0||now-lastSeen_<=clearAfterMs)return false;
     if(!current_.empty()){
         // the text is gone, not just one blink of the OCR
+        pass({});
         current_.clear();candidate_.clear();candidateSince_=-1;
         return true;
     }
-    // text that came and went before it was ever shown: forget it
+    // text that came and went before it was ever shown: a line of a dialogue is passed on, anything else is forgotten
+    const bool passedOne=pass({});
     candidate_.clear();candidateSince_=-1;
-    return false;
+    return passedOne;
 }
 
-void LineTracker::reset(){candidate_.clear();current_.clear();candidateSince_=lastSeen_=-1;}
+void LineTracker::reset(){alike_=0;candidate_.clear();current_.clear();candidateSince_=lastSeen_=-1;}
 
 
 // ---- Text blocks ----
@@ -1386,8 +1464,16 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         // that the block is still there. (Taking its box made the box shrink and jump from read to read.)
         if(e.settled&&fragmentOf(b,e.block.text,e.block.u0,e.block.v0,e.block.u1,e.block.v1)){
             e.block.missedReads=0;e.block.lastSeenMs=now;
+            e.other=0;e.block.replaced=false;
             continue;
         }
+        // Another text where this one was: the next line of a dialogue. The settled text has left (at once when it was already missed, else when
+        // a second read says so too): it must not count as seen again until the new one settles.
+        if(e.settled&&!similarAtLeast(b.text,e.block.text,0.6)&&!partialOf(b.text,e.block.text)&&!partialOf(e.block.text,b.text)){
+            ++e.other;
+            if(e.block.missedReads>0||e.other>=2)e.block.replaced=true;
+        }else{e.other=0;e.block.replaced=false;}
+        e.alike=similarAtLeast(b.text,e.candidate,0.9)?e.alike+1:0;
         // OCR boxes jitter from read to read (a word more or less at an end, a misread letter taller than the rest).
         // A small change is taken only when two reads in a row agree on it; a big move (scrolling, a new page) at once.
         const float tolV=std::max(0.006f,0.8f*b.lineH),tolU=std::max(0.008f,0.5625f*b.lineH); // across: about one line height (the frame is wider than it is tall)
@@ -1426,16 +1512,29 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         // The OCR reads small outlined text a little differently every time ("Switch to Auto Playback" / "Switöt AL to Playöac"):
         // reads this alike are one text, and the cleanest of them is kept until it settles.
         bool isNew=false;
-        if(!similarAtLeast(b.text,e.candidate,0.65)){e.candidate=b.text;e.candidateSince=now;isNew=true;}
+        if(!similarAtLeast(b.text,e.candidate,0.65)){
+            // a whole line of a dialogue that was there for one read, and already the next one: it was said all the same
+            if(e.good&&!(e.settled&&similarAtLeast(e.candidate,e.block.text,0.6))&&saidLine(e.candidate,b.text)){
+                e.passed.push_back({e.candidate,e.candidateSince});
+                if(e.passed.size()>4)e.passed.erase(e.passed.begin());
+            }
+            e.candidate=b.text;e.candidateSince=now;e.good=sure;isNew=true;
+        }
         else if(b.text.size()>e.candidate.size()+e.candidate.size()/7+1){
             // the text grew (a dialogue typed out letter by letter, a read that caught the end of the line): wait for it to settle again
             e.candidate=b.text;e.candidateSince=now;isNew=true;
         }
-        else if(!e.settled&&textScore(b.text)>textScore(e.candidate))e.candidate=b.text;
-        const int64_t wait=sure?stableMs:stableMs*3;
+        else if(!e.settled&&cleaner(b.text,e.candidate))e.candidate=b.text;
+        const int64_t wait=sure||e.alike>=2?stableMs:stableMs*3;
         if(!isNew&&e.candidateSince>=0&&now-e.candidateSince>=wait&&(!e.settled||!similarAtLeast(e.candidate,e.block.text,0.6)||e.candidate.size()>e.block.text.size()+e.block.text.size()/7+1)){
             const bool first=!e.settled;
+            if(e.settled&&similarAtLeast(e.candidate,e.block.text,0.6))e.passed.clear(); // (the same line grew)
             e.block.text=e.candidate;
+            e.other=0;e.block.replaced=false;
+            e.block.passed.clear();
+            for(auto& [text,at]:e.passed)if(now-at<=3000)e.block.passed.push_back(std::move(text)); // (later than that it is history)
+            e.block.passedCount+=e.block.passed.size();
+            e.passed.clear();
             // the box of the new text is the box it is read with (a box taken while the text was still being typed is too short)
             e.block.u0=b.u0;e.block.v0=b.v0;e.block.u1=b.u1;e.block.v1=b.v1;e.pending=false;
             if(first){e.settled=true;e.order=++orderCounter_;}
@@ -1448,7 +1547,18 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
             entries_[e].block.missedReads=0;entries_[e].block.lastSeenMs=now;
             continue;
         }
-        ++entries_[e].block.missedReads;
+        auto& gone=entries_[e];
+        ++gone.block.missedReads;
+        // the last line of a dialogue, there for one read only: nothing comes to settle at its place, so it is reported now
+        if(gone.settled&&gone.block.missedReads==2&&gone.good&&!similarAtLeast(gone.candidate,gone.block.text,0.6)&&saidLine(gone.candidate,{})){
+            gone.block.passed.clear();
+            for(auto& [text,at]:gone.passed)if(now-at<=3000)gone.block.passed.push_back(std::move(text));
+            gone.block.passed.push_back(gone.candidate);
+            gone.block.passedCount+=gone.block.passed.size();
+            gone.passed.clear();gone.good=false;gone.candidate=gone.block.text;
+            gone.block.replaced=true; // the settled text left before that line came
+            changed=true;
+        }
     }
     std::erase_if(entries_,[&](const Entry& e){
         const int64_t unseen=now-e.block.lastSeenMs;
@@ -1475,7 +1585,7 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         e.block.lines=blocks[b].lines;e.block.lineH=blocks[b].lineH;e.block.lastSeenMs=now;
         e.block.hasColor=blocks[b].hasColor;e.block.rgb=blocks[b].rgb;
         e.lineHs.assign(1,blocks[b].lineH);
-        e.candidate=blocks[b].text;e.candidateSince=now;
+        e.candidate=blocks[b].text;e.candidateSince=now;e.good=sure;
         entries_.push_back(std::move(e));
     }
     // A piece of a line that was read (and settled) before the whole line was, kept as a block of its own beside it: the whole line has

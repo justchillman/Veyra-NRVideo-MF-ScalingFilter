@@ -151,6 +151,9 @@ public:
         bool panning = false;
         bool hasColor = false;
         quint32 rgb = 0;
+        bool replaced = false;    // another text is where it was
+        QStringList passed;       // lines that were there too short to settle, before `text`
+        quint64 passedCount = 0;
     };
     // The on-screen blocks are translated and drawn over their source only when the user chose
     // that and the source is the screen text (inside whatever Area to read is set); otherwise the
@@ -210,7 +213,7 @@ public:
     void setCustomRegion(QRectF value);
     void setUseGpu(bool value);
     void acceptScreenText(const QString& text, bool ready, const QString& error,
-                          const QString& reading = {}, int words = 0);
+                          const QString& reading = {}, int words = 0, const QStringList& passed = {}, quint64 passedCount = 0);
     void setRecognitionModel(int value);
     void setRecognitionThreads(int value);
     void setSourceLanguage(QString value);
@@ -269,6 +272,7 @@ private:
     void tickOverlay(qint64 now);
     bool resolveOverlayLocally();
     bool resolveLocally(OverlayPresenter<QString>& presenter);
+    void dropScreenLine(quint64 id); // its translation will not come
     void followDrawnCapture(const std::vector<ScreenBlockInput>& blocks);
     void tickCapture(qint64 now);
     bool inLiveArea(const QRectF& box) const;
@@ -310,8 +314,10 @@ private:
     QStringList localModels_;
     int screenRegion_ = BottomSubtitles, screenWords_ = 0, screenRetries_ = 0;
     QRectF customRegion_{0.08, 0.70, 0.84, 0.27};
+    QString screenPast_; // the reader still reports this line, but later ones were passed on already: it is over
     QString screenCurrent_, screenReading_, screenError_;
-    quint64 screenLine_ = 0, screenSequence_ = 0, screenRequested_ = 0;
+    quint64 screenLine_ = 0, screenSequence_ = 0, screenPassed_ = 0;
+    std::deque<Work> screenWaiting_; // caption lines to be translated, in the order they were on screen; the first one's request may be out
     qint64 screenStart_ = 0, screenRetryAt_ = 0;
     CaptionPresenter<DisplayCaption> screenPresenter_;
     OverlayPresenter<QString> overlay_;

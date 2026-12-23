@@ -42,6 +42,7 @@ struct RawWord {
 enum class Prep {
     Brightest,     // brightest channel: white and coloured letters both stay bright (outlined subtitles)
     WhiteOrColour, // only near-white or strongly coloured pixels: drops scenery behind see-through boxes
+    White,         // only near-white pixels without a colour: white subtitles over a colourful, moving picture
     Outlined,      // only bright pixels inside a dark outline: letters over a bright floor or sky
 };
 
@@ -68,7 +69,7 @@ struct Merged {
     double agreement=1;     // share of the letters that at least two readings have alike
     bool unsupported=false; // some word was read that way only once
 };
-Merged mergeReadings(const std::vector<std::vector<Word>>& readings,bool english=true);
+Merged mergeReadings(const std::vector<std::vector<Word>>& readings,bool english=true,size_t lead=SIZE_MAX); // lead: the reading to start from, when known
 void fixBarlessT(const Crop& crop,std::vector<Word>& words); // letters read as t that have no bar in the picture are l
 // Reads the crop twice (Brightest, then again at three quarters of the size, or WhiteOrColour when the text is small), a third time when the
 // two disagree on a word, and puts the readings together (mergeReadings).
@@ -110,10 +111,18 @@ public:
     // One reading of the area at nowMs (empty text: nothing read). True when shown() changed.
     bool feed(const std::wstring& text,bool sure,int64_t nowMs);
     const std::wstring& shown()const{return current_;}
+    // Lines that were there for one good read only, too short to settle, before shown(); the oldest first, and how many there were so far.
+    const std::vector<std::wstring>& passed()const{return passed_;}
+    uint64_t passedCount()const{return passedCount_;}
     void reset();
 private:
     std::wstring candidate_,current_;
     int64_t candidateSince_=-1,lastSeen_=-1;
+    int alike_=0;
+    bool good_=false;
+    std::vector<std::wstring> passed_;
+    uint64_t passedCount_=0;
+    bool pass(const std::wstring& next);
 };
 
 // ---- Text blocks (Live translation "Overlay on source") ----
@@ -173,6 +182,9 @@ struct TrackedBlock {
     float lineH=0;
     bool hasColor=false;
     uint32_t rgb=0;
+    std::vector<std::wstring> passed; // texts that were here for one good read only, before the settled one: too short to settle, the oldest first
+    uint64_t passedCount=0;           // how many there were so far (each is reported until the next one settles)
+    bool replaced=false; // another text is where it was (it is not settled yet): this one has left, although something is still read there
     uint32_t missedReads=0; // consecutive reads without it; 0: seen in the latest read
     int64_t lastSeenMs=0;
 };
@@ -196,6 +208,10 @@ private:
         std::wstring candidate;
         std::vector<float> lineHs; // the line heights of the latest reads: the block's line height is their median
         int64_t candidateSince=-1;
+        bool good=false; // the candidate was read by looks that agree
+        std::vector<std::pair<std::wstring,int64_t>> passed; // (with the time) candidates that were replaced by another text before they settled
+        int alike=0; // reads in a row that said nearly the same as the candidate
+        int other=0; // reads in a row that found another text here than the settled one
         bool settled=false;
         bool pending=false;
         float pu0=0,pv0=0,pu1=0,pv1=0; // a box change seen once, waiting for a second read to agree

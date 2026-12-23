@@ -153,6 +153,10 @@ void tracker() {
     check(t.feed(L"Hold on.", false, 2950) && t.shown() == L"Hold on.", "unsure reading shown after three times the wait");
     check(!t.feed(L"Watch out!", true, 3200) && t.shown() == L"Hold on.", "new line keeps the old one until it settles");
     check(t.feed(L"Watch out!", true, 3500) && t.shown() == L"Watch out!", "new line replaces the old one");
+    t.feed(L"", true, 4000); t.feed(L"", true, 5000);
+    t.feed(L"it is over. Let us go home, my fr\u00EEend", true, 6000);
+    t.feed(L"It is over. Let us go home, my friend.", true, 6250);
+    check(t.feed(L"It is over. Let us go home, my friend.", true, 6500) && t.shown() == L"It is over. Let us go home, my friend.", "a line that fades in: the cleanest read of it is shown");
     t.reset();
     check(t.shown().empty(), "reset clears");
 }
@@ -504,6 +508,40 @@ void blockTracker() {
     never.feed({blk(L"Unsettled words here", .2f, .5f, .5f, .55f)}, true, 0);
     never.feed({}, true, 600, [](const TrackedBlock&) { return true; });
     check(never.shown().empty(), "a block that was never settled is not kept alive by the picture");
+    // the next line of a dialogue at the place of the last one (which was gone): the old text is reported as replaced until the new one settles
+    BlockTracker talk;
+    BlockTracker tail;
+    const Block t1 = blk(L"Send word to the captain.", .3f, .85f, .7f, .92f), t2 = blk(L"Then we fight them here.", .3f, .85f, .7f, .92f);
+    tail.feed({t1}, true, 0); tail.feed({t1}, true, 400);
+    tail.feed({t2}, true, 800);
+    tail.feed({}, true, 1200); tail.feed({}, true, 1600);
+    check(tail.shown().size() == 1 && tail.shown()[0].replaced && tail.shown()[0].passed == std::vector<std::wstring>{t2.text}, "dialogue: the last line, there for one read only, is reported when the dialogue is over");
+    LineTracker lt;
+    lt.feed(t1.text, true, 0); lt.feed(t1.text, true, 400);
+    check(!lt.feed(t2.text, true, 800) && lt.feed(L"Where did you put the map?", true, 1200) && lt.shown() == t1.text && lt.passed() == std::vector<std::wstring>{t2.text}, "caption: a line that was there for one read only is passed on");
+    check(lt.feed(L"Where did you put the map?", true, 1600) && lt.shown() == L"Where did you put the map?" && lt.passedCount() == 1, "caption: once");
+    BlockTracker quick;
+    const Block q1 = blk(L"Where did you put the map?", .3f, .85f, .7f, .92f), q2 = blk(L"I left it on the table.", .3f, .85f, .7f, .92f), q3 = blk(L"Then we fight them here.", .3f, .85f, .7f, .92f);
+    quick.feed({q1}, true, 0); quick.feed({q1}, true, 400);
+    quick.feed({q2}, true, 800);
+    quick.feed({q3}, true, 1200); quick.feed({q3}, true, 1600);
+    check(quick.shown().size() == 1 && quick.shown()[0].text == q3.text && quick.shown()[0].passed == std::vector<std::wstring>{q2.text} && quick.shown()[0].passedCount == 1,
+          "dialogue: a line that was there for one read only is reported with the next one");
+    const Block one = blk(L"I never would have made the cut without him.", .3f, .85f, .7f, .92f), two = blk(L"If we went into battle he could get hurt.", .3f, .85f, .7f, .92f);
+    talk.feed({one}, true, 0);
+    talk.feed({one}, true, 400);
+    check(talk.shown().size() == 1 && !talk.shown()[0].replaced, "dialogue: the first line is there");
+    talk.feed({}, true, 800);
+    talk.feed({}, true, 1200);
+    talk.feed({two}, false, 1600);
+    check(talk.shown().size() == 1 && talk.shown()[0].replaced && talk.shown()[0].text == one.text, "dialogue: the next line at its place: the old one has left");
+    talk.feed({two}, false, 1850);
+    talk.feed({two}, false, 2100);
+    check(!talk.shown()[0].replaced && talk.shown()[0].text == two.text, "dialogue: three reads alike settle the new line, sure or not");
+    talk.feed({one}, true, 2500);
+    check(!talk.shown()[0].replaced, "dialogue: one odd read of a line that is there is not believed");
+    talk.feed({two}, true, 2750);
+    check(!talk.shown()[0].replaced, "dialogue: and forgotten when the next read has it again");
     BlockTracker v;
     v.feed({blk(L"Unsure words here", .1f, .1f, .4f, .15f)}, false, 0);
     check(!v.feed({blk(L"Unsure words here", .1f, .1f, .4f, .15f)}, false, 600) && v.shown().empty(), "an unsure block waits longer");

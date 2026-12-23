@@ -693,7 +693,7 @@ void ScreenTextCapture::State::run(){
             std::lock_guard lock(mutex);
             ++published.reads;published.readMs=ms;published.reading=text;published.words=rawWords;
             // stop() or a new source in the meantime: that line is not this picture's
-            if(changed&&epoch.load()==generation){published.text=tracker.shown();++published.sequence;}
+            if(changed&&epoch.load()==generation){published.text=tracker.shown();published.passed=tracker.passed();published.passedCount=tracker.passedCount();++published.sequence;}
             if(epoch.load()==generation){publishedBlocks=blockTracker.shown();publishedChanged=changedIds;}
         }
         busy.store(false);
@@ -1013,7 +1013,7 @@ ScreenTextStatus ScreenTextCapture::status()const{
     for(const auto& b:s.publishedBlocks){
         ScreenTextBlock block;
         block.id=b.id;block.text=b.text;block.u0=b.u0;block.v0=b.v0;block.u1=b.u1;block.v1=b.v1;
-        block.lines=b.lines;block.lineH=b.lineH;block.missedReads=b.missedReads;block.hasColor=b.hasColor;block.rgb=b.rgb;
+        block.lines=b.lines;block.lineH=b.lineH;block.missedReads=b.missedReads;block.replaced=b.replaced;block.passed=b.passed;block.passedCount=b.passedCount;block.hasColor=b.hasColor;block.rgb=b.rgb;
         block.recentlyMoving=s.followMoved.count(b.id)>0;
         block.panning=s.followPanning;
         block.pictureChanged=s.publishedChanged.count(b.id)>0;

@@ -2,6 +2,7 @@
 // presenter tests (main.rs, presenter_tests), plus the cases Veyra adds.
 #include "../../src/ui/CaptionPresenter.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -85,7 +86,7 @@ void veyraCases() {
     {
         CaptionPresenter<std::string> p;
         p.ended(1, 1000);
-        check(!p.ready(1, 0, "stale", 9500), "a line that left long ago is dropped");
+        check(!p.ready(1, 0, "stale", 16500), "a line that left long ago is dropped");
     }
     {
         CaptionPresenter<std::string> p;
@@ -95,15 +96,40 @@ void veyraCases() {
         check(p.tick(1000) == Act::None && p.tick(1600) == Act::Hide, "a short line stays long enough to read");
     }
     {
+        // a dialogue faster than its translation: every line has its turn, in order, each a little shorter
         CaptionPresenter<std::string> p;
-        p.ready(2, 1000, "two", 1200);
-        check(!p.ready(1, 0, "one", 1300), "an older line's reply never replaces a newer waiting one");
-        p.tick(1300);
-        check(!p.ready(1, 0, "one", 1400) && *p.shown() == "two", "nor a newer shown one");
-        check(p.ready(3, 1500, "three", 1600) && p.ready(4, 1700, "four", 1800) && p.waiting(),
-              "only the newest waiting line is kept");
-        p.ended(2, 1500);
-        check(p.tick(4000) == Act::Show && *p.shown() == "four", "a backlog is skipped to the newest line");
+        for (uint64_t k = 1; k <= 5; ++k) p.expect(k, int64_t(k) * 300);
+        for (uint64_t k = 1; k <= 5; ++k) p.ended(k, int64_t(k) * 300 + 300);
+        check(p.ready(2, 600, "two", 1600) && p.tick(1700) == Act::None && !p.shown(), "a later line waits for the one before it");
+        p.ready(1, 300, "one", 1800);
+        check(p.tick(1800) == Act::Show && *p.shown() == "one", "then they come in order");
+        p.ready(3, 900, "three", 1900); p.ready(4, 1200, "four", 2000); p.ready(5, 1500, "five", 2100);
+        std::string seen = "one";
+        int64_t last = 1800, shortest = 1 << 30;
+        for (int64_t t = 1900; t < 12000; t += 100) if (p.tick(t) == Act::Show) { shortest = std::min(shortest, t - last); last = t; seen += " " + *p.shown(); }
+        check(seen == "one two three four five", "and none is left out");
+        check(shortest >= 600 && last < 6500 && !p.shown(), "each long enough to be seen, the delay does not grow, and the last one goes");
+    }
+    {
+        CaptionPresenter<std::string> p;
+        p.expect(1, 0); p.expect(2, 500);
+        p.ready(2, 500, "two", 700);
+        check(p.tick(800) == Act::None, "waiting for the first");
+        p.forget(1);
+        check(p.tick(900) == Act::Show && *p.shown() == "two", "a line whose translation failed does not hold up the next");
+        p.expect(3, 1000);
+        p.ready(4, 1500, "four", 1600);
+        p.ended(2, 1000);
+        check(p.tick(9000) == Act::Hide && p.tick(11100) == Act::Show && *p.shown() == "four", "nor one that never comes");
+    }
+    {
+        CaptionPresenter<std::string> p;
+        p.ready(1, 0, "Your", 100); p.tick(100);
+        p.ended(1, 300); p.supersede(1);
+        p.ready(2, 300, "Your patronage", 400);
+        check(p.tick(400) == Act::Show && *p.shown() == "Your patronage", "a line that was typed out: the whole of it takes the place of its beginning at once");
+        p.expect(3, 500); p.supersede(3);
+        check(!p.ready(3, 500, "And", 600), "a beginning still being translated is not shown afterwards");
     }
     {
         CaptionPresenter<std::string> p;

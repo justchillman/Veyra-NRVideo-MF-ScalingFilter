@@ -4,6 +4,7 @@
 #include "../GameSubController.h"
 #include "../GameSubPaths.h"
 #include "../GameSubSubtitlePolicy.h"
+#include <QThread>
 #include <QColor>
 #include <QCoreApplication>
 #include <QDir>
@@ -59,12 +60,17 @@ void QmlPlayerBridge::requestSubtitleScan(const std::wstring& path, const std::w
 }
 namespace {
 // The blocks a screen text reader found, as the live translation takes them.
+template <class T> QStringList passedLines(const T& b) {
+    QStringList out;
+    for (const auto& t : b.passed) out << QString::fromStdWString(t);
+    return out;
+}
 std::vector<LiveTranslation::ScreenBlockInput> translationBlocks(const engine::ScreenTextStatus& onScreen) {
     std::vector<LiveTranslation::ScreenBlockInput> blocks;
     blocks.reserve(onScreen.blocks.size());
     for (const auto& b : onScreen.blocks)
         blocks.push_back({b.id, QString::fromStdWString(b.text), QRectF(b.u0, b.v0, double(b.u1) - b.u0, double(b.v1) - b.v0),
-                          b.lines, double(b.lineH), b.missedReads, b.unseenMs, b.movingLostMs, b.recentlyMoving, b.pictureChanged, b.followLostMs, b.panning, b.hasColor, b.rgb});
+                          b.lines, double(b.lineH), b.missedReads, b.unseenMs, b.movingLostMs, b.recentlyMoving, b.pictureChanged, b.followLostMs, b.panning, b.hasColor, b.rgb, b.replaced, passedLines(b), b.passedCount});
     return blocks;
 }
 } // namespace
@@ -201,6 +207,9 @@ void QmlPlayerBridge::tickSubtitles() {
             // (a caption gains nothing from more than 2560: measured on 4K pictures, the same text at three times the cost)
             screenOptions.maxOcrWidth = detail == 0 ? 1920u : detail == 1 || !screenOptions.blocks ? 2560u : 3840u;
         }
+        // The looks of one read run together, so a dialogue that changes fast is read often enough to miss no line (the whole picture only on a
+        // processor that has the threads to spare).
+        screenOptions.burst = screenOptions.w * screenOptions.h < 0.45f || QThread::idealThreadCount() >= 12;
         screenOptions.maxBlocks = liveTranslation_->overlayMaxBlocks() == 0 ? 256u : uint32_t(liveTranslation_->overlayMaxBlocks());
     }
     if (screenText != i.screenTextOn || (screenText && !(screenOptions == i.screenTextOptions))) {
@@ -212,7 +221,7 @@ void QmlPlayerBridge::tickSubtitles() {
         const auto onScreen = i.engine.screenTextSnapshot();
         liveTranslation_->acceptScreenText(QString::fromStdWString(onScreen.text), onScreen.ready,
                                            onScreen.error.empty() ? QString() : uiText(onScreen.error),
-                                           QString::fromStdWString(onScreen.reading), int(onScreen.words));
+                                           QString::fromStdWString(onScreen.reading), int(onScreen.words), passedLines(onScreen), onScreen.passedCount);
         if (liveTranslation_->overlayActive()) {
             liveTranslation_->acceptScreenBlocks(translationBlocks(onScreen));
         }
