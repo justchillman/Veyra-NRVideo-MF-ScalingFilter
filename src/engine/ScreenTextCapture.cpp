@@ -553,16 +553,21 @@ void ScreenTextCapture::State::run(){
             blocks=screentext::groupBlocks(words,screentext::FrameMap{double(left),double(top),double(factor),double(frameWidth),double(frameHeight)},english,o.maxBlocks,o.loneLetters);
         // the colour of each block's letters, from the picture the OCR read
         for(auto& b:blocks){
+            bool lighter=false;
             const double sx=double(frameWidth)/std::max(1u,factor),sy=double(frameHeight)/std::max(1u,factor);
             const double ox=double(left)/std::max(1u,factor),oy=double(top)/std::max(1u,factor);
-            b.hasColor=screentext::estimateTextColor(crop,int(std::floor(b.u0*sx-ox)),int(std::floor(b.v0*sy-oy)),int(std::ceil(b.u1*sx-ox)),int(std::ceil(b.v1*sy-oy)),b.rgb);
+            b.hasColor=screentext::estimateTextColor(crop,int(std::floor(b.u0*sx-ox)),int(std::floor(b.v0*sy-oy)),int(std::ceil(b.u1*sx-ox)),int(std::ceil(b.v1*sy-oy)),b.rgb,&lighter);
+            // The translation is drawn in white or black by this colour's brightness: what counts is the text against its background (grey
+            // letters on black, a menu's entry that is not selected, are light text).
+            if(b.hasColor&&lighter&&screentext::colorBrightness(b.rgb)<128)b.rgb=0xC0C0C0;
+            else if(b.hasColor&&!lighter&&screentext::colorBrightness(b.rgb)>=128)b.rgb=0x404040;
         }
-        if(o.centeredOnly&&!words.empty()&&frameWidth){
-            auto kept=screentext::centeredWords(words,double(left)/factor,double(frameWidth)/factor);
-            if(kept.size()!=words.size())words=std::move(kept);
-        }
-        auto text=screentext::clean(words,english);
-        if(english&&!screentext::looksLikeWords(text))text.clear();
+        // the caption's text: made of the same blocks as the overlay on the source (whole sentences, one column after the other)
+        std::wstring text;
+        if(!o.blocks&&frameWidth&&frameHeight)
+            text=screentext::captionText(words,screentext::FrameMap{double(left),double(top),double(factor),double(frameWidth),double(frameHeight)},english,o.centeredOnly);
+        else if(o.blocks)
+            for(const auto& b:blocks){if(!text.empty())text+=L' ';text+=b.text;if(text.size()>300)break;} // (the settings' preview only)
         if(trackerEpoch!=generation){tracker.reset();blockTracker.reset();blockLooks.clear();trackerEpoch=generation;}
         const int64_t readAt=nowMs();
         const bool changed=tracker.feed(text,reading.sure,readAt);

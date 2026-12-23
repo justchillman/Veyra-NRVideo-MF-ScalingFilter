@@ -216,6 +216,10 @@ QRectF boundedRegion(QRectF r) {
 LiveTranslation::LiveTranslation(const QString& directory, QObject* parent)
     : QObject(parent), assets_(directory), asr_(directory),
       settings_(QDir(directory).filePath(QStringLiteral("live-translation.ini")), QSettings::IniFormat) {
+    overlay_.sameText = [](const QString& before, const QString& now) {
+        const auto a = before.toStdWString(), b = now.toStdWString();
+        return engine::screentext::similarAtLeast(a, b, 0.75) || engine::screentext::partialOf(a, b) || engine::screentext::partialOf(b, a);
+    };
     provider_ = std::clamp(settings_.value(QStringLiteral("provider"), int(Local)).toInt(), int(Local), int(MyMemory));
     sourceLanguage_ = settings_.value(QStringLiteral("source")).toString();
     targetLanguage_ = settings_.value(QStringLiteral("target"), QLocale().bcp47Name()).toString();
@@ -1569,7 +1573,7 @@ void LiveTranslation::requestTranslation(Work work) {
     } else if (provider_ == Local) {
         url = completionEndpoint(QStringLiteral("http://127.0.0.1:%1/v1").arg(serverPort_));
         token = serverKey_;
-        payload = chatRequest(text, work.context, QString::fromLatin1(localAlias), source, targetLanguage_, true, work.overlay ? 640 : 160, work.plain); // (a whole paragraph over its source; a caption is short)
+        payload = chatRequest(text, work.context, QString::fromLatin1(localAlias), source, targetLanguage_, true, work.overlay || work.screenStart >= 0 ? 640 : 160, work.plain); // (text on screen comes in whole paragraphs; a spoken phrase is short)
     } else {
         url = completionEndpoint(apiBase_);
         token = apiKey_;
@@ -1659,7 +1663,7 @@ void LiveTranslation::receiveTranslation(QNetworkReply* reply, const Work& work)
         if (!choices.isEmpty()) translation = choices.first().toObject().value(QStringLiteral("message"))
             .toObject().value(QStringLiteral("content")).toString();
     }
-    translation = translation.simplified().left(work.overlay ? 2000 : 500);
+    translation = translation.simplified().left(screen ? 2000 : 500);
     const bool echoed = !screen && provider_ == Local && work.sentence.text.count(u' ') >= 2 &&
         languageCode(work.sentence.language) &&
         QLocale(work.sentence.language).language() != QLocale(targetLanguage_).language() &&

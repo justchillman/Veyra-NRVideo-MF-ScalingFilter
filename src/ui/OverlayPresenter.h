@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -72,6 +73,10 @@ public:
         bool operator==(const Item&) const = default;
     };
 
+    // Set by the owner: true when `now` is the text `before` read a little differently (a word more, a letter off), not another text. The
+    // translation then stays on screen until the one of the new reading is there, instead of leaving a gap.
+    std::function<bool(const Text& before, const Text& now)> sameText;
+
     // The blocks the screen text reader follows now. True when what is visible changed.
     bool sync(const std::vector<Source>& sources, int64_t holdMs, size_t maxBlocks = defaultMaxBlocks, int64_t movingHoldMs = 0) {
         const auto before = visible();
@@ -87,8 +92,11 @@ public:
             Entry e = at != entries_.end() ? std::move(*at) : Entry{};
             e.id = s.id;
             if (!(e.source == s.text)) {
+                // (compared with the text the translation was made of: small steps must not add up to another text)
+                const bool keep = hasTranslation(e) && sameText && sameText(e.translated, s.text);
                 e.source = s.text;
-                e.translation = Text{};
+                if (!keep) e.translation = Text{};
+                e.stale = keep && !(e.translated == s.text);
                 e.failures = 0;
             }
             e.box = s.box;
@@ -126,6 +134,8 @@ public:
         const auto at = std::ranges::find(entries_, id, &Entry::id);
         if (at == entries_.end() || at->gone || !(at->source == source)) return false;
         at->translation = std::move(translation);
+        at->translated = at->source;
+        at->stale = false;
         at->failures = 0;
         return true;
     }
@@ -142,7 +152,7 @@ public:
     std::vector<Item> pending() const {
         std::vector<const Entry*> todo;
         for (const auto& e : entries_)
-            if (e.eligible && !e.gone && e.failures < maxFailures && !hasTranslation(e)) todo.push_back(&e);
+            if (e.eligible && !e.gone && e.failures < maxFailures && (!hasTranslation(e) || e.stale)) todo.push_back(&e);
         std::stable_sort(todo.begin(), todo.end(), [](const Entry* a, const Entry* b) { return priority(a->box) > priority(b->box); });
         std::vector<Item> out;
         for (const auto* e : todo) out.push_back({e->id, e->source, Text{}, e->box, e->lines, e->lineH, e->hasColor, e->rgb});
@@ -166,7 +176,7 @@ public:
     // Where the blocks are that wait for their translation (the ones pending() lists).
     std::vector<Box> pendingBoxes() const {
         std::vector<Box> out;
-        for (const auto& item : pending()) out.push_back(item.box);
+        for (const auto& e : entries_) if (e.eligible && !e.gone && e.failures < maxFailures && !hasTranslation(e)) out.push_back(e.box); // (nothing to wait for where one is shown)
         return out;
     }
     // Where the blocks that are still on screen are (translated or not).
@@ -196,6 +206,8 @@ private:
     struct Entry {
         uint64_t id = 0;
         Text source, translation;
+        Text translated;    // the text `translation` was made of
+        bool stale = false; // the text was read a little differently since: a new translation is asked for, this one stays meanwhile
         Box box;
         uint32_t lines = 1;
         float lineH = 0;

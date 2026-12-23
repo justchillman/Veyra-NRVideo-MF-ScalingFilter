@@ -195,10 +195,11 @@ void QmlPlayerBridge::tickSubtitles() {
         screenOptions.intervalMs = uint32_t(liveTranslation_->screenTextIntervalMs());
         screenOptions.blocks = liveTranslation_->overlayActive();
         screenOptions.follow = screenOptions.blocks && i.prefBool("liveOverlayFollow", true);
-        // OCR detail (Overlay on source only): 0 fast (1920 px wide), 1 balanced (2560, default), 2 high (3840: a 4K picture is read as it is)
-        if (screenOptions.blocks) {
+        // OCR detail (every kind of live translation of the screen): 0 fast (1920 px wide), 1 balanced (2560, default), 2 high (3840: a 4K picture is read as it is)
+        {
             const int detail = std::clamp(i.prefInt("liveOverlayOcrDetail", 1), 0, 2);
-            screenOptions.maxOcrWidth = detail == 0 ? 1920u : detail == 1 ? 2560u : 3840u;
+            // (a caption gains nothing from more than 2560: measured on 4K pictures, the same text at three times the cost)
+            screenOptions.maxOcrWidth = detail == 0 ? 1920u : detail == 1 || !screenOptions.blocks ? 2560u : 3840u;
         }
         screenOptions.maxBlocks = liveTranslation_->overlayMaxBlocks() == 0 ? 256u : uint32_t(liveTranslation_->overlayMaxBlocks());
     }
@@ -227,7 +228,6 @@ void QmlPlayerBridge::tickSubtitles() {
         captureOptions.intervalMs = 100;                  // read after read (one at a time): the picture is translated once two of them agree
         captureOptions.settleMs = 0;
         captureOptions.burst = true;
-        captureOptions.loneLetters = 4;                   // short menu entries too ("FEAR", "Close"): the whole picture was asked for
         captureOptions.blocks = true;
         captureOptions.follow = true;                     // the box keeps up with moving text (like the live one)
         captureOptions.maxOcrWidth = 3840u;               // read as it is, even on a 4K picture: this is one read, not a stream

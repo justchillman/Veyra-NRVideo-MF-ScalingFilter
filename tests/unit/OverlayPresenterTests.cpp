@@ -292,6 +292,18 @@ void choosing() {
 } // namespace
 
 int main() {
+    {
+        // a text read a little differently keeps its translation until the new one is there; another text does not
+        Presenter q;
+        q.sameText = [](const std::string& a, const std::string& b) { return a.substr(0, 4) == b.substr(0, 4); };
+        q.sync({src(1, "Good day")}, 800);
+        q.ready(1, "Good day", "G1");
+        q.sync({src(1, "Good days")}, 800);
+        check(q.visible().size() == 1 && q.visible()[0].translation == "G1" && q.next() && q.next()->source == "Good days" && q.pendingBoxes().empty(), "steady: the translation stays while a new one is asked for");
+        check(q.ready(1, "Good days", "G2") && q.visible()[0].translation == "G2" && !q.next(), "steady: then the new one takes its place");
+        q.sync({src(1, "Bye")}, 800);
+        check(q.visible().empty() && q.next().has_value(), "steady: another text takes the old translation down at once");
+    }
     setvbuf(stdout, nullptr, _IONBF, 0);
     showAndHide();
     aliveBlocks();

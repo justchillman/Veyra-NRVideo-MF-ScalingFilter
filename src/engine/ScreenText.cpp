@@ -671,6 +671,65 @@ void finishLines(const Crop& crop,std::vector<Word>& words,const Engine& engine,
     words.insert(words.end(),added.begin(),added.end());
 }
 
+// A long word now and then comes out in pieces that are no words ("recon) Ille nded" for "recommended"), as a line of its own beside the
+// rest of the sentence. The pieces are read once more by themselves; whole words take their place.
+void mendTornWords(const Crop& crop,std::vector<Word>& words,const Engine& engine,uint32_t maxDim,bool english){
+    int left=4;
+    auto isBroken=[&](const Word& w){
+        if(core(w.text).size()<2)return false;
+        if(w.text.find_first_of(L"{}|\\")!=std::wstring::npos)return true;
+        // a bracket without its partner on the line ("(see the map)" is fine)
+        for(const auto& [open,close]:{std::pair{L'(',L')'},std::pair{L'[',L']'}}){
+            if(w.text.find(open)==std::wstring::npos&&w.text.find(close)==std::wstring::npos)continue;
+            int balance=0;
+            for(const auto& o:words)if(o.line==w.line)for(wchar_t c:o.text)balance+=c==open?1:c==close?-1:0;
+            if(balance)return true;
+        }
+        return false;
+    };
+    for(size_t i=0;i<words.size()&&left;++i){
+        if(!isBroken(words[i])||words[i].rect.h<10)continue;
+        const uint32_t line=words[i].line;
+        uint32_t x0=words[i].rect.x,x1=x0+words[i].rect.w,y0=words[i].rect.y,y1=y0+words[i].rect.h;
+        std::vector<size_t> pieces{i};
+        for(bool grown=true;grown;){ // the pieces beside it: nearer than a space between words
+            grown=false;
+            for(size_t k=0;k<words.size();++k){
+                const auto& r=words[k].rect;
+                if(words[k].line!=line||std::find(pieces.begin(),pieces.end(),k)!=pieces.end())continue;
+                const double beside=0.6*(y1-y0);
+                if(double(r.x)>x1+beside||double(r.x)+r.w+beside<x0)continue;
+                pieces.push_back(k);grown=true;
+                x0=std::min(x0,r.x);x1=std::max(x1,r.x+r.w);y0=std::min(y0,r.y);y1=std::max(y1,r.y+r.h);
+            }
+        }
+        const uint32_t h=y1-y0;
+        if(x1-x0<2*h)continue;
+        --left;
+        const uint32_t cx0=x0>h?x0-h:0,cx1=std::min(crop.w,x1+h),cy0=y0>h/2?y0-h/2:0,cy1=std::min(crop.h,y1+h/2);
+        Crop area;area.w=cx1-cx0;area.h=cy1-cy0;area.rgba.resize(size_t(area.w)*area.h*4);
+        for(uint32_t y=0;y<area.h;++y)
+            std::copy_n(crop.rgba.begin()+std::ptrdiff_t((size_t(cy0+y)*crop.w+cx0)*4),size_t(area.w)*4,area.rgba.begin()+std::ptrdiff_t(size_t(y)*area.w*4));
+        std::vector<Word> better;
+        uint32_t covered=0;bool fine=true;
+        for(auto& w:recognizeWith(area,Prep::Brightest,engine,maxDim,english)){
+            w.rect.x+=cx0;w.rect.y+=cy0;w.line=line;
+            const uint32_t from=std::max(w.rect.x,x0),to=std::min(w.rect.x+w.rect.w,x1);
+            if(to<=from||(to-from)*2<w.rect.w)continue; // a neighbour at the edge
+            const auto [g,b]=quality({w},english);
+            if(b||g<2)fine=false;
+            covered+=to-from;
+            better.push_back(std::move(w));
+        }
+        if(!fine||better.empty()||covered*10<(x1-x0)*7||better.size()>=pieces.size()+1)continue;
+        std::sort(pieces.begin(),pieces.end());
+        for(size_t k=pieces.size();k-->0;)words.erase(words.begin()+std::ptrdiff_t(pieces[k]));
+        words.insert(words.end(),better.begin(),better.end());
+        std::stable_sort(words.begin(),words.end(),[](const Word& a,const Word& b){return a.line!=b.line?a.line<b.line:a.rect.x<b.rect.x;});
+        i=size_t(-1); // (from the start: the places have changed; `left` ends it)
+    }
+}
+
 // The dash or dot at the start of a list's entry: too small for the OCR, which hardly ever reports it. Found in the picture, left of a
 // line's first word: one small mark by itself at the middle of the letters' height.
 void addListMarks(const Crop& crop,std::vector<Word>& words){
@@ -731,6 +790,7 @@ Reading recognize(const Crop& crop,const Engine& engine,uint32_t maxDim,bool eng
         if(wordsOutOfOrder(readings[0])&&!wordsOutOfOrder(readings.back())&&!readings.back().empty())std::swap(readings[0],readings.back());
         merged=mergeReadings(readings,english);
     }
+    mendTornWords(crop,merged.words,engine,maxDim,english);
     finishLines(crop,merged.words,engine,maxDim,english);
     fixBarlessT(crop,merged.words);
     addListMarks(crop,merged.words);
@@ -1038,7 +1098,7 @@ std::vector<Block> groupBlocks(const std::vector<Word>& read,const FrameMap& map
         if(l.words.size()>1&&trimSpace(words[l.words.back()].text)==L"1"){
             const auto& one=words[l.words.back()];
             const auto& before=words[l.words[l.words.size()-2]];
-            if(endsSentence(before.text)||double(one.rect.h)>1.1*before.rect.h){l.words.pop_back();measure(l);}
+            if(endsSentence(before.text)||double(one.rect.h)>1.1*before.rect.h||one.rect.y+0.2*before.rect.h<double(before.rect.y)){l.words.pop_back();measure(l);}
         }
         // marks stay only between two words; one at the start is a list mark (its box is the line's: the translation covers it too)
         while(!l.words.empty()&&mark[l.words.back()]){l.words.pop_back();if(!l.words.empty())measure(l);}
@@ -1057,8 +1117,12 @@ std::vector<Block> groupBlocks(const std::vector<Word>& read,const FrameMap& map
         // half a line at the edge of a scrolled list, scenery ("qqTNl(2"): not one word in it, so it must not join the line above
         if(!english||std::count_if(l.text.begin(),l.text.end(),isLetter)<3)return false;
         const bool odd=std::any_of(l.text.begin(),l.text.end(),[](wchar_t c){return contains(L"\\()|{}=~_",c);});
-        const bool words1=std::any_of(l.words.begin(),l.words.end(),[&](size_t i){const auto [g,b]=quality({words[i]},true);return g>=3&&b==0;});
-        return (odd&&!words1)||!looksLikeWords(l.text);
+        const bool words1=std::any_of(l.words.begin(),l.words.end(),[&](size_t i){
+            const auto parts=splitWhitespace(words[i].text);
+            return std::any_of(parts.begin(),parts.end(),[](const std::wstring& t){const auto [g,b]=quality({Word{t,{},0}},true);return g>=3&&b==0;});
+        });
+        const bool broken=std::any_of(l.words.begin(),l.words.end(),[&](size_t i){return quality({words[i]},true).second>0;});
+        return ((odd||(broken&&l.tokens>=2))&&!words1)||!looksLikeWords(l.text);
     });
     if(lines.empty())return {};
     std::stable_sort(lines.begin(),lines.end(),[](const LineBox& a,const LineBox& b){return a.y0<b.y0;});
@@ -1171,6 +1235,36 @@ std::vector<Block> groupBlocks(const std::vector<Word>& read,const FrameMap& map
     return out;
 }
 
+std::wstring captionText(const std::vector<Word>& words,const FrameMap& map,bool english,bool centredOnly){
+    constexpr size_t kMost=480; // what one caption's request takes
+    auto tokensOf=[](const std::wstring& t){return splitWhitespace(t).size();};
+    auto blocks=groupBlocks(words,map,english,256,4);
+    if(centredOnly){
+        auto centred=groupBlocks(centeredWords(words,map.cropX/map.scale,map.frameW/map.scale),map,english,256,4);
+        // a dialogue box whose lines start at the left is not centred; its text still goes across the middle of the picture
+        if(centred.empty())for(const auto& b:blocks)if(tokensOf(b.text)>=6&&b.u0<0.5f&&b.u1>0.5f)centred.push_back(b);
+        blocks=std::move(centred);
+    }
+    // With sentences on screen those are the caption; a button's label or a name beside them is not part of it.
+    auto sentence=[&](const Block& b){const size_t n=tokensOf(b.text);
+        const bool capitals=std::none_of(b.text.begin(),b.text.end(),isLower); // ("REMAIN CALM!": a menu's entry when there are real sentences)
+        return !english||n>=5||(n>=2&&!capitals&&endsSentence(b.text));};
+    if(std::any_of(blocks.begin(),blocks.end(),sentence))std::erase_if(blocks,[&](const Block& b){return !sentence(b);});
+    // the most important ones that fit (they come in that order), then in the order they are read
+    std::vector<Block> taken;size_t length=0;
+    for(auto& b:blocks){
+        if(!taken.empty()&&length+1+b.text.size()>kMost)continue;
+        length+=1+b.text.size();
+        taken.push_back(std::move(b));
+    }
+    std::stable_sort(taken.begin(),taken.end(),[](const Block& a,const Block& b){
+        return a.v0!=b.v0?a.v0<b.v0:a.u0<b.u0;
+    });
+    std::wstring out;
+    for(const auto& b:taken){if(!out.empty())out+=L' ';out+=b.text;}
+    return out;
+}
+
 int colorBrightness(uint32_t rgb){
     return int((((rgb>>16)&0xFFu)*2126u+((rgb>>8)&0xFFu)*7152u+(rgb&0xFFu)*722u)/10000u);
 }
@@ -1180,7 +1274,7 @@ int colorDistance(uint32_t a,uint32_t b){
     return d;
 }
 
-bool estimateTextColor(const Crop& crop,int x0,int y0,int x1,int y1,uint32_t& rgb){
+bool estimateTextColor(const Crop& crop,int x0,int y0,int x1,int y1,uint32_t& rgb,bool* lighter){
     x0=std::max(x0,0);y0=std::max(y0,0);x1=std::min(x1,int(crop.w));y1=std::min(y1,int(crop.h));
     if(x1-x0<6||y1-y0<4||crop.rgba.size()<size_t(crop.w)*crop.h*4)return false;
     // at most ~6000 pixels, in a regular grid
@@ -1212,6 +1306,7 @@ bool estimateTextColor(const Crop& crop,int x0,int y0,int x1,int y1,uint32_t& rg
     const double lowMean=lowSum/lowN,highMean=highSum/highN;
     if(highMean-lowMean<50)return false;            // no contrast: nothing to tell the letters from
     const bool lettersBright=highN<=lowN;           // the smaller group is the letters
+    if(lighter)*lighter=lettersBright;
     // the purest pixels of the letters' group: beyond the middle of the group, away from the threshold
     const double mid=lettersBright?highMean:lowMean;
     unsigned r=0,g=0,b=0,n=0;

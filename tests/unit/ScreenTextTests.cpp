@@ -558,6 +558,27 @@ void paragraphs() {
         const auto found = recognize(c, dashless, 2600).words;
         check(found.size() == 4 && found[0].text == L"-" && found[0].rect.x == 40, "the dash of a list entry the OCR left out is found in the picture");
     }
+    // a caption (Bottom, Bottom wide, Custom, Whole picture without the overlay) is made of the same blocks
+    check(captionText(page, full, true, false) == L"To those who were sent here after me. If you have been tasked with finding a Target that is located in A-0, or any sector in the vicinity of the "
+          L"Unity Hospital - you will fall. I am cutting off the path. The chances of traversing it are close to zero.", "caption: whole sentences in reading order, without the list marks");
+    const auto columns = all({l(L"FLYERS OF", 400, 300, 0), l(L"Do not leave your homes at night", 1600, 310, 1), l(L"FEAR", 400, 340, 2), l(L"without a pressing need!", 1600, 390, 3), l(L"Turn Page", 2900, 1900, 4)});
+    check(captionText(columns, full, true, false) == L"Do not leave your homes at night without a pressing need!", "caption: columns are not mixed, labels beside a sentence are left out");
+    check(captionText(l(L"Turn Page", 1850, 1900, 0), full, true, true) == L"Turn Page", "caption: a label alone is the caption");
+    check(captionText(all({l(L"Have you seen my husband? He went to the mill yesterday and has not", 540, 1700, 0), l(L"come back since.", 540, 1780, 1)}), full, true, true) ==
+          L"Have you seen my husband? He went to the mill yesterday and has not come back since.", "caption, subtitles only: a dialogue box set from the left across the middle is read");
+    check(captionText(l(L"Go to the old mill and wait there", 100, 1700, 0), full, true, true).empty(), "caption, subtitles only: a panel at the side is not");
+    check(captionText(all({l(L"CITY OF MISSING SOULS", 1485, 1700, 0), {Word{L"MT", {1485, 1780, 50, 25}, 1}, Word{L"qqT", {1545, 1780, 70, 25}, 1}}}), full, true, false) == L"CITY OF MISSING SOULS",
+          "caption: half a line at the edge of a list does not get in");
+    {
+        // a long word the OCR tears apart in the whole picture and reads whole by itself
+        const auto wide = [] { Crop c; c.w = 600; c.h = 300; c.rgba.assign(size_t(c.w) * c.h * 4, 10); return c; }();
+        Engine tears = [](const uint8_t*, uint32_t w, uint32_t h) {
+            if (h < 200) return std::vector<RawWord>{{0, L"recommended", double(w) * 0.1, double(h) * 0.25, double(w) * 0.8, double(h) * 0.5}};
+            const double k = w / 600.0;
+            return std::vector<RawWord>{{0, L"recon)", 100 * k, 100 * k, 110 * k, 34 * k}, {0, L"n)", 215 * k, 100 * k, 40 * k, 34 * k}, {0, L"ended", 260 * k, 100 * k, 90 * k, 34 * k}};
+        };
+        check(texts(recognize(wide, tears, 2600).words) == L"recommended", "a torn word is read again by itself");
+    }
     const auto noise = groupBlocks(all({l(L"A faint noise comes from the hall.", 400, 300, 0)}), full);
     check(noise.size() == 1 && noise[0].text == L"A faint noise comes from the hall.", "the word A at the start of a sentence is kept");
     std::vector<Word> book;

@@ -137,7 +137,7 @@ struct Block {
 // The colour of the letters inside a box of the crop (crop pixels, x1/y1 exclusive): the pixels of the box are split into two groups by brightness
 // (Otsu); the letters are the smaller group (a box is mostly background) and the colour is the mean of its purest pixels (not the blended
 // edges). False when the two groups are not clearly apart (no contrast, a photo) or the box is too small.
-bool estimateTextColor(const Crop& crop,int x0,int y0,int x1,int y1,uint32_t& rgb);
+bool estimateTextColor(const Crop& crop,int x0,int y0,int x1,int y1,uint32_t& rgb,bool* lighter=nullptr); // lighter: than their background
 // Relative brightness 0..255 of 0xRRGGBB (Rec. 709 weights on the encoded values).
 int colorBrightness(uint32_t rgb);
 int colorDistance(uint32_t a,uint32_t b); // largest difference of one channel
@@ -148,6 +148,10 @@ int colorDistance(uint32_t a,uint32_t b); // largest difference of one channel
 // At most maxBlocks are returned, the ones most worth translating (big, near the centre) first.
 std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& map,bool english=true,size_t maxBlocks=12,
                                size_t loneLetters=6); // a word by itself with fewer letters is a HUD label, not translated
+// The text of a caption (a live translation that is not drawn over its source): the same blocks, put together in reading order. Sentences
+// when there are any (no button labels, no names beside them), as many of the most important ones as one request takes.
+// centredOnly: subtitles: the centred block of words, or a dialogue box that goes across the middle.
+std::wstring captionText(const std::vector<Word>& words,const FrameMap& map,bool english,bool centredOnly);
 // Larger and nearer the middle of the picture first.
 double blockPriority(const Block& block);
 float blockIou(const Block& a,const Block& b);
