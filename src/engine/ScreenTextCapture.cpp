@@ -550,7 +550,7 @@ void ScreenTextCapture::State::run(){
         auto words=screentext::dropTallWords(std::move(reading.words));
         std::vector<screentext::Block> blocks;
         if(o.blocks&&frameWidth&&frameHeight)
-            blocks=screentext::groupBlocks(words,screentext::FrameMap{double(left),double(top),double(factor),double(frameWidth),double(frameHeight)},english,o.maxBlocks);
+            blocks=screentext::groupBlocks(words,screentext::FrameMap{double(left),double(top),double(factor),double(frameWidth),double(frameHeight)},english,o.maxBlocks,o.loneLetters);
         // the colour of each block's letters, from the picture the OCR read
         for(auto& b:blocks){
             const double sx=double(frameWidth)/std::max(1u,factor),sy=double(frameHeight)/std::max(1u,factor);

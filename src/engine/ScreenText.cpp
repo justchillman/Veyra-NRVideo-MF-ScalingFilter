@@ -425,13 +425,15 @@ Merged mergeReadings(const std::vector<std::vector<Word>>& readings,bool english
             for(size_t i=0;i<base.size();++i)if(samePlace(o,base[i]))parts.push_back(i);
             if(parts.size()<2)continue;
             std::sort(parts.begin(),parts.end(),[&](size_t a,size_t b){return base[a].rect.x<base[b].rect.x;});
-            std::wstring joinedParts;bool scrap=false;
+            std::wstring joinedParts;bool scrap=false,broken=false;
             for(size_t i:parts){
                 const auto c=core(base[i].text);
                 joinedParts+=c;
+                if(quality({base[i]},english).second>0)broken=true; // ("recon) n) ended")
                 if(c.size()==1&&c!=L"I"&&c!=L"a"&&c!=L"A")scrap=true; // (two real words another reading glued stay two)
             }
-            if(!scrap||lowered(joinedParts)!=lowered(core(o.text)))continue;
+            const auto whole=core(o.text);
+            if(!(scrap&&lowered(joinedParts)==lowered(whole))&&!(broken&&similarAtLeast(joinedParts,whole,0.6)))continue;
             base[parts[0]]={o.text,o.rect,base[parts[0]].line};
             std::sort(parts.begin()+1,parts.end());
             for(size_t k=parts.size();k-->1;)base.erase(base.begin()+std::ptrdiff_t(parts[k]));
@@ -462,7 +464,10 @@ Merged mergeReadings(const std::vector<std::vector<Word>>& readings,bool english
         if(!agreed){
             for(size_t a=0;a<said.size()&&!agreed;++a)for(size_t b=a+1;b<said.size();++b){
                 const auto ca=core(said[a].text);
-                if(!ca.empty()&&ca==core(said[b].text)){pick.text=said[a].text;agreed=true;break;} // the two others say the same
+                if(ca.empty()||ca!=core(said[b].text))continue;
+                // the two others say the same: taken, unless it is no word and this one is, or only its capitals differ in a line of small letters
+                if((good(w)&&!good(said[a]))||(allCaps(ca)&&lowered(ca)==lowered(own)&&smallLetters[w.line]>0))continue;
+                pick.text=said[a].text;agreed=true;break;
             }
             // nobody agrees: a word that looks like one is better than one that does not
             if(!agreed&&!good(w))for(const auto& o:said)if(good(o)&&core(o.text).size()+1>=own.size()){pick.text=o.text;break;}
@@ -585,6 +590,110 @@ void fixBarlessT(const Crop& crop,std::vector<Word>& words){
     }
 }
 
+namespace {
+bool listMark(const std::wstring& t);
+// The background and the ink of the text in a box; false when they are not clearly apart.
+struct Ink {
+    const Crop& crop;
+    int back=0,ink=0;
+    int light(uint32_t x,uint32_t y)const{const uint8_t* p=&crop.rgba[(size_t(y)*crop.w+x)*4];return int((p[0]*2126u+p[1]*7152u+p[2]*722u)/10000u);}
+    bool at(uint32_t x,uint32_t y)const{return std::abs(light(x,y)-back)*2>std::abs(ink-back);}
+    bool measure(const Rect& r){
+        const uint32_t x1=std::min(crop.w,r.x+r.w),y1=std::min(crop.h,r.y+r.h);
+        uint32_t rgb=0;
+        if(r.x>=x1||r.y>=y1||!estimateTextColor(crop,int(r.x),int(r.y),int(x1),int(y1),rgb))return false;
+        ink=colorBrightness(rgb);
+        std::vector<int> all;
+        for(uint32_t y=r.y;y<y1;y+=2)for(uint32_t x=r.x;x<x1;x+=2)all.push_back(light(x,y));
+        std::nth_element(all.begin(),all.begin()+std::ptrdiff_t(all.size()/2),all.end());
+        back=all[all.size()/2]; // most of a word's box is background
+        return std::abs(ink-back)>=40;
+    }
+    // The box around the ink in an area (x1,y1 exclusive); false when there is none.
+    bool box(uint32_t x0,uint32_t y0,uint32_t x1,uint32_t y1,Rect& out)const{
+        uint32_t l=x1,t=y1,r=x0,b=y0;
+        for(uint32_t y=y0;y<y1;++y)for(uint32_t x=x0;x<x1;++x)if(at(x,y)){l=std::min(l,x);r=std::max(r,x+1);t=std::min(t,y);b=std::max(b,y+1);}
+        if(l>=r)return false;
+        out={l,t,r-l,b-t};
+        return true;
+    }
+};
+struct Row{std::vector<size_t> words;uint32_t h=0;};
+std::vector<Row> rowsOf(const std::vector<Word>& words){
+    std::map<uint32_t,Row> byLine;
+    for(size_t i=0;i<words.size();++i)byLine[words[i].line].words.push_back(i);
+    std::vector<Row> out;
+    for(auto& [line,row]:byLine){
+        (void)line;
+        std::sort(row.words.begin(),row.words.end(),[&](size_t a,size_t b){return words[a].rect.x<words[b].rect.x;});
+        std::vector<uint32_t> hs;
+        for(size_t i:row.words)hs.push_back(words[i].rect.h);
+        row.h=median(hs);
+        out.push_back(std::move(row));
+    }
+    return out;
+}
+// Something of the reading is in this area already.
+bool taken(const std::vector<Word>& words,double x0,double y0,double x1,double y1){
+    return std::any_of(words.begin(),words.end(),[&](const Word& w){
+        return w.rect.x<x1&&double(w.rect.x)+w.rect.w>x0&&w.rect.y<y1&&double(w.rect.y)+w.rect.h>y0;});
+}
+
+// The OCR leaves out the last short word of a faint line now and then ("RESOURCEFULNESS IS") although it reads it when it is shown that
+// line alone: a line with letters after its end that nobody read is read once more by itself.
+void finishLines(const Crop& crop,std::vector<Word>& words,const Engine& engine,uint32_t maxDim,bool english){
+    int left=6; // lines read again at most (a few milliseconds each)
+    std::vector<Word> added;
+    for(const auto& row:rowsOf(words)){
+        if(!left)break;
+        const auto& last=words[row.words.back()];
+        const uint32_t h=row.h,end=last.rect.x+last.rect.w;
+        if(h<14||core(last.text).size()<2||last.rect.h>h*3/2)continue;
+        const uint32_t x0=end+h/3,x1=std::min(crop.w,end+h*9/4),y0=last.rect.y,y1=std::min(crop.h,last.rect.y+last.rect.h);
+        if(x1<x0+h/2||taken(words,x0,y0,x1,y1))continue;
+        Ink ink{crop};Rect found;
+        if(!ink.measure(last.rect)||!ink.box(x0,y0,x1,y1,found)||found.h*10<h*6||found.x>=end+h*3/2)continue;
+        --left;
+        const uint32_t startX=words[row.words.front()].rect.x;
+        const uint32_t cx0=startX>h?startX-h:0,cx1=std::min(crop.w,end+h*8),cy0=y0>h*2/5?y0-h*2/5:0,cy1=std::min(crop.h,y1+h*2/5);
+        Crop line;line.w=cx1-cx0;line.h=cy1-cy0;line.rgba.resize(size_t(line.w)*line.h*4);
+        for(uint32_t y=0;y<line.h;++y)
+            std::copy_n(crop.rgba.begin()+std::ptrdiff_t((size_t(cy0+y)*crop.w+cx0)*4),size_t(line.w)*4,line.rgba.begin()+std::ptrdiff_t(size_t(y)*line.w*4));
+        for(auto& w:recognizeWith(line,Prep::Brightest,engine,maxDim,english)){
+            w.rect.x+=cx0;w.rect.y+=cy0;w.line=last.line;
+            const auto [g,b]=quality({w},english);
+            if(b||g<2||w.rect.x<end||w.rect.h*2<h||w.rect.h*2>h*3)continue;
+            if(taken(words,w.rect.x,w.rect.y,double(w.rect.x)+w.rect.w,double(w.rect.y)+w.rect.h))break;
+            if(double(w.rect.x)-(added.empty()||added.back().line!=w.line?double(end):double(added.back().rect.x)+added.back().rect.w)>1.8*h)break;
+            added.push_back(std::move(w));
+        }
+    }
+    words.insert(words.end(),added.begin(),added.end());
+}
+
+// The dash or dot at the start of a list's entry: too small for the OCR, which hardly ever reports it. Found in the picture, left of a
+// line's first word: one small mark by itself at the middle of the letters' height.
+void addListMarks(const Crop& crop,std::vector<Word>& words){
+    std::vector<Word> added;
+    for(const auto& row:rowsOf(words)){
+        const auto& first=words[row.words.front()];
+        const uint32_t h=row.h;
+        if(h<12||core(first.text).size()<1||listMark(first.text))continue;
+        const uint32_t reach=h*13/5,x1=first.rect.x>h/4?first.rect.x-h/4:0,x0=first.rect.x>reach?first.rect.x-reach:0;
+        const uint32_t y0=first.rect.y,y1=std::min(crop.h,first.rect.y+std::min(first.rect.h,h*5/4));
+        if(x1<x0+h||taken(words,x0,y0,x1,y1))continue;
+        Ink ink{crop};Rect m;
+        if(!ink.measure(first.rect)||!ink.box(x0,y0,x1,y1,m))continue;
+        const double middle=(m.y+m.h/2.0-y0)/h;
+        const bool dash=m.w*4>=h&&m.w<=h&&m.h*3<=h&&m.w>=m.h*3/2,dot=m.w*8>=h&&m.w*2<=h&&m.h*2<=h&&m.w<=m.h*3/2&&m.h<=m.w*3/2;
+        if(!(dash||dot)||middle<0.35||middle>0.8||m.x<=x0+1||m.x+m.w+1>=x1)continue;
+        added.push_back({dash?L"-":L"\u2022",m,first.line});
+    }
+    words.insert(words.end(),added.begin(),added.end());
+    if(!added.empty())std::stable_sort(words.begin(),words.end(),[](const Word& a,const Word& b){return a.line!=b.line?a.line<b.line:a.rect.x<b.rect.x;});
+}
+} // namespace
+
 Reading recognize(const Crop& crop,const Engine& engine,uint32_t maxDim,bool english,bool together){
     auto read=[&](Prep mode){return dropJunk(recognizeWith(crop,mode,engine,maxDim,english));};
     auto readSmaller=[&]{
@@ -622,7 +731,9 @@ Reading recognize(const Crop& crop,const Engine& engine,uint32_t maxDim,bool eng
         if(wordsOutOfOrder(readings[0])&&!wordsOutOfOrder(readings.back())&&!readings.back().empty())std::swap(readings[0],readings.back());
         merged=mergeReadings(readings,english);
     }
+    finishLines(crop,merged.words,engine,maxDim,english);
     fixBarlessT(crop,merged.words);
+    addListMarks(crop,merged.words);
     return {std::move(merged.words),merged.agreement>=0.85};
 }
 
@@ -681,6 +792,9 @@ std::wstring fixContractions(const std::wstring& text){
         {L"hasnt",L"hasn't"},{L"aint",L"ain't"},{L"thats",L"that's"},{L"whats",L"what's"},{L"hes",L"he's"},
         {L"shes",L"she's"},{L"theres",L"there's"},{L"heres",L"here's"},{L"wheres",L"where's"},{L"whos",L"who's"},
         {L"yall",L"y'all"},
+        // letters of monospaced game fonts read as others that make no word: r as p, w as u
+        {L"youp",L"your"},{L"oup",L"our"},{L"hepe",L"here"},{L"wepe",L"were"},{L"thepe",L"there"},{L"evepy",L"every"},
+        {L"uill",L"will"},{L"uith",L"with"},{L"uhat",L"what"},{L"uhen",L"when"},
     };
     std::vector<std::wstring> words;
     {
@@ -721,7 +835,8 @@ std::wstring fixContractions(const std::wstring& text){
         }
         if(fixed.empty()){out.push_back(w);continue;}
         // keep the capital ("Cmon" -> "C'mon"); "I'm" is always capital
-        if((!core.empty()&&isUpper(core[0]))||fixed.rfind(L"i'",0)==0)fixed[0]=toUpper(fixed[0]);
+        const bool shouted=core.size()>1&&std::all_of(core.begin(),core.end(),isUpper)&&i>0&&!words[i-1].empty()&&isLower(words[i-1].back());
+        if((!core.empty()&&isUpper(core[0])&&!shouted)||fixed.rfind(L"i'",0)==0)fixed[0]=toUpper(fixed[0]);
         out.push_back(pre+fixed+post);
     }
     return join(out);
@@ -830,7 +945,21 @@ double blockPriority(const Block& block){
     return area*(1.5-std::min(1.0,std::sqrt(cu*cu+cv*cv)));
 }
 
-std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& map,bool english,size_t maxBlocks){
+std::vector<Block> groupBlocks(const std::vector<Word>& read,const FrameMap& map,bool english,size_t maxBlocks,size_t loneLetters){
+    auto words=read;
+    // an exclamation mark the OCR reports by itself goes with the word before it
+    for(size_t i=0;i<words.size();){
+        const auto t=trimSpace(words[i].text);
+        Word* before=nullptr;
+        if(t==L"!"||t==L"?"||t==L".")for(auto& w:words){
+            const double gap=double(words[i].rect.x)-(double(w.rect.x)+w.rect.w);
+            if(&w!=&words[i]&&w.line==words[i].line&&gap>-2&&gap<0.8*w.rect.h&&!w.text.empty()&&isAlnum(w.text.back()))before=&w;
+        }
+        if(!before){++i;continue;}
+        before->text+=t;
+        before->rect.w=words[i].rect.x+words[i].rect.w-before->rect.x;
+        words.erase(words.begin()+std::ptrdiff_t(i));
+    }
     if(words.empty()||!(map.frameW>0)||!(map.frameH>0)||!(map.scale>0)||!maxBlocks)return {};
     std::map<uint32_t,std::vector<size_t>> byLine;
     std::vector<bool> mark(words.size(),false);
@@ -905,6 +1034,12 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
         else lines.push_back(std::move(p));
     }
     for(auto& l:lines){
+        // an icon after the text (a "!" that says new) read as a 1: taller than the letters, or after the end of the sentence
+        if(l.words.size()>1&&trimSpace(words[l.words.back()].text)==L"1"){
+            const auto& one=words[l.words.back()];
+            const auto& before=words[l.words[l.words.size()-2]];
+            if(endsSentence(before.text)||double(one.rect.h)>1.1*before.rect.h){l.words.pop_back();measure(l);}
+        }
         // marks stay only between two words; one at the start is a list mark (its box is the line's: the translation covers it too)
         while(!l.words.empty()&&mark[l.words.back()]){l.words.pop_back();if(!l.words.empty())measure(l);}
         while(l.words.size()>1&&mark[l.words.front()]){
@@ -917,7 +1052,14 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
         for(size_t i:l.words)if(!mark[i])l.tokens+=std::max<size_t>(1,splitWhitespace(words[i].text).size());
         for(size_t i:l.words){if(!l.text.empty())l.text+=L' ';l.text+=trimSpace(words[i].text);}
     }
-    std::erase_if(lines,[](const LineBox& l){return l.words.empty()||!l.tokens;});
+    std::erase_if(lines,[&](const LineBox& l){
+        if(l.words.empty()||!l.tokens)return true;
+        // half a line at the edge of a scrolled list, scenery ("qqTNl(2"): not one word in it, so it must not join the line above
+        if(!english||std::count_if(l.text.begin(),l.text.end(),isLetter)<3)return false;
+        const bool odd=std::any_of(l.text.begin(),l.text.end(),[](wchar_t c){return contains(L"\\()|{}=~_",c);});
+        const bool words1=std::any_of(l.words.begin(),l.words.end(),[&](size_t i){const auto [g,b]=quality({words[i]},true);return g>=3&&b==0;});
+        return (odd&&!words1)||!looksLikeWords(l.text);
+    });
     if(lines.empty())return {};
     std::stable_sort(lines.begin(),lines.end(),[](const LineBox& a,const LineBox& b){return a.y0<b.y0;});
     // union-find over lines stacked closely, alike in height and overlapping horizontally
@@ -930,6 +1072,8 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
         if(b.bullet)continue; // a new entry of a list
         const double smaller=std::min(a.h,b.h),larger=std::max(a.h,b.h);
         if(larger>smaller*1.8)continue;
+        auto capitals=[](const std::wstring& t){return std::none_of(t.begin(),t.end(),isLower);};
+        if(larger>1.25*smaller&&capitals(a.text)&&capitals(b.text))continue; // capitals are all one height: another size of text, or a line cut off by an edge
         const double gapY=b.y0-a.y1;
         if(gapY>3.0*smaller||gapY<-0.8*smaller)continue;
         if(across(a,b)<0.25*std::min(a.x1-a.x0,b.x1-b.x0))continue;
@@ -946,8 +1090,24 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
         // Lines set further apart than usual (many games) need that evidence. Lines set closely are a paragraph when they are sentences;
         // a list (a menu's labels, a stats table) is short entries one under the other.
         const size_t fewer=std::min(a.tokens,b.tokens),more=std::max(a.tokens,b.tokens);
-        const bool sentences=(fewer>=2&&more>=3)||more>=6;
-        if(!goesOn&&!(sentences&&gapY<=1.3*smaller))continue;
+        const bool sentences=((fewer>=2&&more>=3)||more>=6)&&(open||!capitals(a.text)||!capitals(b.text)); // ("REMAIN CALM!" is an entry, not a line of a text in capitals)
+        // A title or a menu entry broken over two lines ("LEARNING AT / HOME"): the two are clearly nearer to each other than to the entries
+        // above and below them. Entries set evenly are entries.
+        auto title=[&]{
+            if(!open||a.tokens>3||b.tokens>3||larger>1.25*smaller||gapY>1.05*smaller||gapY<0)return false;
+            auto lettersIn=[](const std::wstring& t){return std::count_if(t.begin(),t.end(),isLetter);};
+            auto caps=[](const std::wstring& t){return std::none_of(t.begin(),t.end(),isLower);};
+            if(lettersIn(a.text)<2||lettersIn(b.text)<2||caps(a.text)!=caps(b.text))return false;
+            if(std::abs(a.x0-b.x0)>0.6*smaller&&std::abs((a.x0+a.x1)-(b.x0+b.x1))>1.2*smaller)return false;
+            double outside=1e18;
+            for(size_t k=0;k<lines.size();++k){
+                if(k==i||k==j)continue;
+                if(across(lines[k],a)>0&&lines[k].y1<=a.y0+0.3*smaller)outside=std::min(outside,a.y0-lines[k].y1);
+                if(across(lines[k],b)>0&&lines[k].y0>=b.y1-0.3*smaller)outside=std::min(outside,lines[k].y0-b.y1);
+            }
+            return outside<4.0*smaller&&gapY<=0.7*outside;
+        };
+        if(!goesOn&&!(sentences&&gapY<=1.3*smaller)&&!title())continue;
         parent[root(j)]=root(i);
     }
     std::map<size_t,std::vector<size_t>> groups;
@@ -988,7 +1148,7 @@ std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& ma
         if(text.empty()||(english&&!looksLikeWords(text)))continue;
         const size_t letters=size_t(std::count_if(text.begin(),text.end(),isLetter));
         const size_t tokens=splitWhitespace(text).size();
-        if(english&&tokens<2&&letters<6)continue; // a lone short word: a HUD label, not a sentence
+        if(english&&tokens<2&&letters<loneLetters)continue; // a lone short word: a HUD label, not a sentence
         Block block;
         block.text=std::move(text);
         block.u0=float(clamp01((map.cropX+x0*map.scale)/map.frameW));

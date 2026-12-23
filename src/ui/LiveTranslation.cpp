@@ -6,6 +6,7 @@
 #include "WinCaptionReader.h"
 #include "LocalWorkerJob.h"
 #include "veyra/Log.h"
+#include "veyra/engine/ScreenText.h"
 #include "veyra/ui/LiveTranslationPrompt.h"
 
 #include <QCoreApplication>
@@ -1157,6 +1158,8 @@ bool LiveTranslation::startCapture() {
     captureReads_ = 0;
     captureSameReads_ = 0;
     captureFound_.clear();
+    captureDrawn_.clear();
+    captureAway_ = false;
     captureFailureResetAt_ = 0;
     captureRetryAt_ = 0;
     captureState_ = 1;
@@ -1192,13 +1195,15 @@ void LiveTranslation::cancelCapture() {
 }
 
 void LiveTranslation::finishCapture(const QString& status) {
-    const bool wasShown = !capture_.visible().empty();
+    const bool wasShown = !captureDrawn_.empty();
     log::info("live-translate", std::format("capture translation ended state={} shownFor={}ms keyDown={} releasedFor={}ms status={}", captureState_,
         captureShownAt_ ? clock_.elapsed() - captureShownAt_ : -1, captureKeyDown_, captureReleasedAt_ ? clock_.elapsed() - captureReleasedAt_ : -1, status.toStdString()));
     captureState_ = 0;
     captureShownAt_ = 0;
     captureStatus_ = status;
     capture_.clear();
+    captureDrawn_.clear();
+    captureAway_ = false;
     captureIds_.clear();
     captureServerUntil_ = clock_.elapsed() + captureServerKeepMs;
     captureStatusClearAt_ = status.isEmpty() ? 0 : clock_.elapsed() + 8000;
@@ -1208,13 +1213,9 @@ void LiveTranslation::finishCapture(const QString& status) {
 }
 
 std::vector<LiveTranslation::OverlayCaption> LiveTranslation::captureCaptions() const {
-    std::vector<OverlayCaption> out;
     // nothing is drawn while the picture is still being read and translated: all of it appears together, for the hold time
-    if (captureState_ != 2 || !captureShownAt_ || !active_) return out;
-    for (const auto& item : capture_.visible())
-        out.push_back({item.id, item.source, item.translation,
-                       QRectF(item.box.u0, item.box.v0, item.box.u1 - item.box.u0, item.box.v1 - item.box.v0), item.lines, double(item.lineH), item.hasColor, item.rgb});
-    return out;
+    if (captureState_ != 2 || !captureShownAt_ || !active_ || captureAway_) return {};
+    return captureDrawn_;
 }
 
 // Text the live translation reads and translates itself (inside its Area to read, while it is on) is left to it: the capture translation
@@ -1258,10 +1259,46 @@ void LiveTranslation::acceptCaptureBlocks(const std::vector<ScreenBlockInput>& a
             for (const auto& b : blocks) captureIds_.insert(b.id);
         }
     }
+    // The texts are fixed once the picture is taken. The reader goes on, and reads a still picture a little differently now and then (a word
+    // more or less, a block in two pieces): taking that over cleared translations that were on screen, or that were still being made.
     // no limit on the blocks (0): every text of the picture is translated
-    bool changed = capture_.sync(overlaySources(blocks, &captureIds_), overlayHoldMs_, 0);
-    changed = resolveLocally(capture_) || changed;
-    if (captureState_ == 2 && capture_.alive() == 0 && !captureKeyDown_) { finishCapture(QString{}); return; }
+    if (captureState_ == 1 || captureStage2At_ == now) {
+        auto sources = overlaySources(blocks, &captureIds_);
+        if (captureState_ == 2) for (auto& s : sources) { // missed by just this read: part of the picture all the same
+            s.missedReads = std::min(s.missedReads, 1u);
+            s.pictureChanged = false;
+            s.followLostMs = -1;
+        }
+        capture_.sync(sources, overlayHoldMs_, 0);
+    }
+    resolveLocally(capture_);
+    if (captureState_ == 2 && captureShownAt_) followDrawnCapture(blocks);
+    else if (captureState_ == 2 && capture_.alive() == 0 && !captureKeyDown_) finishCapture(QString{});
+}
+
+// The reads after the translation is drawn only tell whether the picture is still the one it was made of, and where a moving text is now.
+void LiveTranslation::followDrawnCapture(const std::vector<ScreenBlockInput>& blocks) {
+    bool changed = false;
+    size_t gone = 0;
+    for (auto at = captureDrawn_.begin(); at != captureDrawn_.end();) {
+        const auto b = std::ranges::find(blocks, at->id, &ScreenBlockInput::id);
+        if (b != blocks.end() && b->movingLostMs >= 0 && !b->panning) { // a bubble that walked off: its translation alone goes
+            at = captureDrawn_.erase(at);
+            changed = true;
+            continue;
+        }
+        if (b == blocks.end()) ++gone;
+        else {
+            const bool other = !engine::screentext::similarAtLeast(b->text.toStdWString(), at->original.toStdWString(), 0.4);
+            if (other || (!b->panning && (b->pictureChanged || b->missedReads >= 5))) ++gone;
+            else if (b->recentlyMoving && !b->missedReads && b->box != at->box) { at->box = b->box; changed = true; }
+        }
+        ++at;
+    }
+    // Another page: most of the texts are gone. One or two that the reader lost or reads otherwise are no reason to touch anything.
+    const bool away = gone * 2 > captureDrawn_.size() || captureDrawn_.empty();
+    if (away && !captureKeyDown_) { finishCapture(QString{}); return; }
+    if (away != captureAway_) { captureAway_ = away; changed = true; }
     if (changed) emit captionChanged();
 }
 
@@ -1290,6 +1327,10 @@ void LiveTranslation::tickCapture(qint64 now) {
         if (capture_.visible().empty()) { finishCapture(now - captureStage2At_ >= captureTranslateMs ? tr("翻译超时") : QString{}); return; } // nothing could be translated
         log::info("live-translate", std::format("capture translation drawn blocks={} untranslated={} after={}ms", capture_.visible().size(), capture_.pending().size(), now - captureStartedAt_));
         captureShownAt_ = now;
+        captureDrawn_.clear();
+        for (const auto& item : capture_.visible())
+            captureDrawn_.push_back({item.id, item.source, item.translation,
+                QRectF(item.box.u0, item.box.v0, item.box.u1 - item.box.u0, item.box.v1 - item.box.v0), item.lines, double(item.lineH), item.hasColor, item.rgb});
         emit captionChanged();
     }
     // Gone its display time after it was drawn, or after the key was let go when that was later; never while the key is down.

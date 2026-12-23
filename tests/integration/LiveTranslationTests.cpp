@@ -889,6 +889,37 @@ void overlayChecks(const QString& root) {
     }
     check(tapShown && tapEnded && shownFor.elapsed() >= 1900, "capture tap: released before it was drawn, it is shown for its display time");
     // pressed again while showing: the picture is taken again
+    // drawn: a read that sees one text in other words, loses one, or finds pieces changes nothing on screen; another page does
+    {
+        translation.setCaptureShowMs(5000);
+        std::vector<Block> page;
+        for (int i = 0; i < 5; ++i) page.push_back({quint64(400 + i), QStringLiteral("Page text number %1 here.").arg(i), QRectF(0.1, 0.1 + 0.15 * i, 0.3, 0.05), 1, 0.0, 0, 0});
+        translation.setCaptureKeyHeld(true);
+        check(translation.startCapture(), "capture steady: starts");
+        QElapsedTimer t; t.start();
+        while (t.elapsed() < 8000 && translation.captureCaptions().size() != 5) { translation.acceptCaptureBlocks(page, QString()); QTest::qWait(40); }
+        check(translation.captureCaptions().size() == 5, "capture steady: drawn");
+        const auto asked = order.size();
+        auto shaky = page;
+        shaky[1].text = QStringLiteral("Page text number one here. And the next line too, which was not there.");
+        shaky[2].missedReads = 3; shaky[2].unseenMs = 2000;
+        shaky.erase(shaky.begin() + 4);
+        shaky.push_back({499, QStringLiteral("Text here."), QRectF(0.1, 0.7, 0.1, 0.05), 1, 0.0, 0, 0});
+        int changes = 0;
+        const auto connection = QObject::connect(&translation, &LiveTranslation::captionChanged, [&] { ++changes; });
+        for (int i = 0; i < 20; ++i) { translation.acceptCaptureBlocks(i % 2 ? page : shaky, QString()); QTest::qWait(20); }
+        QObject::disconnect(connection);
+        check(translation.captureCaptions().size() == 5 && changes == 0 && order.size() == asked, "capture steady: reads that differ do not make it flicker, vanish or ask again");
+        auto next = page;
+        for (auto& b : next) { b.id += 100; b.text = QStringLiteral("Something else entirely now."); }
+        translation.acceptCaptureBlocks(next, QString());
+        check(translation.captureCaptions().empty() && translation.captureState() == 2, "capture steady: another page while the key is held: the old translation is not left on it");
+        translation.acceptCaptureBlocks(page, QString());
+        check(translation.captureCaptions().size() == 5, "capture steady: the page is back, and so is its translation");
+        translation.setCaptureKeyHeld(false);
+        translation.cancelCapture();
+        translation.setCaptureShowMs(2000);
+    }
     // three reads that found the same: the picture is taken without waiting out the gathering time; until then the wait goes on
     check(translation.startCapture() && translation.captureState() == 1, "capture early: starts");
     {

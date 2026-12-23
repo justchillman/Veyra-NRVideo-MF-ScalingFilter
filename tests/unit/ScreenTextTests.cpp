@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <clocale>
 #include <cstdio>
+#include <cwchar>
 #include <string>
 #include <vector>
 
@@ -540,6 +541,23 @@ void paragraphs() {
     check(groupBlocks(torn, full).size() == 3, "a line the OCR tore in two is put together again");
     const auto menu = groupBlocks(all({l(L"New Game", 400, 300, 0), l(L"Load Game", 400, 383, 1), l(L"Change Options", 400, 466, 2), l(L"Quit to Desktop", 400, 549, 3)}), full);
     check(menu.size() == 4, "menu entries set as far apart stay entries");
+    // a scrolled list of a game (measured): titles over two lines, a line cut off by the edge, an icon read as 1
+    auto cap = [](const wchar_t* text, uint32_t y, uint32_t line, uint32_t h = 35) { return Word{text, {1485, y, uint32_t(std::wcslen(text) * 28), h}, line}; };
+    const auto list = groupBlocks({cap(L"GOVERNMENT", 417, 0), cap(L"ANNOUNCEMENT", 467, 1), cap(L"FLYERS OF", 552, 2), cap(L"FEAR", 618, 3), cap(L"SCHOOL'S OUT!", 704, 4),
+        Word{L"1", {1876, 700, 17, 40}, 4}, cap(L"REMAIN CALM!", 790, 5), cap(L"CITY OF SOULS", 860, 6), cap(L"MT qqTNl(2", 935, 7, 25)}, full, true, 50, 4);
+    for (const auto* title : {L"GOVERNMENT ANNOUNCEMENT", L"FLYERS OF FEAR", L"SCHOOL'S OUT!", L"REMAIN CALM!", L"CITY OF SOULS"})
+        check(find(list, title) != list.end(), "a list with titles over two lines: every entry is one block");
+    check(list.size() == 5, "and nothing else (a line cut off by the edge is no text)");
+    {
+        // the dash of a list entry is found in the picture
+        Crop c; c.w = 400; c.h = 80; c.rgba.assign(size_t(c.w) * c.h * 4, 8);
+        auto box = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) { for (uint32_t y = y0; y < y1; ++y) for (uint32_t x = x0; x < x1; ++x) for (int k = 0; k < 3; ++k) c.rgba[(size_t(y) * c.w + x) * 4 + k] = 235; };
+        box(40, 41, 58, 46);
+        for (uint32_t x = 90; x < 300; x += 14) box(x, 24, x + 5, 58);
+        Engine dashless = [](const uint8_t*, uint32_t w, uint32_t) { const double k = w / 400.0; return std::vector<RawWord>{{0, L"Report", 90 * k, 24 * k, 90 * k, 34 * k}, {0, L"it", 200 * k, 24 * k, 30 * k, 34 * k}, {0, L"now!", 240 * k, 24 * k, 55 * k, 34 * k}}; };
+        const auto found = recognize(c, dashless, 2600).words;
+        check(found.size() == 4 && found[0].text == L"-" && found[0].rect.x == 40, "the dash of a list entry the OCR left out is found in the picture");
+    }
     const auto noise = groupBlocks(all({l(L"A faint noise comes from the hall.", 400, 300, 0)}), full);
     check(noise.size() == 1 && noise[0].text == L"A faint noise comes from the hall.", "the word A at the start of a sentence is kept");
     std::vector<Word> book;

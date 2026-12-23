@@ -227,6 +227,7 @@ void QmlPlayerBridge::tickSubtitles() {
         captureOptions.intervalMs = 100;                  // read after read (one at a time): the picture is translated once two of them agree
         captureOptions.settleMs = 0;
         captureOptions.burst = true;
+        captureOptions.loneLetters = 4;                   // short menu entries too ("FEAR", "Close"): the whole picture was asked for
         captureOptions.blocks = true;
         captureOptions.follow = true;                     // the box keeps up with moving text (like the live one)
         captureOptions.maxOcrWidth = 3840u;               // read as it is, even on a 4K picture: this is one read, not a stream

@@ -269,6 +269,7 @@ private:
     void tickOverlay(qint64 now);
     bool resolveOverlayLocally();
     bool resolveLocally(OverlayPresenter<QString>& presenter);
+    void followDrawnCapture(const std::vector<ScreenBlockInput>& blocks);
     void tickCapture(qint64 now);
     bool inLiveArea(const QRectF& box) const;
     void finishCapture(const QString& status);
@@ -322,6 +323,8 @@ private:
     quint64 captureReads_ = 0;
     int captureSameReads_ = 0; // reads in a row that found the same texts
     QString captureFound_;
+    std::vector<OverlayCaption> captureDrawn_; // what is on screen: it does not change with later reads
+    bool captureAway_ = false;                 // the picture it was made of is gone (another page) while the key is held
     qint64 captureStartedAt_ = 0, captureGatherAt_ = 0, captureServerUntil_ = 0, captureFailureResetAt_ = 0, captureRetryAt_ = 0, captureStatusClearAt_ = 0, captureShownAt_ = 0, captureStage2At_ = 0;
     int captureShowMs_ = 2500;
     bool captureKeyDown_ = false;

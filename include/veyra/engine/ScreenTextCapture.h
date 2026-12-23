@@ -35,6 +35,7 @@ struct ScreenTextOptions {
     // How long a text must be read alike before it is shown (three times as long when the reading is unsure). 0: two reads that agree are
     // enough, for one picture that is read now and not followed for long (the capture translation).
     uint32_t settleMs=300;
+    uint32_t loneLetters=6;    // blocks: a word by itself with fewer letters is left out (a HUD label)
     bool burst=false; // the looks of one read run at the same time (the capture translation: a second or two, not a stream)
     bool operator==(const ScreenTextOptions&) const=default;
 };

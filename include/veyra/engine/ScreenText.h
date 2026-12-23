@@ -146,7 +146,8 @@ int colorDistance(uint32_t a,uint32_t b); // largest difference of one channel
 // from one to the next. A list mark (">", a bullet) starts a new block.
 // Blocks with no real text (numbers, scores, noise, scripts misread as Latin) are dropped.
 // At most maxBlocks are returned, the ones most worth translating (big, near the centre) first.
-std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& map,bool english=true,size_t maxBlocks=12);
+std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& map,bool english=true,size_t maxBlocks=12,
+                               size_t loneLetters=6); // a word by itself with fewer letters is a HUD label, not translated
 // Larger and nearer the middle of the picture first.
 double blockPriority(const Block& block);
 float blockIou(const Block& a,const Block& b);
