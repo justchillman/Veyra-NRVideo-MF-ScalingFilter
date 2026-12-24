@@ -24,7 +24,7 @@
 <!-- veyra-creator-and-tutorials:end -->
 
 <!-- veyra-main-pr-integration -->
-**Veyra-NRVideo-MF 2.2.6-mf.3** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.6-mf.3) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
+**Veyra-NRVideo-MF 2.2.6-mf.4** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.6-mf.4) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
 
 
 ### Windows Video Player and Game Console Capture
@@ -157,7 +157,7 @@ DirectShow has no 4K60 NV12 mode on this card. The DirectShow "device → callba
 
 Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately. The **NVIDIA** package is the tested one. An **AMD** package is provided too, but it **has not been tested on an AMD GPU**: the maintainer has no AMD card, so please [report](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/issues) how it works for you.
 
-1. Download `Veyra-MF-2.2.6-mf.3-NVIDIA-win64-portable.zip` (or `Veyra-MF-2.2.6-mf.3-AMD-win64-portable.zip`, untested) from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt` (AMD: `SHA256SUMS-AMD.txt`).
+1. Download `Veyra-MF-2.2.6-mf.4-NVIDIA-win64-portable.zip` (or `Veyra-MF-2.2.6-mf.4-AMD-win64-portable.zip`, untested) from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt` (AMD: `SHA256SUMS-AMD.txt`).
 2. Extract to a **new folder** and run `Veyra.exe`. Do not extract over an existing Veyra folder.
 3. Alternative: use the small overlay ZIP with `Apply-Veyra-MF-Overlay.ps1` and the official upstream 2.2.5 ZIP for the same GPU vendor.
 
