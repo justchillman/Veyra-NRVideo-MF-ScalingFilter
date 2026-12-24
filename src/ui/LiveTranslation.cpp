@@ -667,6 +667,7 @@ static std::vector<OverlayPresenter<QString>::Source> overlaySources(const std::
         s.replaced = b.replaced;
         for (const auto& t : b.passed) s.passed.push_back(t.left(500));
         s.passedCount = b.passedCount;
+        s.swaps = b.swaps;
         s.hasColor = b.hasColor;
         s.rgb = b.rgb;
         sources.push_back(std::move(s));

@@ -379,6 +379,24 @@ int main() {
         astray.recentlyMoving = true;
         q.sync({astray}, 0, 32, 0, 40200);
         check(q.visible().size() == 1 && q.visible()[0].box.u0 == .2f && q.visible()[0].box.v0 == .2f, "dialogue: a line that is only up for its time does not wander off or go early");
+        // the next item of a list, described in much the same words: nothing of the old one is kept or queued
+        q.clear();
+        q.sameText = [](const std::string& a, const std::string& b) { return a.substr(0, 4) == b.substr(0, 4); };
+        auto item = src(1, "Line number 1");
+        q.sync({item}, 800, 32, 0, 50000);
+        q.ready(1, "Line number 1", "T1");
+        item.replaced = true; item.swaps = 1;
+        q.sync({item}, 800, 32, 0, 50100);
+        check(q.visible().empty(), "items: the old translation goes as soon as another text is seen");
+        item.text = "Line number 2"; item.replaced = false;
+        q.sync({item}, 800, 32, 0, 50500);
+        check(q.visible().empty() && q.next() && q.next()->source == "Line number 2" && q.ready(1, "Line number 2", "T2") && q.visible().size() == 1 && q.visible()[0].translation == "T2", "items: and does not come back while the new one is translated");
+        item.replaced = true; item.swaps = 2;
+        q.sync({item}, 800, 32, 0, 50600);
+        item.replaced = false;
+        q.sync({item}, 800, 32, 0, 50700);
+        check(q.visible().size() == 1 && q.visible()[0].translation == "T2", "items: a false alarm brings the same translation back");
+        q.sameText = nullptr;
         // a menu's label goes with its source
         q.clear();
         q.sync({src(1, "Menu")}, 800, 32, 0, 20000);

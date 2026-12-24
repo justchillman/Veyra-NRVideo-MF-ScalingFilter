@@ -658,13 +658,23 @@ void ScreenTextCapture::State::run(){
                 {std::lock_guard lock(mutex);now=followBoxes;}
                 for(const auto& [id,box]:now)blockTracker.relocate(id,box[0],box[1],box[2],box[3]);
             }
+            // The blocks that lost letters since their strokes were learned: looked at before anything takes those strokes out.
+            std::unordered_set<uint64_t> lostLetters;
+            for(const auto& b:blockTracker.shown()){
+                const auto g=blockGlyphs.find(b.id);
+                if(g==blockGlyphs.end())continue;
+                const auto at=corner(b);
+                const int cell=int(std::lround(b.lineH*float(frameHeight)/float(std::max(1u,factor))));
+                if(g->second.changed(crop,at[0],at[1],cell)&&((at[0]==g->second.x&&at[1]==g->second.y)||g->second.changed(crop,g->second.x,g->second.y,cell)))lostLetters.insert(b.id);
+            }
+            auto lettersChanged=[&](const screentext::TrackedBlock& b){return lostLetters.count(b.id)>0;};
             // A block whose strokes are exactly where they were learned has not moved. The follower creeps along by a pixel now and then with what
             // moves behind a see-through box, and nothing else would ever bring it back.
             std::unordered_set<uint64_t> broughtBack;
             for(const auto& b:blockTracker.shown()){
                 const auto home=blockHome.find(b.id);
                 const auto g=blockGlyphs.find(b.id);
-                if(home==blockHome.end()||g==blockGlyphs.end())continue;
+                if(home==blockHome.end()||g==blockGlyphs.end()||lostLetters.count(b.id))continue;
                 const auto& h=home->second;
                 const float du=std::fabs(b.u0-h[0]),dv=std::fabs(b.v0-h[1]);
                 if((du==0&&dv==0)||du>b.lineH||dv>b.lineH||!g->second.present(crop,g->second.x,g->second.y,true))continue;
@@ -672,7 +682,7 @@ void ScreenTextCapture::State::run(){
                 if(du*float(frameWidth)>=1.0f||dv*float(frameHeight)>=1.0f)broughtBack.insert(b.id);
             }
             changedIds.clear();
-            blockTracker.feed(blocks,reading.sure,readAt,stillThere,lettersThere);
+            blockTracker.feed(blocks,reading.sure,readAt,stillThere,lettersThere,lettersChanged);
             // remember the look of every block that was read now, forget the ones no longer followed
             const auto followed=blockTracker.shown();
             std::unordered_map<uint64_t,std::vector<uint8_t>> kept;
@@ -722,8 +732,7 @@ void ScreenTextCapture::State::run(){
                         if(iou>=0.3f&&(!best||1.0f-iou<bestDist)){bestDist=1.0f-iou;best=&x;}
                     }
                     if(!best)continue;
-                    if(screentext::fragmentOf(*best,b.text,b.u0,b.v0,b.u1,b.v1))continue; // part of the line: its box is not the block's (the follower goes on with the template it has)
-                    if(!screentext::sameExtent(*best,b))continue; // nor is that of a read that ran into the scenery or the text beside it
+                    if(!screentext::sameExtent(*best,b))continue; // part of the line, or one that ran into the scenery or the text beside it: its box is not the block's (the follower goes on with the template it has)
                     // (a block that did not move keeps the box it has: the read's is a few pixels off, another few every time. One that is not
                     // followed now has the box the tracker gave it, which knows more reads than this one.)
                     const float restU=0.5625f*b.lineH,restV=0.8f*b.lineH;
@@ -1089,7 +1098,7 @@ ScreenTextStatus ScreenTextCapture::status()const{
     for(const auto& b:s.publishedBlocks){
         ScreenTextBlock block;
         block.id=b.id;block.text=b.text;block.u0=b.u0;block.v0=b.v0;block.u1=b.u1;block.v1=b.v1;
-        block.lines=b.lines;block.lineH=b.lineH;block.missedReads=b.missedReads;block.replaced=b.replaced;block.passed=b.passed;block.passedCount=b.passedCount;block.hasColor=b.hasColor;block.rgb=b.rgb;
+        block.lines=b.lines;block.lineH=b.lineH;block.missedReads=b.missedReads;block.replaced=b.replaced;block.swaps=b.swaps;block.passed=b.passed;block.passedCount=b.passedCount;block.hasColor=b.hasColor;block.rgb=b.rgb;
         block.recentlyMoving=s.followMoved.count(b.id)>0;
         block.panning=s.followPanning;
         block.pictureChanged=s.publishedChanged.count(b.id)>0;

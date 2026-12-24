@@ -154,6 +154,7 @@ public:
         bool replaced = false;    // another text is where it was
         QStringList passed;       // lines that were there too short to settle, before `text`
         quint64 passedCount = 0;
+        quint32 swaps = 0;        // goes up when another text with much the same words took its place
     };
     // The on-screen blocks are translated and drawn over their source only when the user chose
     // that and the source is the screen text (inside whatever Area to read is set); otherwise the

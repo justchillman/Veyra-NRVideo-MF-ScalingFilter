@@ -655,6 +655,58 @@ void steadyLabels() {
     }
 }
 
+// Browsing a list of items (a recorded game): the description of each is much like the last one's and stands at the same place. It was taken
+// for a misread of the first, whose translation stayed for good.
+void similarItems() {
+    const wchar_t* din = L"Din's power has been infused into this magic, creating a fiery dome around you when cast (uses 2 magic power).";
+    const wchar_t* farore = L"Farore's power has been infused into this magic, creating a warp point when cast in a dungeon (uses 2 magic power).";
+    const wchar_t* nayru = L"Nayru's power has been infused into this magic, granting temporary invulnerability when cast (uses 4 magic power).";
+    const auto at = [](const wchar_t* t) { Block b = blk(t, .645f, .744f, .92f, .853f); b.lineH = .0222f; b.lines = 3; return b; };
+    for (const bool picture : {true, false}) {
+        BlockTracker t;
+        bool lost = false;
+        const auto letters = [&](const TrackedBlock&) { return lost; };
+        int64_t now = 0;
+        const auto feed = [&](const wchar_t* x) { t.feed({at(x)}, true, now, {}, {}, picture ? BlockTracker::StillThere(letters) : BlockTracker::StillThere{}); now += 400; };
+        for (int i = 0; i < 4; ++i) feed(din);
+        const auto id = t.shown().empty() ? 0 : t.shown()[0].id;
+        bool followed = true, hidden = true;
+        uint32_t swaps = 0;
+        for (const wchar_t* next : {farore, nayru, farore, din}) {
+            lost = true; feed(next);
+            hidden = hidden && t.shown()[0].replaced;
+            feed(next); lost = false;
+            followed = followed && t.shown().size() == 1 && t.shown()[0].id == id && t.shown()[0].text == next && !t.shown()[0].replaced && t.shown()[0].swaps == ++swaps;
+            feed(next); feed(next);
+            followed = followed && t.shown()[0].text == next && t.shown()[0].swaps == swaps;
+        }
+        check(followed, picture ? "items: each description takes the place of the last by the second read" : "items: also when the picture tells nothing");
+        if (picture) check(hidden, "items: the old one has left at the first read of another");
+    }
+    {
+        BlockTracker n; // the beginning of a title is lost in every read but the first (leaves over it)
+        const Block whole = blk(L"Din's Fire", .727f, .662f, .841f, .699f), cut = blk(L"n's Fire", .755f, .662f, .841f, .699f);
+        n.feed({whole}, true, 0); n.feed({cut}, true, 400); n.feed({cut}, true, 800); n.feed({cut}, true, 1200);
+        check(n.shown().size() == 1 && n.shown()[0].text == L"Din's Fire" && near(n.shown()[0].u0, .727), "items: a title settles with the box of its whole text");
+    }
+    // one digit is the only difference: only the picture can tell
+    BlockTracker d;
+    bool lost = false;
+    const auto letters = [&](const TrackedBlock&) { return lost; };
+    for (int i = 0; i < 4; ++i) d.feed({at(L"Restores 2 hearts when used.")}, true, i * 400, {}, {}, letters);
+    for (int i = 4; i < 6; ++i) d.feed({at(L"Restores 4 hearts when used.")}, true, i * 400, {}, {}, letters);
+    check(d.shown()[0].text == L"Restores 2 hearts when used.", "items: one letter read differently while the letters are the same is a misread");
+    lost = true;
+    for (int i = 6; i < 8; ++i) d.feed({at(L"Restores 4 hearts when used.")}, true, i * 400, {}, {}, letters);
+    check(d.shown()[0].text == L"Restores 4 hearts when used.", "items: and another text when a letter of it changed");
+    // a coloured part in a white sentence, which the look at the white letters alone does not have
+    const std::vector<Word> all = {::w(L"when", 1713, 1185, 96, 0), ::w(L"cast", 1825, 1185, 68, 0), ::w(L"(uses", 1906, 1185, 88, 0), ::w(L"4", 2005, 1185, 26, 0), ::w(L"magic", 2044, 1185, 105, 0), ::w(L"power).", 2162, 1185, 133, 0)};
+    const std::vector<Word> white = {::w(L"when", 1713, 1185, 96, 0), ::w(L"cast", 1825, 1185, 68, 0), ::w(L"(", 1907, 1185, 10, 0)};
+    std::wstring line; uint32_t lines = 0;
+    for (const auto& x : mergeReadings({all, all, white}, true, 2).words) { line += (line.empty() ? L"" : L" ") + x.text; lines = std::max(lines, x.line); }
+    check(line == L"when cast (uses 4 magic power)." && lines == 0, "a coloured part of a white sentence is put back in its place");
+}
+
 // The strokes of a text over a picture that moves behind it.
 void glyphs() {
     const auto picture = [](int shift, int text, bool flash = false) { // text 0: none, 1: one row of strokes, 2: another
@@ -673,6 +725,12 @@ void glyphs() {
     bool held = true;
     for (int s = 1; s < 40; s += 3) held = held && g.present(picture(s, 1), 16, 12, true);
     check(held, "glyphs: the scenery behind the text moves: still there");
+    {
+        auto one = picture(40, 1); // one letter's worth of the text is another one
+        for (uint32_t y = 16; y < 44; ++y) for (uint32_t x = 116; x < 140; ++x) for (int k = 0; k < 3; ++k) one.rgba[(size_t(y) * one.w + x) * 4 + k] = uint8_t((x + y) % 9 < 2 ? 240 : 50);
+        check(!g.changed(picture(41, 1), 16, 12, 28) && !g.changed(picture(41, 1), 17, 13, 28), "glyphs: the same text has lost no letters");
+        check(g.changed(one, 16, 12, 28) && g.changed(picture(5, 2), 16, 12, 28), "glyphs: one letter that changed is noticed");
+    }
     check(!g.present(picture(5, 0), 16, 12, false), "glyphs: the text went: not there");
     check(!g.present(picture(5, 2), 16, 12, false), "glyphs: another text at the place: not there");
     check(!g.present(picture(5, 0, true), 16, 12, false), "glyphs: a white flash is no text");
@@ -817,6 +875,7 @@ int main() {
     blockTracker();
     steadyLabels();
     glyphs();
+    similarItems();
     blockRelocate();
     partialReads();
     textColors();

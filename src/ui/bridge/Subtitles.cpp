@@ -70,7 +70,7 @@ std::vector<LiveTranslation::ScreenBlockInput> translationBlocks(const engine::S
     blocks.reserve(onScreen.blocks.size());
     for (const auto& b : onScreen.blocks)
         blocks.push_back({b.id, QString::fromStdWString(b.text), QRectF(b.u0, b.v0, double(b.u1) - b.u0, double(b.v1) - b.v0),
-                          b.lines, double(b.lineH), b.missedReads, b.unseenMs, b.movingLostMs, b.recentlyMoving, b.pictureChanged, b.followLostMs, b.panning, b.hasColor, b.rgb, b.replaced, passedLines(b), b.passedCount});
+                          b.lines, double(b.lineH), b.missedReads, b.unseenMs, b.movingLostMs, b.recentlyMoving, b.pictureChanged, b.followLostMs, b.panning, b.hasColor, b.rgb, b.replaced, passedLines(b), b.passedCount, b.swaps});
     return blocks;
 }
 } // namespace

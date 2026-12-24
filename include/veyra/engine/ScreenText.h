@@ -160,6 +160,11 @@ struct Glyphs {
     // The same strokes with the box's corner at (left,top). refine: pixels that are lit no more are taken out of the strokes (scenery that
     // was as bright as the letters when the text was read).
     bool present(const Crop& crop,int left,int top,bool refine);
+    // Some letters are no longer there, although others may be: another text that shares words with this one ("Din's power has been infused..."
+    // / "Nayru's power has been infused..."), or one other digit. cell: about the height of a letter. Only once the strokes were seen again
+    // after they were learned (what moved since then is not one of them any more).
+    bool changed(const Crop& crop,int left,int top,int cell)const;
+    int seen=0; // how many later reads found the strokes in place
 private:
     bool inked(const Crop& crop,int px,int py)const;
 };
@@ -204,6 +209,7 @@ struct TrackedBlock {
     uint32_t missedReads=0; // consecutive reads without it; 0: seen in the latest read
     int64_t lastSeenMs=0;
     bool readNow=false; // the latest read has this text (not only a part of it, something else at its place, or nothing)
+    uint32_t swaps=0;   // counts the times another text with much the same words took this one's place (the next item of a list, not the next line of a dialogue)
     bool resized=false; // the latest read changed the box (its size, or a jump), not only confirmed it
 };
 // The read box of a block is about as large as the followed one: it can say where the block is. A read that ran into the scenery or into
@@ -221,8 +227,10 @@ public:
     // as it did when the block was last read (the OCR missed it: it is counted as seen, nothing is read again).
     // lettersThere: true only when the very strokes of the block's letters are still in the picture (Glyphs): what is read there as another
     // text is then a misread. (stillThere may be true for an empty dialogue box.)
+    // lettersChanged: true when some of its letters have left the picture (Glyphs::changed): a read that is much like the text, but not the
+    // same, is then another text and not a misread.
     using StillThere=std::function<bool(const TrackedBlock&)>;
-    bool feed(const std::vector<Block>& blocks,bool sure,int64_t nowMs,const StillThere& stillThere={},const StillThere& lettersThere={});
+    bool feed(const std::vector<Block>& blocks,bool sure,int64_t nowMs,const StillThere& stillThere={},const StillThere& lettersThere={},const StillThere& lettersChanged={});
     // Settled blocks only, in the order they appeared.
     std::vector<TrackedBlock> shown()const;
     // Where a followed block is now (it moved since it was read): the next read is matched against this box.
@@ -240,14 +248,19 @@ private:
         int other=0; // reads in a row that found another text here than the settled one
         bool settled=false;
         struct Extent{float u0=0,v0=0,u1=0,v1=0;};
+        Extent whole; // the box of the candidate, from a read that has all of it
         std::vector<Extent> extents; // the boxes of the latest reads of this text, the newest last: the block's box is the one most of them have
         std::vector<std::pair<std::wstring,int>> tally; // how often this text was read which way: the reading most of them have is the text
         int corrected=0;    // how often a more frequent reading took the place of the text
         std::wstring piece; // the latest read, when it was only a part of the text...
         int pieces=0;       // ...and how many reads in a row said just that
+        std::wstring fresh; // the latest read, when it seems to be another text with much the same words...
+        int freshReads=0;   // ...how many reads in a row said so alike...
+        int suspected=0;    // ...and how many in a row at all
         int glued=0;        // reads in a row that ran this block and the one beside it together
         uint64_t order=0;
     };
+    int novelWords(const std::wstring& text,const std::wstring& before)const;
     static void takeExtent(Entry& entry,const Block& read);
     bool takeReading(Entry& entry,const std::wstring& text)const;
     int strangeIn(const std::wstring& text)const; // letters in what is no word of the dictionary (0 without one)

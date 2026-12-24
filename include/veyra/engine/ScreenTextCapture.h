@@ -65,6 +65,7 @@ struct ScreenTextBlock {
     bool recentlyMoving=false; // it moved within the last couple of seconds (found or not): a bubble over a character, not a box standing still
     std::vector<std::wstring> passed; // see TrackedBlock
     uint64_t passedCount=0;
+    uint32_t swaps=0;       // see TrackedBlock
     bool replaced=false;    // another text is read where it was: it has left the screen (the new one is not settled yet)
     bool followed=false;    // the box is where the block was found in the latest pictures, not where the last read put it
 };

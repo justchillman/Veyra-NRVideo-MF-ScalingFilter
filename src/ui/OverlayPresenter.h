@@ -63,6 +63,9 @@ public:
         bool panning = false;
         // Another text is read where it was: it has left the screen. (Its translation used to come back over the new text until that settled.)
         bool replaced = false;
+        // Goes up when another text with much the same words took its place (the player looks at the next item of a list). Nothing of the old one
+        // is still to be read then, and its translation is not one of a slightly different reading: it goes at once.
+        uint32_t swaps = 0;
         std::vector<Text> passed; // lines that were at this place just before `text`, for one read only (never reported as `text`)
         uint64_t passedCount = 0; // how many there were so far
     };
@@ -103,10 +106,11 @@ public:
             e.id = s.id;
             // Its source left while it stood still, and it is only up for its time: it stays where it was. (The follower has nothing to hold on
             // to any more and may settle on something else: that is neither the text's place nor a movement of it.)
+            if (s.swaps != e.swaps) { e.swaps = s.swaps; e.swapped = e.handed = true; e.before.clear(); }
             const bool left = e.leaving && e.source == s.text && (s.missedReads != 0 || s.replaced);
             if (!(e.source == s.text)) {
                 // (compared with the text the translation was made of: small steps must not add up to another text)
-                const bool keep = hasTranslation(e) && sameText && sameText(e.translated, s.text);
+                const bool keep = hasTranslation(e) && !e.swapped && sameText && sameText(e.translated, s.text);
                 const bool grew = sameText && sameText(e.source, s.text); // (the beginning of a line that was typed out is no line)
                 if (!keep && !grew && !wasGone && owed(e, now)) {
                     if (e.leftAt < 0) e.leftAt = now;
@@ -131,6 +135,7 @@ public:
                 e.handed = true; // (the text itself is over)
                 addPassed(e, s, now);
             }
+            if (!s.replaced) e.swapped = false;
             if (!left) e.box = s.box;
             e.lines = s.lines;
             e.lineH = s.lineH;
@@ -301,6 +306,8 @@ private:
         uint32_t missed = 0;
         bool gone = false, eligible = false;
         uint64_t passedCount = 0;
+        uint32_t swaps = 0;
+        bool swapped = false; // another text has its place, and is not known yet
         std::vector<Line> before; // earlier lines of this place still to be shown, the oldest first
         int64_t shownAt = -1, leftAt = -1, changedAt = -1;
         bool leaving = false;     // its source left (it may still be up for its time)

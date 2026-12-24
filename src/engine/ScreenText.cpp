@@ -431,6 +431,20 @@ Merged mergeReadings(const std::vector<std::vector<Word>>& readings,bool english
     }
     auto base=readings[baseAt];
     auto good=[&](const Word& w){const auto [g,b]=quality({w},english);return g>=2&&b==0;};
+    // A word the first reading has only a scrap of, a bracket or one letter ("(" for "(uses", whose letters are green in a white sentence).
+    for(auto& w:base){
+        const auto own=core(w.text);
+        if(own.size()>1||own==L"I"||own==L"a"||own==L"A"||(own.size()==1&&asciiDigit(own[0])))continue;
+        for(size_t r=0;r<readings.size();++r){
+            if(r==baseAt)continue;
+            const auto whole=std::find_if(readings[r].begin(),readings[r].end(),[&](const Word& o){
+                return good(o)&&samePlace(o,w)&&o.rect.w>w.rect.w&&o.rect.h<2*w.rect.h&&o.text.find(w.text)!=std::wstring::npos&&
+                    std::none_of(base.begin(),base.end(),[&](const Word& x){return &x!=&w&&touches(o,x);});});
+            if(whole==readings[r].end())continue;
+            w.text=whole->text;w.rect=whole->rect;
+            break;
+        }
+    }
     // a word the first reading tore apart ("T Urn") that another has whole
     for(size_t r=0;r<readings.size();++r){
         if(r==baseAt)continue;
@@ -514,7 +528,17 @@ Merged mergeReadings(const std::vector<std::vector<Word>>& readings,bool english
         if(r==baseAt)continue;
         std::map<uint32_t,uint32_t> lineOf; // this reading's lines that are not in the result yet
         for(const auto& w:readings[r]){
-            if(!good(w))continue;
+            // (one digit is a word when it stands between the words of a sentence: "uses 2 magic power")
+            const bool digit=w.text.size()==1&&asciiDigit(w.text[0])&&[&]{
+                bool before=false,after=false;
+                for(const auto& o:readings[r]){
+                    if(o.line!=w.line||!good(o))continue;
+                    const double left=double(w.rect.x)-(double(o.rect.x)+o.rect.w),right=double(o.rect.x)-(double(w.rect.x)+w.rect.w);
+                    before=before||(left>=0&&left<0.8*w.rect.h);after=after||(right>=0&&right<0.8*w.rect.h);
+                }
+                return before&&after;
+            }();
+            if(!good(w)&&!digit)continue;
             if(std::any_of(out.words.begin(),out.words.end(),[&](const Word& o){return touches(o,w);}))continue;
             bool agreed=false;
             for(size_t q=0;q<readings.size()&&!agreed;++q)if(q!=r)
@@ -1452,9 +1476,38 @@ bool Glyphs::present(const Crop& crop,int left,int top,bool refine){
     if(letters<40||beside<40||letters*2<learned)return false; // (too little left of them to tell)
     const double held=double(kept)/double(letters),round=double(besideInked)/double(beside);
     if(held<0.8||round>0.5)return false;
+    if(refine)++seen;
     // what is not lit any more was scenery, not a letter
     if(refine)for(size_t k=0;k<ink.size();++k)ink[k]=uint8_t(ink[k]&now[k]);
     return true;
+}
+
+bool Glyphs::changed(const Crop& crop,int left,int top,int cell)const{
+    if(ink.empty()||!seen||crop.rgba.size()<size_t(crop.w)*crop.h*4)return false;
+    cell=std::clamp(cell,8,std::max(8,h));
+    const int across=std::max(1,w/cell),down=std::max(1,h/cell);
+    double best=-1;bool any=false;
+    std::vector<int> all(size_t(across)*size_t(down)),kept(all.size());
+    for(const int dy:{0,-1,1,-2,2})for(const int dx:{0,-1,1,-2,2}){
+        const int x0=left+dx,y0=top+dy;
+        if(x0<0||y0<0||x0+w>int(crop.w)||y0+h>int(crop.h))continue;
+        std::fill(all.begin(),all.end(),0);std::fill(kept.begin(),kept.end(),0);
+        int total=0,held=0;
+        for(int j=0;j<h;++j)for(int i=0;i<w;++i){
+            if(!ink[size_t(j)*size_t(w)+size_t(i)])continue;
+            const size_t at=size_t(std::min(down-1,j*down/h))*size_t(across)+size_t(std::min(across-1,i*across/w));
+            const bool now=inked(crop,x0+i,y0+j);
+            ++all[at];kept[at]+=now;++total;held+=now;
+        }
+        if(total<40)return false;
+        const double share=double(held)/double(total);
+        if(share<=best)continue;
+        best=share;any=false;
+        // a part of a letter's size that has a stroke's worth of ink, and lost about half of it
+        for(size_t k=0;k<all.size();++k)any=any||(all[k]*16>=cell*cell&&kept[k]*20<all[k]*11);
+        if(!any)return false;
+    }
+    return any;
 }
 
 // How much of `part` is a piece of `whole`: the share of its words that stand in the whole in the same order and side by side (one word lost or
@@ -1617,6 +1670,8 @@ bool BlockTracker::takeReading(Entry& e,const std::wstring& text)const{
             for(const auto& [t,n]:said[k]){
                 if(lowered(core(t))==lowered(core(have[k])))continue;
                 const int is=strangeIn(t),was=strangeIn(better[k]);
+                // (fewer strange letters only because some were not read: "Farore" is no better than "Farore's")
+                if(is&&core(t).size()<core(have[k]).size()&&lowered(core(have[k])).find(lowered(core(t)))!=std::wstring::npos)continue;
                 // (a name is no word either: it comes back when it is read far more often than the word that was taken for it)
                 if(is<was?n<2||n*3<own:is>was?n<4*own+lead:n<3||n<own+lead||n*2<own*3)continue;
                 if(is==was&&quality({Word{t,{},0}},true).second>quality({Word{have[k],{},0}},true).second)continue;
@@ -1669,7 +1724,19 @@ bool BlockTracker::takeReading(Entry& e,const std::wstring& text)const{
     return true;
 }
 
-bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,const StillThere& stillThere,const StillThere& lettersThere){
+// Words of a text that the one before it had nothing like: real words, not the letters of its own misread.
+int BlockTracker::novelWords(const std::wstring& text,const std::wstring& before)const{
+    const auto had=splitWhitespace(before);
+    int n=0;
+    for(const auto& w:splitWhitespace(text)){
+        const auto word=core(w);
+        if(word.size()<3||(isWord&&strangeIn(w)>0))continue;
+        if(std::none_of(had.begin(),had.end(),[&](const std::wstring& x){return lowered(core(x))==lowered(word)||likeness(core(x),word)>=0.5;}))++n;
+    }
+    return n;
+}
+
+bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,const StillThere& stillThere,const StillThere& lettersThere,const StillThere& lettersChanged){
     bool changed=false;
     for(auto& e:entries_)e.block.resized=e.block.readNow=false;
     struct Pair{float score;size_t block,entry;};
@@ -1722,6 +1789,38 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         blockTaken[p.block]=entryTaken[p.entry]=true;
         const auto& b=blocks[p.block];
         auto& e=entries_[p.entry];
+        // Another text with much the same words (the description of the next item in a list: "Din's power has been infused into this magic..." /
+        // "Nayru's power has been infused into this magic..."). By its letters alone it passes for a misread of the text that was here. What
+        // tells it apart: letters of the old text have left the picture, or there are real words in it the old one had nothing like.
+        if(e.settled&&lowered(core(b.text))!=lowered(core(e.block.text))&&
+           (similarAtLeast(b.text,e.block.text,0.6)||partialOf(b.text,e.block.text)||partialOf(e.block.text,b.text))){
+            const bool left=lettersChanged&&lettersChanged(e.block);
+            if(left||novelWords(b.text,e.block.text)>=2){
+                const bool same=b.text==e.fresh;
+                e.freshReads=similarAtLeast(b.text,e.fresh,0.9)?e.freshReads+1:1;
+                e.fresh=b.text;++e.suspected;
+                e.block.missedReads=0;e.block.lastSeenMs=now;
+                if(!(same||(left&&(e.freshReads>=2||e.suspected>=3)))){
+                    // (a read of a part of it may be the old text with something in front of it: that one stays until it is sure)
+                    if(left&&!e.block.replaced&&!fragmentOf(b,e.block.text,e.block.u0,e.block.v0,e.block.u1,e.block.v1)){e.block.replaced=true;++e.block.swaps;}
+                    continue;
+                }
+                if(!e.block.replaced)++e.block.swaps;
+                e.block.text=e.candidate=b.text;e.candidateSince=now;e.good=sure;
+                e.block.u0=b.u0;e.block.v0=b.v0;e.block.u1=b.u1;e.block.v1=b.v1;
+                e.block.resized=e.block.readNow=true;e.block.replaced=false;
+                e.block.lines=b.lines;
+                if(b.lineH>0){e.lineHs.assign(1,b.lineH);if(std::fabs(b.lineH-e.block.lineH)>0.12f*e.block.lineH)e.block.lineH=b.lineH;}
+                if(b.hasColor){e.block.hasColor=true;e.block.rgb=b.rgb;}
+                e.extents.assign(1,{b.u0,b.v0,b.u1,b.v1});
+                e.tally.assign(1,{b.text,1});
+                e.passed.clear();e.piece.clear();e.fresh.clear();
+                e.alike=e.other=e.corrected=e.pieces=e.freshReads=e.suspected=0;
+                changed=true;
+                continue;
+            }
+        }
+        e.fresh.clear();e.freshReads=e.suspected=0;
         // A read of only part of the line says nothing new about where the block is, how big it is or what it says: it only shows
         // that the block is still there. (Taking its box made the box shrink and jump from read to read.)
         if(e.settled&&fragmentOf(b,e.block.text,e.block.u0,e.block.v0,e.block.u1,e.block.v1)){
@@ -1753,10 +1852,12 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         // a second read says so too): it must not count as seen again until the new one settles.
         if(!alikeNow){
             ++e.other;
-            if(e.block.missedReads>0||e.other>=2)e.block.replaced=true;
+            if(e.block.missedReads>0||e.other>=2||(lettersChanged&&lettersChanged(e.block)))e.block.replaced=true;
         }else{e.other=0;e.block.replaced=false;}
         e.alike=similarAtLeast(b.text,e.candidate,0.9)?e.alike+1:0;
-        takeExtent(e,b);
+        // (a read that lost letters at an end has a box that is too short by them: no measure of the text's)
+        const bool cut=e.settled&&b.text.size()+1<e.block.text.size()&&b.u0>=e.block.u0-edgeTolU(b.lineH)&&b.u1<=e.block.u1+edgeTolU(b.lineH);
+        if(!cut)takeExtent(e,b);
         // (a read that ran into something else is no measure of the letters' height and colour either)
         const bool fits=sameExtent(b,e.block);
         // the line height is the median word height of a read and moves by a pixel or two between reads: it only changes
@@ -1801,6 +1902,7 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         // One read with something more in it (scenery, a button's icon), and the next has the text as it was: nothing grew.
         else if(e.settled&&e.candidate.size()>e.block.text.size()&&likeness(b.text,e.block.text)>likeness(b.text,e.candidate)){e.candidate=e.block.text;e.candidateSince=now;}
         if(takeReading(e,b.text))changed=true;
+        if(b.text.size()+1>=e.candidate.size())e.whole={b.u0,b.v0,b.u1,b.v1};
         // (a whole sentence read letter for letter the same twice is no noise, however unsure the reads are of the rest of the picture)
         const bool same=e.alike>=1&&b.text==e.candidate&&saidLine(b.text,{});
         const int64_t wait=sure||same||e.alike>=2?stableMs:stableMs*3;
@@ -1814,9 +1916,10 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
             for(auto& [text,at]:e.passed)if(now-at<=3000)e.block.passed.push_back(std::move(text)); // (later than that it is history)
             e.block.passedCount+=e.block.passed.size();
             e.passed.clear();
-            // the box of the new text is the box it is read with (a box taken while the text was still being typed is too short)
-            e.block.u0=b.u0;e.block.v0=b.v0;e.block.u1=b.u1;e.block.v1=b.v1;e.block.resized=true;
-            e.extents.assign(1,{b.u0,b.v0,b.u1,b.v1});
+            // the box of the new text is the box it is read with (a box taken while the text was still being typed is too short, and so is that
+            // of a read that lost the beginning: "n's Fire")
+            e.block.u0=e.whole.u0;e.block.v0=e.whole.v0;e.block.u1=e.whole.u1;e.block.v1=e.whole.v1;e.block.resized=true;
+            e.extents.assign(1,e.whole);
             if(!first&&b.lineH>0){e.lineHs.assign(1,b.lineH);if(std::fabs(b.lineH-e.block.lineH)>0.12f*e.block.lineH)e.block.lineH=b.lineH;}
             if(first){e.settled=true;e.order=++orderCounter_;}
             changed=true;
@@ -1883,6 +1986,7 @@ bool BlockTracker::feed(const std::vector<Block>& blocks,bool sure,int64_t now,c
         e.block.hasColor=blocks[b].hasColor;e.block.rgb=blocks[b].rgb;
         e.lineHs.assign(1,blocks[b].lineH);
         e.extents.assign(1,{blocks[b].u0,blocks[b].v0,blocks[b].u1,blocks[b].v1});
+        e.whole=e.extents[0];
         e.tally.assign(1,{blocks[b].text,1});
         e.candidate=blocks[b].text;e.candidateSince=now;e.good=sure;
         entries_.push_back(std::move(e));
