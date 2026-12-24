@@ -43,6 +43,8 @@ and the affected files will be removed.
   and lines that change faster than they are translated are queued and shown in order. A chat model's reply is not taken for a translation. The C key reads faster and its translation no longer flickers.
 - Overlay on source starts with new defaults (2.2.6-mf.4): text size matching the source, no limit on the blocks, 0.0 s hold, black or white text by the source's brightness, smudge background, no shadow, a 1 px outline of colour Auto.
   Choices you made earlier are kept.
+- Overlay on source holds still (2.2.6-mf.4): labels over a moving picture no longer jump, change size, pile up or change their wording from read to read; the description of the next item in a list replaces the
+  last one's translation even when the two are worded much alike; coloured words inside a white sentence are read in their place. English text is checked against the Windows spelling dictionary when it is installed.
 
 ## Known limits
 - Maintainer tested on one LCC5046B card at 1080p60 (the four formats) with an earlier
