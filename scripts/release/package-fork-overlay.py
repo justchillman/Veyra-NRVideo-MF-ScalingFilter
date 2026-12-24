@@ -7,8 +7,22 @@ official donor ZIP; each replaced file's donor hash is recorded in the manifest.
 import argparse, hashlib, json, shutil, zipfile
 from pathlib import Path
 
-DONOR = "33570e6958582fc73304f470ec5e0d1b88c1d7225cb042a5ee521b286eca5e4e"
-ROOT = "Veyra-2.2.5-NVIDIA-win64-portable"
+# The official 2.2.5 packages. The files this fork replaces are byte-identical in both; only the GPU runtimes differ.
+DONORS = {"NVIDIA": "33570e6958582fc73304f470ec5e0d1b88c1d7225cb042a5ee521b286eca5e4e",
+          "AMD": "64e59f6b8cddc4e131ef4b3237a3198965ffe9f8728fc97e6f1b4c491b5f1b52"}
+
+
+def for_flavor(text, flavor):
+    """The fork notices name the NVIDIA donor; the AMD package names its own."""
+    if flavor == "NVIDIA":
+        return text
+    for a, b in ((DONORS["NVIDIA"], DONORS[flavor]), ("Veyra-2.2.5-NVIDIA", f"Veyra-2.2.5-{flavor}"),
+                 ("2.2.5 (NVIDIA portable package)", f"2.2.5 ({flavor} portable package)"),
+                 ("2.2.5 NVIDIA ZIP", f"2.2.5 {flavor} ZIP"),
+                 ("Only the NVIDIA 2.2.5 portable package is supported.", f"Only the {flavor} 2.2.5 portable package is supported.")):
+        text = text.replace(a, b)
+    return text + (f"\n**{flavor} package:** the fork files are the same as in the NVIDIA package. The maintainer has no {flavor} GPU: "
+                   f"nothing here was run on {flavor} hardware.\n")
 
 
 def sha(path_or_bytes):
@@ -21,6 +35,7 @@ def sha(path_or_bytes):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--donor", type=Path, required=True)
+    ap.add_argument("--flavor", choices=sorted(DONORS), default="NVIDIA")
     ap.add_argument("--player", type=Path, required=True)
     ap.add_argument("--launcher", type=Path, required=True)
     ap.add_argument("--repo", type=Path, required=True)
@@ -30,6 +45,7 @@ def main():
     ap.add_argument("--version", required=True)
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
+    DONOR, ROOT = DONORS[a.flavor], f"Veyra-2.2.5-{a.flavor}-win64-portable"
     if sha(a.donor) != DONOR:
         raise SystemExit("donor ZIP hash mismatch")
     sources = {"app/veyra_qml_ui.exe": a.player, "Veyra.exe": a.launcher}
@@ -77,7 +93,7 @@ def main():
         shutil.copy2(sources[rel], t)
     here = Path(__file__).resolve().parent
     shutil.copy2(here / "Apply-Veyra-MF-Overlay.ps1", stage / "Apply-Veyra-MF-Overlay.ps1")
-    shutil.copy2(here / "FORK-NOTICE.md", stage / "FORK-NOTICE.md")
+    (stage / "FORK-NOTICE.md").write_bytes(for_flavor((here / "FORK-NOTICE.md").read_bytes().decode("utf-8"), a.flavor).encode("utf-8"))
     shutil.copy2(a.repo / "LICENSE", stage / "LICENSE")
     (stage / "OVERLAY-MANIFEST.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
     with zipfile.ZipFile(a.out, "w", zipfile.ZIP_DEFLATED) as z:
