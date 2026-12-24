@@ -56,10 +56,12 @@ DialogLayer {
     readonly property var subtitleLineOptions: [{id: "1", label: "1"}, {id: "2", label: "2"}, {id: "3", label: "3"}]
     readonly property int subtitleSize: veyra.preferences.liveSubtitleSize || veyra.preferences.subtitleSize || 22
     readonly property color subtitleColor: veyra.preferences.liveSubtitleColor || "#ffffff"
+    // -1 (or never chosen): the usual one of the chosen way of showing (Overlay on source: no shadow, outline colour Auto)
     readonly property real subtitleShadow: (veyra.preferences.liveSubtitleShadow ?? -1) >= 0
-        ? veyra.preferences.liveSubtitleShadow : ((veyra.preferences.subtitleOutline ?? 2) > 0 ? 1.8 : 0)
-    // -1: the usual thin border
+        ? veyra.preferences.liveSubtitleShadow : overlayChosen ? 0 : ((veyra.preferences.subtitleOutline ?? 2) > 0 ? 1.8 : 0)
     readonly property real subtitleOutline: (veyra.preferences.liveSubtitleOutline ?? -1) >= 0 ? veyra.preferences.liveSubtitleOutline : 1
+    readonly property int outlineColor: (veyra.preferences.liveSubtitleOutlineColor ?? -1) >= 0
+        ? veyra.preferences.liveSubtitleOutlineColor : overlayChosen ? 2 : 0
     readonly property int subtitleLines: Math.min(3, Math.max(1,
         veyra.preferences.liveSubtitleLines || (veyra.preferences.subtitleLines ?? 2)))
     property bool editingColor: false
@@ -71,12 +73,12 @@ DialogLayer {
     readonly property bool overlayAvailable: screenSource
     readonly property bool overlayChosen: positionMode === 2
     readonly property bool overlayOn: overlayChosen && overlayAvailable
-    readonly property int overlayBackground: veyra.preferences.liveOverlayBackground ?? 0
+    readonly property int overlayBackground: veyra.preferences.liveOverlayBackground ?? 3
     readonly property int overlayOpacity: veyra.preferences.liveOverlayBackgroundOpacity ?? 85
     readonly property int overlayFontMode: veyra.preferences.liveOverlayFontMode ?? 0
-    readonly property int overlayMaxBlocks: veyra.preferences.liveOverlayMaxBlocks ?? 32
+    readonly property int overlayMaxBlocks: veyra.preferences.liveOverlayMaxBlocks ?? 0
     readonly property real captureShow: veyra.preferences.captureShowSeconds ?? 2.5
-    readonly property real overlayHold: veyra.preferences.liveOverlayHoldSeconds ?? 0.8
+    readonly property real overlayHold: veyra.preferences.liveOverlayHoldSeconds ?? 0
     readonly property var positionOptions: [{id:"0",label:qsTr("自动")},{id:"1",label:qsTr("自定义位置")},
         {id:"2",label:qsTr("覆盖在原文上"),disabled:!overlayAvailable}]
     readonly property var localModelOptions: [{id: "", label: qsTr("Qwen2.5 1.5B（内置）")}].concat(
@@ -742,7 +744,7 @@ DialogLayer {
             hint: qsTr("原文文字偏亮时译文用白色，偏暗时用黑色（只用黑白，其他颜色更难读）；判断不出时用上面设置的文字颜色。配合“描边颜色：自动”效果最好。")
             VSwitch {
                 objectName: "live-overlay-source-color"
-                checked: veyra.preferences.liveSubtitleSourceColor ?? false
+                checked: veyra.preferences.liveSubtitleSourceColor ?? true
                 onToggled: value => veyra.setPreference("liveSubtitleSourceColor", value)
             }
         }
@@ -852,7 +854,7 @@ DialogLayer {
             VSelect {
                 objectName: "live-subtitle-outline-color"
                 options: root.outlineColorOptions
-                value: (options.find(o => Number(o.id) === (veyra.preferences.liveSubtitleOutlineColor ?? 0)) ?? options[0]).label
+                value: (options.find(o => Number(o.id) === root.outlineColor) ?? options[0]).label
                 onPicked: id => veyra.setPreference("liveSubtitleOutlineColor", Number(id))
             }
         }
@@ -879,15 +881,15 @@ DialogLayer {
                 veyra.setPreference("liveSubtitleColor", "#ffffff")
                 veyra.setPreference("liveSubtitleShadow", -1)
                 veyra.setPreference("liveSubtitleOutline", -1)
-                veyra.setPreference("liveSubtitleOutlineColor", 0)
-                veyra.setPreference("liveSubtitleSourceColor", false)
+                veyra.setPreference("liveSubtitleOutlineColor", -1)
+                veyra.setPreference("liveSubtitleSourceColor", true)
                 veyra.setPreference("liveSubtitleLines", 0)
                 veyra.setPreference("liveOverlayFontMode", 0)
-                veyra.setPreference("liveOverlayMaxBlocks", 32)
-                veyra.setPreference("liveOverlayHoldSeconds", 0.8)
+                veyra.setPreference("liveOverlayMaxBlocks", 0)
+                veyra.setPreference("liveOverlayHoldSeconds", 0)
                 veyra.setPreference("liveOverlayFollow", true)
                 veyra.setPreference("liveOverlayOcrDetail", 1)
-                veyra.setPreference("liveOverlayBackground", 0)
+                veyra.setPreference("liveOverlayBackground", 3)
                 veyra.setPreference("liveOverlayBlurStrength", 50)
                 veyra.setPreference("liveOverlayBackgroundOpacity", 85)
             }

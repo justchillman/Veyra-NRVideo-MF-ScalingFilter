@@ -186,10 +186,10 @@ void QmlPlayerBridge::tickSubtitles() {
     // chosen region of the presented picture only while this source is on.
     // "Overlay on source" (liveSubtitlePosition 2): used with the screen text source, in any Area to read;
     // otherwise LiveTranslation draws the usual caption (Auto) and the preference is left as it is.
-    const double overlayHold = i.prefs.contains("liveOverlayHoldSeconds") ? i.prefs.value("liveOverlayHoldSeconds").toDouble() : 0.8;
+    const double overlayHold = i.prefs.contains("liveOverlayHoldSeconds") ? i.prefs.value("liveOverlayHoldSeconds").toDouble() : 0.0;
     liveTranslation_->setCaptureShowMs(int(std::lround((i.prefs.contains("captureShowSeconds") ? i.prefs.value("captureShowSeconds").toDouble() : 2.5) * 1000.0)));
     liveTranslation_->setOverlay(!gameSubEnabled() && i.prefInt("liveSubtitlePosition", 0) == 2, int(std::lround(overlayHold * 1000.0)),
-                                i.prefInt("liveOverlayMaxBlocks", 32));
+                                i.prefInt("liveOverlayMaxBlocks", 0)); // 0: no limit
     const bool screenText = !gameSubEnabled() && liveTranslation_->screenTextWanted();
     engine::ScreenTextOptions screenOptions;
     if (screenText) {
@@ -536,19 +536,22 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
     const int liveShadow = i.prefInt("liveSubtitleShadow", -1);
     // Overlay on source: the translation can be black or white by the brightness of its source letters (liveSubtitleSourceColor); the border can be black, white or whichever of the two
     // contrasts with the letters (dark letters get a white border, light letters a black one).
-    const bool liveSourceColor = i.prefBool("liveSubtitleSourceColor", false);
-    const int liveOutlineColor = std::clamp(i.prefInt("liveSubtitleOutlineColor", 0), 0, 2);
-    const auto outlineFor = [&](uint32_t fillRgb) -> std::optional<uint32_t> {
-        if (liveOutlineColor == 0) return std::nullopt; // black, as before
-        if (liveOutlineColor == 1) return 0xFFFFFFu;
+    const bool liveSourceColor = i.prefBool("liveSubtitleSourceColor", true);
+    // -1 (and never chosen): the usual one of the way of showing. Overlay on source: no shadow, a 1 px border of colour Auto.
+    // The caption (Auto, Custom position): the view's shadow and border, black.
+    const int liveOutlineColor = std::clamp(i.prefInt("liveSubtitleOutlineColor", -1), -1, 2);
+    const auto outlineFor = [&](uint32_t fillRgb, int usual) -> std::optional<uint32_t> {
+        const int choice = liveOutlineColor < 0 ? usual : liveOutlineColor;
+        if (choice == 0) return std::nullopt; // black, as before
+        if (choice == 1) return 0xFFFFFFu;
         return autoOutline(fillRgb);
     };
-    const int liveOutline = i.prefInt("liveSubtitleOutline", -1); // -1: the usual thin border; 0..8: an opaque black one of this thickness
+    const int liveOutline = i.prefInt("liveSubtitleOutline", -1); // -1: the usual one (above); 0..8: an opaque black one of this thickness
     const int liveLines = i.prefInt("liveSubtitleLines", 0);
     // Overlay on source: each translation is drawn over the box its source text was read from
     // (the rasterizer maps it with the current view, so fullscreen, zoom, pan and rotation keep it in place).
     if (!gameSub && liveTranslation_->overlayActive()) {
-        view.overlayBackground = std::clamp(i.prefInt("liveOverlayBackground", 0), 0, 3);
+        view.overlayBackground = std::clamp(i.prefInt("liveOverlayBackground", 3), 0, 3); // smudge
         view.overlayOpacity = std::clamp(i.prefInt("liveOverlayBackgroundOpacity", 85), 0, 100);
         view.overlayFontMode = std::clamp(i.prefInt("liveOverlayFontMode", 0), 0, 1);
         view.overlayBlurStrength = std::clamp(i.prefInt("liveOverlayBlurStrength", 50), 10, 100);
@@ -562,9 +565,9 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
             const uint32_t fill = liveSourceColor ? sourceLetterRgb(c.hasColor, c.rgb, liveRgb) : liveRgb; // black or white only
             line.style.primary = (0xffu << 24) | fill;
             line.scaleOverride = liveScale;
-            if (liveShadow >= 0) line.shadowOffset = std::min(liveShadow, 8);
-            if (liveOutline >= 0) line.outlineThickness = std::min(liveOutline, 8);
-            line.outlineRgb = outlineFor(fill);
+            line.shadowOffset = liveShadow >= 0 ? std::min(liveShadow, 8) : 0;
+            line.outlineThickness = liveOutline >= 0 ? std::min(liveOutline, 8) : 1;
+            line.outlineRgb = outlineFor(fill, 2);
             line.maximumLines = 0; // the translation covers its whole source: no line limit here
             line.anchor = SubtitleAnchor{c.box.left(), c.box.top(), c.box.right(), c.box.bottom(), c.lines, c.lineHeight};
             draw.push_back(std::move(line));
@@ -627,7 +630,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
             line.scaleOverride = liveScale * scale;
             if (liveShadow >= 0) line.shadowOffset = std::min(liveShadow, 8);
             if (liveOutline >= 0) line.outlineThickness = std::min(liveOutline, 8);
-            line.outlineRgb = outlineFor(liveRgb);
+            line.outlineRgb = outlineFor(liveRgb, 0);
             line.maximumLines = lines;
             draw.push_back(std::move(line));
         };

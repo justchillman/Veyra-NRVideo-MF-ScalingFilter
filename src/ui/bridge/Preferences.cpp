@@ -401,7 +401,7 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
         {"gameSubPolicePosition", {0, 1}},
         {"gameSubLyricsSize", {0, 2}}, {"gameSubLyricsEnabled", {0, 1}}, {"gameSubLyricsPosition", {0, 3}},
         {"liveSubtitlePosition", {0, 2}}, {"liveSubtitleX", {0, 100}}, {"liveSubtitleY", {0, 100}},
-        {"liveSubtitleSize", {0, 56}}, {"liveSubtitleShadow", {-1, 8}}, {"liveSubtitleOutline", {-1, 8}}, {"liveSubtitleOutlineColor", {0, 2}}, {"liveSubtitleLines", {0, 3}},
+        {"liveSubtitleSize", {0, 56}}, {"liveSubtitleShadow", {-1, 8}}, {"liveSubtitleOutline", {-1, 8}}, {"liveSubtitleOutlineColor", {-1, 2}}, {"liveSubtitleLines", {0, 3}},
         // Live translation, "Overlay on source" (liveSubtitlePosition 2): background 0 text only / 1 blur / 2 black box / 3 smudge,
         // its opacity (percent), and the text size: 0 the Font size above, 1 follows the source text.
         {"liveOverlayBackground", {0, 3}}, {"liveOverlayBackgroundOpacity", {0, 100}}, {"liveOverlayFontMode", {0, 1}}, {"liveOverlayMaxBlocks", {0, 32}}, {"liveOverlayBlurStrength", {10, 100}}, {"liveOverlayOcrDetail", {0, 2}},
