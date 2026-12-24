@@ -41,6 +41,8 @@ and the affected files will be removed.
 - Screen translation reworked (2.2.6-mf.3), one core for the live translation (every area to read, as a caption or over the source) and the C key: several looks at the picture are put together word by word;
   the lines of a sentence are translated as one text, list entries and two-line titles are kept apart; white subtitles over a moving picture are read. The next line of a dialogue never gets the old translation,
   and lines that change faster than they are translated are queued and shown in order. A chat model's reply is not taken for a translation. The C key reads faster and its translation no longer flickers.
+- Overlay on source starts with new defaults (2.2.6-mf.4): no limit on the blocks, 0.0 s hold, black or white text by the source's brightness, smudge background, no shadow, a 1 px outline of colour Auto.
+  Choices you made earlier are kept.
 
 ## Known limits
 - Maintainer tested on one LCC5046B card at 1080p60 (the four formats) with an earlier
