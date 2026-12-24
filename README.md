@@ -24,7 +24,7 @@
 <!-- veyra-creator-and-tutorials:end -->
 
 <!-- veyra-main-pr-integration -->
-**Veyra-NRVideo-MF 2.2.6-mf.2** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.6-mf.2) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
+**Veyra-NRVideo-MF 2.2.6-mf.3** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.6-mf.3) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
 
 
 ### Windows Video Player and Game Console Capture
@@ -157,7 +157,7 @@ DirectShow has no 4K60 NV12 mode on this card. The DirectShow "device → callba
 
 Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately. Only the **NVIDIA** 2.2.5 portable package is built by this fork.
 
-1. Download `Veyra-MF-2.2.6-mf.2-NVIDIA-win64-portable.zip` from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt`.
+1. Download `Veyra-MF-2.2.6-mf.3-NVIDIA-win64-portable.zip` from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt`.
 2. Extract to a **new folder** and run `Veyra.exe`. Do not extract over an existing Veyra folder.
 3. Alternative: use the small overlay ZIP with `Apply-Veyra-MF-Overlay.ps1` and the official upstream 2.2.5 NVIDIA ZIP.
 
@@ -198,6 +198,7 @@ Choose a supported FG backend/multiplier and check cadence, display sync, low-qu
 ### Live translation and one-shot screen translation
 
 - **Live:** In **Live translation**, select the on-screen text source and **Overlay on source** to place translations over the original text. Choose **Whole picture**, a subtitle band or **Custom Area**. The settings dialog outlines the read area on the preview and can be dragged by its title bar. Moving text can be followed, and animated dots mark blocks waiting for translation. Press **S** to hide or show live translations.
+- **Sentences and dialogues:** The lines of a sentence are translated as one text, in every read area, as a caption or over the source. When a dialogue changes faster than it can be translated, its lines are queued and shown in order. For fast dialogue, a subtitle band or **Custom Area** is read more often than **Whole picture**.
 - **On demand:** Press **C** to translate the current picture once, even with live translation off. If live OCR is reading part of the picture, **C** skips its area to avoid duplicate boxes. When live OCR is already reading **Whole picture**, **C** is unavailable.
 - **Display time:** Adjust **Screen translation display time** separately from the live overlay’s **Keep translation after source disappears** setting. A tap starts the timer when the translation appears. If you hold **C** while it appears, the timer starts when you release the key. Shortcuts can be changed in **Settings → Shortcuts**.
 
