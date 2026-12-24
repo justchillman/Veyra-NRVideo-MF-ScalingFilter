@@ -47,6 +47,7 @@ struct Seed {
     Gray tmpl;
     int tx=0,ty=0;
     Box box;
+    bool resized=false; // the box is another one than before (not the scatter of the reads): it is taken as it is
 };
 
 // Picture pixels per brightness cell: keeps the picture at most ~1280 cells wide.

@@ -147,6 +147,22 @@ struct Block {
 // (Otsu); the letters are the smaller group (a box is mostly background) and the colour is the mean of its purest pixels (not the blended
 // edges). False when the two groups are not clearly apart (no contrast, a photo) or the box is too small.
 bool estimateTextColor(const Crop& crop,int x0,int y0,int x1,int y1,uint32_t& rgb,bool* lighter=nullptr); // lighter: than their background
+// The strokes of a text as they were in the picture when it was read. Whether the text is still there is asked of those pixels alone: they are
+// still as bright as the letters, and the ones right beside them are not. What moves behind the letters (water, leaves, a character) does not
+// count, whereas the brightness of the whole box changes with it.
+struct Glyphs {
+    int x=0,y=0,w=0,h=0; // the box, in crop pixels
+    int level=0;         // brightness between the background and the letters
+    bool lighter=true;   // letters lighter than their background
+    std::vector<uint8_t> ink;
+    size_t learned=0;    // pixels of ink when it was learned
+    bool learn(const Crop& crop,int left,int top,int right,int bottom);
+    // The same strokes with the box's corner at (left,top). refine: pixels that are lit no more are taken out of the strokes (scenery that
+    // was as bright as the letters when the text was read).
+    bool present(const Crop& crop,int left,int top,bool refine);
+private:
+    bool inked(const Crop& crop,int px,int py)const;
+};
 // Relative brightness 0..255 of 0xRRGGBB (Rec. 709 weights on the encoded values).
 int colorBrightness(uint32_t rgb);
 int colorDistance(uint32_t a,uint32_t b); // largest difference of one channel
@@ -187,16 +203,26 @@ struct TrackedBlock {
     bool replaced=false; // another text is where it was (it is not settled yet): this one has left, although something is still read there
     uint32_t missedReads=0; // consecutive reads without it; 0: seen in the latest read
     int64_t lastSeenMs=0;
+    bool readNow=false; // the latest read has this text (not only a part of it, something else at its place, or nothing)
+    bool resized=false; // the latest read changed the box (its size, or a jump), not only confirmed it
 };
+// The read box of a block is about as large as the followed one: it can say where the block is. A read that ran into the scenery or into
+// the text beside it (or lost an end of the line) cannot.
+bool sameExtent(const Block& read,const TrackedBlock& block);
 class BlockTracker {
 public:
     int64_t stableMs=300,retainMs=6000,dropUnsettledMs=800;
     size_t maxBlocks=16;
+    // Set by the owner: true for a word of the language on screen (letters only). Of two readings of one word the one that is a word is taken
+    // sooner ("Conversation" for "Cpnversatiori"), and never the other way round.
+    std::function<bool(const std::wstring&)> isWord;
     // One reading at nowMs (an empty list: nothing read). True when a block appeared, left or changed its text.
     // stillThere: asked about a settled block this reading did not find; true when the picture where it is still looks
     // as it did when the block was last read (the OCR missed it: it is counted as seen, nothing is read again).
+    // lettersThere: true only when the very strokes of the block's letters are still in the picture (Glyphs): what is read there as another
+    // text is then a misread. (stillThere may be true for an empty dialogue box.)
     using StillThere=std::function<bool(const TrackedBlock&)>;
-    bool feed(const std::vector<Block>& blocks,bool sure,int64_t nowMs,const StillThere& stillThere={});
+    bool feed(const std::vector<Block>& blocks,bool sure,int64_t nowMs,const StillThere& stillThere={},const StillThere& lettersThere={});
     // Settled blocks only, in the order they appeared.
     std::vector<TrackedBlock> shown()const;
     // Where a followed block is now (it moved since it was read): the next read is matched against this box.
@@ -213,10 +239,18 @@ private:
         int alike=0; // reads in a row that said nearly the same as the candidate
         int other=0; // reads in a row that found another text here than the settled one
         bool settled=false;
-        bool pending=false;
-        float pu0=0,pv0=0,pu1=0,pv1=0; // a box change seen once, waiting for a second read to agree
+        struct Extent{float u0=0,v0=0,u1=0,v1=0;};
+        std::vector<Extent> extents; // the boxes of the latest reads of this text, the newest last: the block's box is the one most of them have
+        std::vector<std::pair<std::wstring,int>> tally; // how often this text was read which way: the reading most of them have is the text
+        int corrected=0;    // how often a more frequent reading took the place of the text
+        std::wstring piece; // the latest read, when it was only a part of the text...
+        int pieces=0;       // ...and how many reads in a row said just that
+        int glued=0;        // reads in a row that ran this block and the one beside it together
         uint64_t order=0;
     };
+    static void takeExtent(Entry& entry,const Block& read);
+    bool takeReading(Entry& entry,const std::wstring& text)const;
+    int strangeIn(const std::wstring& text)const; // letters in what is no word of the dictionary (0 without one)
     std::vector<Entry> entries_;
     uint64_t nextId_=1,orderCounter_=0;
 };

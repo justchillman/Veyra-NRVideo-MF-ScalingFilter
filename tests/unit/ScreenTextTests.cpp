@@ -482,9 +482,13 @@ void blockTracker() {
     for (const auto* r : reads) { n.feed({blk(r, .69f, .76f, .81f, .78f)}, true, at); at += 600; }
     check(n.shown().size() == 1 && n.shown()[0].missedReads == 0, "noisy reads of one HUD text settle as one block");
     const auto noisyId = n.shown().empty() ? 0 : n.shown()[0].id;
-    const auto noisyText = n.shown().empty() ? std::wstring() : n.shown()[0].text;
-    for (const auto* r : reads) { n.feed({blk(r, .69f, .76f, .81f, .78f)}, true, at); at += 600; }
-    check(n.shown().size() == 1 && n.shown()[0].id == noisyId && n.shown()[0].text == noisyText, "and later variants neither replace the text nor the block");
+    auto noisyText = n.shown().empty() ? std::wstring() : n.shown()[0].text;
+    int noisyChanges = 0;
+    for (int round = 0; round < 5; ++round) for (const auto* r : reads) {
+        n.feed({blk(r, .69f, .76f, .81f, .78f)}, true, at); at += 600;
+        if (n.shown().size() == 1 && n.shown()[0].text != noisyText) { ++noisyChanges; noisyText = n.shown()[0].text; }
+    }
+    check(n.shown().size() == 1 && n.shown()[0].id == noisyId && noisyChanges <= 1, "later variants do not replace the block, and its text at most once (by the word read most often)");
     check(textScore(L"Switch AL to Playbac") > textScore(L"Switch AL to F.layoac") && textScore(L"Playbac") > textScore(L"Play\u00F6ac"), "cleaner readings score higher");
     // words read with a foreign letter in them are not sent to the translator
     auto garbled = groupBlocks({::w(L"Switch", 10, 100, 90, 0), ::w(L"to", 110, 100, 30, 0), ::w(L"Play\u00F6ac", 150, 100, 110, 0)}, FrameMap{0, 0, 1, 1920, 1080});
@@ -573,6 +577,108 @@ void blockTracker() {
     v.reset();
     check(v.shown().empty(), "reset clears");
 }
+// A button's label at the edge of a moving picture, read a few times a second (a recorded game: "Hide (L)   Conversation Log (Y)"): the reads
+// spell it differently, run it into the label beside it, or take a leaf for a letter. Its box, its line height and its text must hold still.
+void steadyLabels() {
+    const auto label = [](const wchar_t* text, float u0, float v0, float u1, float v1, float lh) { Block b = blk(text, u0, v0, u1, v1); b.lineH = lh; return b; };
+    const Block hide = label(L"Hide", .767f, .961f, .796f, .981f, .0194f);
+    const auto log = [&](const wchar_t* text) { return label(text, .846f, .958f, .954f, .988f, .0287f); };
+    BlockTracker t;
+    int64_t at = 0;
+    const auto feed = [&](std::vector<Block> b) { t.feed(b, false, at); at += 400; };
+    feed({log(L"Cpnversatiori Log"), hide}); feed({log(L"Conversation Log"), hide}); feed({log(L"Conversatiori Log"), hide}); feed({log(L"Cpnversatiori Log"), hide});
+    check(t.shown().size() == 2, "labels: both settle");
+    const auto start = t.shown();
+    const auto steady = [&] {
+        const auto now = t.shown();
+        if (now.size() != start.size()) return false;
+        for (size_t i = 0; i < now.size(); ++i)
+            if (now[i].id != start[i].id || now[i].missedReads || now[i].replaced || now[i].lineH != start[i].lineH ||
+                now[i].u0 != start[i].u0 || now[i].v0 != start[i].v0 || now[i].u1 != start[i].u1 || now[i].v1 != start[i].v1) return false;
+        return true;
+    };
+    bool held = true;
+    feed({label(L"\u00BBuSHidea\u2022 Nf:onversagioti Log", .727f, .952f, .959f, .991f, .0343f)}); held = held && steady();
+    feed({label(L"Hide & qpnversationvog", .751f, .956f, .954f, .990f, .0315f)}); held = held && steady();
+    check(held, "labels: two read as one line, twice in a row: neither moves, grows or goes");
+    feed({log(L"Conversation Log"), hide});
+    feed({log(L"Conversation Log"), label(L"Sy .,Hide,", .728f, .951f, .800f, .990f, .0315f)}); held = held && steady();
+    check(held, "labels: a leaf read as letters beside one does not widen it");
+    for (int i = 0; i < 4; ++i) feed({log(L"Conversation Log"), hide});
+    const auto textOf = [&] { for (const auto& b : t.shown()) if (b.u0 > .8f) return b.text; return std::wstring(); };
+    check(textOf() == L"Conversation Log" && steady(), "labels: the reading that comes most often takes the place of the first one");
+    int changes = 0; std::wstring last = textOf();
+    for (int i = 0; i < 40; ++i) { feed({log(i % 5 < 3 ? L"Cpnversatiori Log" : L"Conversation Log"), hide}); if (textOf() != last) { ++changes; last = textOf(); } }
+    check(changes <= 1, "labels: two readings about as frequent do not take turns");
+    {
+        BlockTracker d; // with a dictionary: the reading that is a word is taken sooner, and never given up for one that is not
+        d.isWord = [](const std::wstring& word) { return word == L"Conversation" || word == L"Log"; };
+        for (int i = 0; i < 4; ++i) d.feed({log(L"Cpnversatiori Log")}, false, i * 400);
+        check(d.shown().size() == 1 && d.shown()[0].text == L"Cpnversatiori Log", "dictionary: nothing better was read yet");
+        d.feed({log(L"Conversation Log")}, false, 1600); d.feed({log(L"Conversation Log")}, false, 2000);
+        check(d.shown()[0].text == L"Conversation Log", "dictionary: the word is taken when it was read twice");
+        for (int i = 0; i < 40; ++i) d.feed({log(i % 5 ? L"Conyersatiori Log" : L"Conversation Log")}, false, 2400 + i * 400);
+        check(d.shown()[0].text == L"Conversation Log", "dictionary: and kept, however often it is misread");
+    }
+    {
+        BlockTracker d; // torn in two words at first; the later reads all have it whole, each with another letter off
+        d.isWord = [](const std::wstring& word) { return word == L"Conversation" || word == L"Log" || word == L"ion"; };
+        for (int i = 0; i < 4; ++i) d.feed({log(L"Conversa ion Log")}, false, i * 400);
+        const wchar_t* later[] = {L"Conversation Cog", L"Conyersation Log", L"Conversation Sog", L"Conversatiori Log"};
+        for (int i = 0; i < 4; ++i) d.feed({log(later[i])}, false, 1600 + i * 400);
+        check(d.shown().size() == 1 && d.shown()[0].text == L"Conversation Log", "dictionary: a torn word is put together from reads that each have another letter off");
+    }
+    // two labels that really became one line are believed after a while
+    const Block one = label(L"Hide Conversation Log", .767f, .958f, .954f, .988f, .0287f);
+    for (int i = 0; i < 14; ++i) feed({one});
+    bool whole = false;
+    for (const auto& b : t.shown()) whole = whole || (b.u0 < .78f && b.u1 > .95f);
+    check(whole, "labels: a line that stays one line is one in the end");
+    // a sentence settled with scenery in it gets back to what is read from then on
+    BlockTracker s;
+    const Block good = label(L"You think the Great Deku Tree's child will be just like the Great Deku Tree when he grows up?", .286f, .784f, .714f, .871f, .0296f);
+    const Block bad = label(L"child be just You think the Great Deku Tree's child will be just like the Great Deku Tree when he grows up? like the Great", .286f, .720f, .742f, .926f, .0296f);
+    for (int i = 0; i < 3; ++i) s.feed({good}, false, i * 400);
+    s.feed({bad}, false, 1200); s.feed({good}, false, 1600); s.feed({good}, false, 2000); s.feed({good}, false, 2400); s.feed({good}, false, 2800);
+    check(s.shown().size() == 1 && s.shown()[0].text == good.text && near(s.shown()[0].v0, .784), "sentence: one read with scenery in it changes nothing");
+    BlockTracker s2;
+    for (int i = 0; i < 4; ++i) s2.feed({bad}, false, i * 400);
+    for (int i = 4; i < 10; ++i) s2.feed({good}, false, i * 400);
+    check(s2.shown().size() == 1 && s2.shown()[0].text == good.text && near(s2.shown()[0].v0, .784), "sentence: settled with scenery in it, it is put right");
+    // misread as something else while its strokes are in the picture: the same text; without them it is another one
+    for (const bool there : {true, false}) {
+        BlockTracker m;
+        for (int i = 0; i < 4; ++i) m.feed({log(L"Conversation Log")}, false, i * 400);
+        const auto letters = [&](const TrackedBlock&) { return there; };
+        for (int i = 4; i < 8; ++i) m.feed({log(L"Q#rsj-@4 xx")}, false, i * 400, {}, letters);
+        check(m.shown().size() == 1 && (m.shown()[0].text == L"Conversation Log") == there, there ? "misread while its letters are there: still the text" : "another text when they are not");
+    }
+}
+
+// The strokes of a text over a picture that moves behind it.
+void glyphs() {
+    const auto picture = [](int shift, int text, bool flash = false) { // text 0: none, 1: one row of strokes, 2: another
+        Crop c; c.w = 240; c.h = 60; c.rgba.assign(size_t(c.w) * c.h * 4, 255);
+        for (uint32_t y = 0; y < c.h; ++y) for (uint32_t x = 0; x < c.w; ++x) {
+            int v = flash ? 250 : 40 + int(((x + shift) / 7 * 37 + (y + shift) / 5 * 23) % 90);
+            const uint32_t step = text == 2 ? 17 : 12, bar = text == 2 ? 5 : 3;
+            if (text && y >= 16 && y < 44 && x >= 20 && x < 220 && (x % step < bar || (text == 1 ? y >= 28 && y < 31 && x % 24 < 12 : y < 19))) v = 240;
+            uint8_t* p = &c.rgba[(size_t(y) * c.w + x) * 4];
+            p[0] = p[1] = p[2] = uint8_t(v);
+        }
+        return c;
+    };
+    Glyphs g;
+    check(g.learn(picture(0, 1), 16, 12, 224, 48), "glyphs: strokes found");
+    bool held = true;
+    for (int s = 1; s < 40; s += 3) held = held && g.present(picture(s, 1), 16, 12, true);
+    check(held, "glyphs: the scenery behind the text moves: still there");
+    check(!g.present(picture(5, 0), 16, 12, false), "glyphs: the text went: not there");
+    check(!g.present(picture(5, 2), 16, 12, false), "glyphs: another text at the place: not there");
+    check(!g.present(picture(5, 0, true), 16, 12, false), "glyphs: a white flash is no text");
+    check(!g.present(picture(5, 1), 60, 40, false), "glyphs: past the edge of the picture: not there");
+}
+
 // Readings put together word by word, and paragraphs of games that set their lines far apart (measured on a capture card at 3840x2160:
 // letters 33 px high, a line every 83 px).
 void paragraphs() {
@@ -709,6 +815,8 @@ int main() {
     tracker();
     blocks();
     blockTracker();
+    steadyLabels();
+    glyphs();
     blockRelocate();
     partialReads();
     textColors();

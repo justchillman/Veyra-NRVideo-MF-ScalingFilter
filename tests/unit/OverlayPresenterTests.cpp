@@ -370,6 +370,15 @@ int main() {
             if (!v.empty() && !seen.ends_with(v[0].translation)) seen += v[0].translation;
         }
         check(seen == "T2" && q.visible().empty(), "fast dialogue: the last line, read once, is shown and nothing after it");
+        // a line whose source left while it stood still stays where it was for its time, whatever the follower takes for it by then
+        q.clear();
+        q.sync({src(1, "Line number 3")}, 0, 32, 0, 40000);
+        q.ready(1, "Line number 3", "T3");
+        q.sync({src(1, "Line number 3", .2f, .2f, .5f, .25f, 2, 500)}, 0, 32, 0, 40100);
+        auto astray = src(1, "Line number 3", .4f, .1f, .7f, .15f, 3, 600);
+        astray.recentlyMoving = true;
+        q.sync({astray}, 0, 32, 0, 40200);
+        check(q.visible().size() == 1 && q.visible()[0].box.u0 == .2f && q.visible()[0].box.v0 == .2f, "dialogue: a line that is only up for its time does not wander off or go early");
         // a menu's label goes with its source
         q.clear();
         q.sync({src(1, "Menu")}, 800, 32, 0, 20000);

@@ -101,6 +101,9 @@ public:
             const bool wasGone = at != entries_.end() && at->gone;
             Entry e = at != entries_.end() ? std::move(*at) : Entry{};
             e.id = s.id;
+            // Its source left while it stood still, and it is only up for its time: it stays where it was. (The follower has nothing to hold on
+            // to any more and may settle on something else: that is neither the text's place nor a movement of it.)
+            const bool left = e.leaving && e.source == s.text && (s.missedReads != 0 || s.replaced);
             if (!(e.source == s.text)) {
                 // (compared with the text the translation was made of: small steps must not add up to another text)
                 const bool keep = hasTranslation(e) && sameText && sameText(e.translated, s.text);
@@ -128,7 +131,7 @@ public:
                 e.handed = true; // (the text itself is over)
                 addPassed(e, s, now);
             }
-            e.box = s.box;
+            if (!left) e.box = s.box;
             e.lines = s.lines;
             e.lineH = s.lineH;
             e.hasColor = s.hasColor;
@@ -137,7 +140,7 @@ public:
             // dialogue closed) must not lift the longer wait for blocks that are missing and bring the old translation back.
             // (a text that just changed is not found by its old look: that is no movement)
             const bool justChanged = now >= 0 && e.changedAt >= 0 && now - e.changedAt < 1000 && s.missedReads == 0;
-            const bool movingGone = !s.panning && !s.replaced && !justChanged && ((s.movingLostMs >= 0 && s.movingLostMs >= movingHoldMs) || (s.recentlyMoving && s.missedReads >= 1));
+            const bool movingGone = !left && !s.panning && !s.replaced && !justChanged && ((s.movingLostMs >= 0 && s.movingLostMs >= movingHoldMs) || (s.recentlyMoving && s.missedReads >= 1));
             e.gone = movingGone || (s.missedReads != 0 && (wasGone || (!s.panning && (s.missedReads >= needMissed || s.pictureChanged || s.followLostMs >= 0) && s.unseenMs >= holdMs)));
             e.missed = s.missedReads;
             e.leaving = e.gone || s.replaced;
@@ -307,7 +310,7 @@ private:
         if (now >= 0 && readMs && s.passedCount > e.passedCount) {
             const size_t fresh = std::min<size_t>(s.passed.size(), size_t(s.passedCount - e.passedCount));
             for (size_t k = s.passed.size() - fresh; k < s.passed.size(); ++k)
-                if (readMs(s.passed[k], Text{}) > 0) e.before.push_back({s.passed[k], Text{}, s.box, s.lines, s.lineH, s.hasColor, s.rgb, -1, now, 0});
+                if (readMs(s.passed[k], Text{}) > 0) e.before.push_back({s.passed[k], Text{}, e.leaving ? e.box : s.box, s.lines, s.lineH, s.hasColor, s.rgb, -1, now, 0});
             while (e.before.size() > maxLines) e.before.erase(e.before.begin());
         }
         e.passedCount = s.passedCount;

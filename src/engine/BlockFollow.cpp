@@ -194,7 +194,8 @@ void Follower::seed(int64_t t0,const std::vector<Seed>& seeds,const std::vector<
             continue;
         }
         Track* old=find(s.id);
-        if(old&&old->lost<kLostFrames){
+        // (another text at its place, or another box: nothing of how the last one moved holds for it)
+        if(old&&!s.resized&&old->lost<kLostFrames){
             double ox=0,oy=0;
             positionAt(*old,t0,ox,oy);
             const double ocx=(s.box.x0+s.box.x1)/2,ocy=(s.box.y0+s.box.y1)/2;

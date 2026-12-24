@@ -8,6 +8,7 @@
 #include "veyra/RuntimePaths.h"
 
 #include <wrl/client.h>
+#include <spellcheck.h>
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -251,6 +252,32 @@ void saveBmp(const screentext::Crop& crop,const std::filesystem::path& path){
     std::ofstream(path,std::ios::binary).write(reinterpret_cast<const char*>(file.data()),std::streamsize(file.size()));
 }
 
+// Is this a word of English? (Windows' own spelling dictionary; no answer, always false, when it is not installed.) Worker thread only.
+class Dictionary {
+public:
+    bool knows(const std::wstring& word){
+        if(!tried_){
+            tried_=true;
+            ComPtr<ISpellCheckerFactory> factory;
+            BOOL supported=FALSE;
+            if(SUCCEEDED(CoCreateInstance(__uuidof(SpellCheckerFactory),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)))&&
+               SUCCEEDED(factory->IsSupported(L"en-US",&supported))&&supported)(void)factory->CreateSpellChecker(L"en-US",&checker_);
+            log::info("screen-text",std::format("English dictionary available={}",checker_!=nullptr));
+        }
+        if(!checker_||word.size()<2||word.size()>40)return false;
+        if(const auto at=known_.find(word);at!=known_.end())return at->second;
+        ComPtr<IEnumSpellingError> errors;
+        ComPtr<ISpellingError> error;
+        const bool ok=SUCCEEDED(checker_->Check(word.c_str(),&errors))&&errors&&errors->Next(&error)==S_FALSE;
+        if(known_.size()>4000)known_.clear();
+        return known_[word]=ok;
+    }
+private:
+    bool tried_=false;
+    ComPtr<ISpellChecker> checker_;
+    std::unordered_map<std::wstring,bool> known_;
+};
+
 // Windows.Media.Ocr for one language. Worker thread only (an MTA thread: RecognizeAsync().get() blocks).
 class OcrReader {
 public:
@@ -460,9 +487,12 @@ void ScreenTextCapture::State::run(){
     OcrReader reader;
     screentext::LineTracker tracker;
     screentext::BlockTracker blockTracker;
+    Dictionary dictionary;
     // What the picture under each followed block looked like when the OCR last read it (a coarse grid of brightness):
     // a block the OCR misses once while its picture is unchanged is still there; nothing is read or translated again.
     std::unordered_map<uint64_t,std::vector<uint8_t>> blockLooks;
+    std::unordered_map<uint64_t,screentext::Glyphs> blockGlyphs; // the strokes of its letters: they stay when the scenery behind them moves
+    std::unordered_map<uint64_t,std::array<float,4>> blockHome;  // the box it had when those strokes were taken
     std::unordered_set<uint64_t> changedIds;
     uint64_t trackerEpoch=0;
     std::wstring openedLanguage,lastOpenError;
@@ -514,7 +544,7 @@ void ScreenTextCapture::State::run(){
             left=slot.left;top=slot.top;frameWidth=slot.frameWidth;frameHeight=slot.frameHeight;capturedMs=slot.capturedMs;
             slot.state.store(0,std::memory_order_release);
         }
-        if(!on){tracker.reset();blockTracker.reset();blockLooks.clear();continue;}
+        if(!on){tracker.reset();blockTracker.reset();blockLooks.clear();blockGlyphs.clear();blockHome.clear();continue;}
         // The recognizer for the language on screen; a missing language is retried now and then
         // (the user may be installing it in Windows Settings meanwhile).
         if(!opened||o.language!=openedLanguage||(!reader.ready()&&nowMs()>=retryAt)){
@@ -568,11 +598,13 @@ void ScreenTextCapture::State::run(){
             text=screentext::captionText(words,screentext::FrameMap{double(left),double(top),double(factor),double(frameWidth),double(frameHeight)},english,o.centeredOnly);
         else if(o.blocks)
             for(const auto& b:blocks){if(!text.empty())text+=L' ';text+=b.text;if(text.size()>300)break;} // (the settings' preview only)
-        if(trackerEpoch!=generation){tracker.reset();blockTracker.reset();blockLooks.clear();trackerEpoch=generation;}
+        if(trackerEpoch!=generation){tracker.reset();blockTracker.reset();blockLooks.clear();blockGlyphs.clear();blockHome.clear();trackerEpoch=generation;}
         const int64_t readAt=nowMs();
         const bool changed=tracker.feed(text,reading.sure,readAt);
         blockTracker.maxBlocks=size_t(o.maxBlocks)+4;
         blockTracker.stableMs=int64_t(o.settleMs);
+        if(!english)blockTracker.isWord={};
+        else if(!blockTracker.isWord)blockTracker.isWord=[&dictionary](const std::wstring& word){return dictionary.knows(word);};
         if(o.blocks){
             constexpr int gridW=32,gridH=8;
             // brightness grid of the picture where a block is (crop pixels); empty when the box is too small or outside the crop
@@ -595,7 +627,21 @@ void ScreenTextCapture::State::run(){
                 }
                 return grid;
             };
+            auto corner=[&](const screentext::TrackedBlock& b){
+                const double f=std::max(1u,factor);
+                return std::array<int,4>{int(std::lround((b.u0*frameWidth-left)/f)),int(std::lround((b.v0*frameHeight-top)/f)),
+                                         int(std::lround((b.u1*frameWidth-left)/f)),int(std::lround((b.v1*frameHeight-top)/f))};
+            };
+            auto lettersThere=[&](const screentext::TrackedBlock& b){
+                if(const auto g=blockGlyphs.find(b.id);g!=blockGlyphs.end()){
+                    const auto at=corner(b);
+                    for(const int dy:{0,-1,1,-2,2})for(const int dx:{0,-1,1,-2,2})
+                        if(g->second.present(crop,at[0]+dx,at[1]+dy,dx==0&&dy==0))return true;
+                }
+                return false;
+            };
             auto stillThere=[&](const screentext::TrackedBlock& b){
+                if(lettersThere(b))return true;
                 const auto saved=blockLooks.find(b.id);
                 if(saved==blockLooks.end())return false;
                 const auto now=look(b);
@@ -612,8 +658,21 @@ void ScreenTextCapture::State::run(){
                 {std::lock_guard lock(mutex);now=followBoxes;}
                 for(const auto& [id,box]:now)blockTracker.relocate(id,box[0],box[1],box[2],box[3]);
             }
+            // A block whose strokes are exactly where they were learned has not moved. The follower creeps along by a pixel now and then with what
+            // moves behind a see-through box, and nothing else would ever bring it back.
+            std::unordered_set<uint64_t> broughtBack;
+            for(const auto& b:blockTracker.shown()){
+                const auto home=blockHome.find(b.id);
+                const auto g=blockGlyphs.find(b.id);
+                if(home==blockHome.end()||g==blockGlyphs.end())continue;
+                const auto& h=home->second;
+                const float du=std::fabs(b.u0-h[0]),dv=std::fabs(b.v0-h[1]);
+                if((du==0&&dv==0)||du>b.lineH||dv>b.lineH||!g->second.present(crop,g->second.x,g->second.y,true))continue;
+                blockTracker.relocate(b.id,h[0],h[1],h[2],h[3]);
+                if(du*float(frameWidth)>=1.0f||dv*float(frameHeight)>=1.0f)broughtBack.insert(b.id);
+            }
             changedIds.clear();
-            blockTracker.feed(blocks,reading.sure,readAt,stillThere);
+            blockTracker.feed(blocks,reading.sure,readAt,stillThere,lettersThere);
             // remember the look of every block that was read now, forget the ones no longer followed
             const auto followed=blockTracker.shown();
             std::unordered_map<uint64_t,std::vector<uint8_t>> kept;
@@ -626,6 +685,16 @@ void ScreenTextCapture::State::run(){
                 }else if(const auto old=blockLooks.find(b.id);old!=blockLooks.end())kept[b.id]=old->second;
             }
             blockLooks=std::move(kept);
+            const auto forgotten=[&](const auto& g){return std::none_of(followed.begin(),followed.end(),[&](const auto& b){return b.id==g.first;});};
+            std::erase_if(blockGlyphs,forgotten);std::erase_if(blockHome,forgotten);
+            for(const auto& b:followed){
+                if(!b.readNow)continue; // (a dialogue that went on: the strokes there now are those of the next line)
+                const auto at=corner(b);
+                auto& g=blockGlyphs[b.id];
+                if(!b.resized&&g.present(crop,at[0],at[1],true))continue; // the strokes it has are good
+                if(g.learn(crop,at[0],at[1],at[2],at[3]))blockHome[b.id]={b.u0,b.v0,b.u1,b.v1};
+                else{blockGlyphs.erase(b.id);blockHome.erase(b.id);}
+            }
             if(o.follow&&frameWidth&&frameHeight&&!crop.rgba.empty()&&capturedMs){
                 // The blocks seen in this read give the follower their look (a template cut from the picture the OCR read)
                 // and their box; the ones not seen now are followed on from the pictures that come.
@@ -638,7 +707,7 @@ void ScreenTextCapture::State::run(){
                 {std::lock_guard lock(mutex);now=followBoxes;}
                 for(const auto& b:followed){
                     batch.keep.push_back(b.id);
-                    if(b.missedReads||b.lastSeenMs!=readAt)continue;
+                    if(!b.readNow)continue; // only a read of this very text says where it is (not "JJSF-lid" for "Hide", 60 px off)
                     // this block's box in the read: the block of the read with its text that is nearest to where it is followed now
                     float cu=(b.u0+b.u1)/2,cv=(b.v0+b.v1)/2;
                     if(const auto at=now.find(b.id);at!=now.end()){cu=(at->second[0]+at->second[2])/2;cv=(at->second[1]+at->second[3])/2;}
@@ -654,7 +723,14 @@ void ScreenTextCapture::State::run(){
                     }
                     if(!best)continue;
                     if(screentext::fragmentOf(*best,b.text,b.u0,b.v0,b.u1,b.v1))continue; // part of the line: its box is not the block's (the follower goes on with the template it has)
-                    const double bx0=double(best->u0)*frameWidth,by0=double(best->v0)*frameHeight,bx1=double(best->u1)*frameWidth,by1=double(best->v1)*frameHeight;
+                    if(!screentext::sameExtent(*best,b))continue; // nor is that of a read that ran into the scenery or the text beside it
+                    // (a block that did not move keeps the box it has: the read's is a few pixels off, another few every time. One that is not
+                    // followed now has the box the tracker gave it, which knows more reads than this one.)
+                    const float restU=0.5625f*b.lineH,restV=0.8f*b.lineH;
+                    const bool rests=!now.count(b.id)||(std::fabs((best->u0+best->u1)-(b.u0+b.u1))<=2*restU&&std::fabs((best->v0+best->v1)-(b.v0+b.v1))<=2*restV);
+                    const float su=rests?0.0f:((best->u0+best->u1)-(b.u0+b.u1))/2,sv=rests?0.0f:((best->v0+best->v1)-(b.v0+b.v1))/2; // (it moved: the box, not its size)
+                    const float su0=b.u0+su,sv0=b.v0+sv,su1=b.u1+su,sv1=b.v1+sv;
+                    const double bx0=double(su0)*frameWidth,by0=double(sv0)*frameHeight,bx1=double(su1)*frameWidth,by1=double(sv1)*frameHeight;
                     const double h=by1-by0;
                     const double padX=std::max(3.0*cell,0.4*h),padY=std::max(2.0*cell,0.3*h);
                     const int gxMin=int((left+cell-1)/cell),gyMin=int((top+cell-1)/cell);
@@ -666,7 +742,7 @@ void ScreenTextCapture::State::run(){
                     if(gx1>gx0)gy1=std::min(gy1,gy0+30000/(gx1-gx0));
                     if(gx1-gx0<4||gy1-gy0<2)continue;
                     follow::Seed seed;
-                    seed.id=b.id;seed.tx=gx0*int(cell);seed.ty=gy0*int(cell);seed.box={bx0,by0,bx1,by1};
+                    seed.id=b.id;seed.tx=gx0*int(cell);seed.ty=gy0*int(cell);seed.box={bx0,by0,bx1,by1};seed.resized=b.resized||broughtBack.count(b.id);
                     seed.tmpl=cellsFromCrop(crop,left,top,factor,cell,gx0,gy0,gx1-gx0,gy1-gy0);
                     if(seed.tmpl.empty())continue;
                     batch.seeds.push_back(std::move(seed));
@@ -674,7 +750,7 @@ void ScreenTextCapture::State::run(){
                 {std::lock_guard lock(followMutex);pendingSeeds=std::move(batch);}
                 if(followWake)SetEvent(followWake);
             }
-        }else{blockTracker.reset();blockLooks.clear();}
+        }else{blockTracker.reset();blockLooks.clear();blockGlyphs.clear();blockHome.clear();}
         if(o.blocks&&!debugDir.empty()){
             std::string dump;
             for(const auto& b:blocks)dump+=std::format(" [{:.3f},{:.3f},{:.3f},{:.3f} lines={} lh={:.4f} \"{}\"]",b.u0,b.v0,b.u1,b.v1,b.lines,b.lineH,utf8(b.text));
