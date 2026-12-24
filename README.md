@@ -86,7 +86,7 @@ Play local video or preview a game console over HDMI with a capture card. This f
 
 ## What this fork changes
 
-This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 and focuses on console capture, preview quality and on-screen translation. It includes selected performance, quality and stability fixes from upstream 2.2.6 (the "2.2.6-mf" releases), not the full 2.2.6 upgrade; the base runtime is still the official 2.2.5 NVIDIA package.
+This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 and focuses on console capture, preview quality and on-screen translation. It includes selected performance, quality and stability fixes from upstream 2.2.6 (the "2.2.6-mf" releases), not the full 2.2.6 upgrade; the base runtime is still the official 2.2.5 package.
 
 - **Capture backend:** Media Foundation is the default for new selections; DirectShow remains available. If a format cannot be opened, select DirectShow manually; the backend does not silently switch.
 - **MF formats:** NV12, YUY2, RGB24 and MJPEG are the supported targets, subject to the device and driver. The maintainer reported NV12, YUY2, RGB24 and MJPEG working at 1080p60 on an LCC5046B with VFG 2x, Super Resolution, NR, AA and video denoise enabled; this is not a colour-reference, A/V-sync, latency or long-run test.
@@ -155,13 +155,13 @@ DirectShow has no 4K60 NV12 mode on this card. The DirectShow "device → callba
 
 ## Install and upgrade
 
-Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately. Only the **NVIDIA** 2.2.5 portable package is built by this fork.
+Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately. The **NVIDIA** package is the tested one. An **AMD** package is provided too, but it **has not been tested on an AMD GPU**: the maintainer has no AMD card, so please [report](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/issues) how it works for you.
 
-1. Download `Veyra-MF-2.2.6-mf.3-NVIDIA-win64-portable.zip` from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt`.
+1. Download `Veyra-MF-2.2.6-mf.3-NVIDIA-win64-portable.zip` (or `Veyra-MF-2.2.6-mf.3-AMD-win64-portable.zip`, untested) from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt` (AMD: `SHA256SUMS-AMD.txt`).
 2. Extract to a **new folder** and run `Veyra.exe`. Do not extract over an existing Veyra folder.
-3. Alternative: use the small overlay ZIP with `Apply-Veyra-MF-Overlay.ps1` and the official upstream 2.2.5 NVIDIA ZIP.
+3. Alternative: use the small overlay ZIP with `Apply-Veyra-MF-Overlay.ps1` and the official upstream 2.2.5 ZIP for the same GPU vendor.
 
-The full portable uses the official 2.2.5 NVIDIA package as its base. `OVERLAY-MANIFEST.json` lists the fork replacements, including the player, launcher, QML, shaders and translations. Upstream and third-party runtimes are included unchanged under their own licences (`app/licenses/`); this fork has not independently audited their redistribution rights. See `FORK-NOTICE.md` in the package.
+Each full portable uses the official 2.2.5 package for its GPU vendor as its base. `OVERLAY-MANIFEST.json` lists the fork replacements, including the player, launcher, QML, shaders and translations. Upstream and third-party runtimes are included unchanged under their own licences (`app/licenses/`); this fork has not independently audited their redistribution rights. See `FORK-NOTICE.md` in the package.
 
 Start with effects off, check picture/sound, then enable effects individually. High resolution, layered NR and frame generation increase GPU/VRAM requirements.
 
