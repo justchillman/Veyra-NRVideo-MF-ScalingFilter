@@ -553,7 +553,7 @@ void QmlPlayerBridge::drawSubtitleOverlay() {
     if (!gameSub && liveTranslation_->overlayActive()) {
         view.overlayBackground = std::clamp(i.prefInt("liveOverlayBackground", 3), 0, 3); // smudge
         view.overlayOpacity = std::clamp(i.prefInt("liveOverlayBackgroundOpacity", 85), 0, 100);
-        view.overlayFontMode = std::clamp(i.prefInt("liveOverlayFontMode", 0), 0, 1);
+        view.overlayFontMode = std::clamp(i.prefInt("liveOverlayFontMode", 1), 0, 1); // match the source text
         view.overlayBlurStrength = std::clamp(i.prefInt("liveOverlayBlurStrength", 50), 10, 100);
         // The compositor says when it cannot blur (no shader, a target it cannot copy from): a dark box takes its place.
         view.overlayBlurAvailable = !i.engine.displayOverlays().subtitles.blurUnavailable.load(std::memory_order_relaxed);

@@ -75,7 +75,7 @@ DialogLayer {
     readonly property bool overlayOn: overlayChosen && overlayAvailable
     readonly property int overlayBackground: veyra.preferences.liveOverlayBackground ?? 3
     readonly property int overlayOpacity: veyra.preferences.liveOverlayBackgroundOpacity ?? 85
-    readonly property int overlayFontMode: veyra.preferences.liveOverlayFontMode ?? 0
+    readonly property int overlayFontMode: veyra.preferences.liveOverlayFontMode ?? 1
     readonly property int overlayMaxBlocks: veyra.preferences.liveOverlayMaxBlocks ?? 0
     readonly property real captureShow: veyra.preferences.captureShowSeconds ?? 2.5
     readonly property real overlayHold: veyra.preferences.liveOverlayHoldSeconds ?? 0
@@ -884,7 +884,7 @@ DialogLayer {
                 veyra.setPreference("liveSubtitleOutlineColor", -1)
                 veyra.setPreference("liveSubtitleSourceColor", true)
                 veyra.setPreference("liveSubtitleLines", 0)
-                veyra.setPreference("liveOverlayFontMode", 0)
+                veyra.setPreference("liveOverlayFontMode", 1)
                 veyra.setPreference("liveOverlayMaxBlocks", 0)
                 veyra.setPreference("liveOverlayHoldSeconds", 0)
                 veyra.setPreference("liveOverlayFollow", true)
