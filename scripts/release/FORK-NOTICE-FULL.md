@@ -21,7 +21,7 @@ and the affected files will be removed.
   separate process (the Media Foundation format list as well), audio correction for slow USB capture clocks, HUD lock and minimap handling for VFG, Polish. Startup music was removed upstream.
 - Media Foundation capture backend (NV12, YUY2, RGB24, MJPEG; MJPEG/H.264/HEVC compressed
   paths), SDR transfer choices, MJPEG/VFG scheduling fix.
-- PS5/PS4 Remote Play and Xbox streaming are not built.
+- PS5/PS4 Remote Play, Xbox and Moonlight/Sunshine PC streaming are not built in this fork.
 - The update check (2.2.6-mf.5) asks this repository's latest Release and only announces it; the banner opens
   the Release page. In-app installing and launcher cleanup stay disabled.
 - Fix: non-ASCII media paths opened from the command line.

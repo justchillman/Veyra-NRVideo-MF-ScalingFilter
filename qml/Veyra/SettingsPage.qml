@@ -2099,15 +2099,6 @@ VPage {
                         font.family: Theme.fontUi
                         font.pixelSize: Theme.fsBody
                     }
-                    Text {
-                        objectName: "keys-stream-hint"
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        text: qsTr("键鼠交给 PS5 / Xbox 串流时，预设、补帧、超分、NR 和画面对比快捷键只有绑定到 F7–F10 才生效；交给 PC 串流时不生效。需要时请先释放键鼠。")
-                        color: Theme.t2
-                        font.family: Theme.fontUi
-                        font.pixelSize: Theme.fsBody
-                    }
                     VGroup {
                         Repeater {
                             model: [

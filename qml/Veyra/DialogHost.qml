@@ -32,8 +32,8 @@ Item {
     }
 
     function open(key) {
-        // Console streaming is not included in this fork, including old deep links.
-        if (key === "ps5" || key === "ps5-pin" || key === "ps5-stop" || key === "xbox") return
+        // Console and PC (Moonlight) streaming are not included in this fork, including old deep links.
+        if (key === "ps5" || key === "ps5-pin" || key === "ps5-stop" || key === "xbox" || key === "moonlight") return
         if (key !== "xbox") xboxHostPicker = false
         veyra.logUi("ui-dialog", "open " + key + " (was " + (host.dialog || "none") + ")")
         host.dialog = key

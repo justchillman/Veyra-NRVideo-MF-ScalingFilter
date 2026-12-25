@@ -126,7 +126,7 @@ QtObject {
     property var recentFiles: []
     property string homeOpenAction: ""
     function openCaptureDialog() { homeOpenAction = "capture" }
-    function openMoonlightDialog() { homeOpenAction = "moonlight" }
+    function openScreenCaptureDialog() { homeOpenAction = "screen" }
     function openXboxDialog() { homeOpenAction = "xbox" }
     property QtObject liveTranslation: QtObject {
         property bool captionsHidden: false

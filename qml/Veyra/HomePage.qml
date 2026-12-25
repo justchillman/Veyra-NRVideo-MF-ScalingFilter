@@ -221,10 +221,9 @@ VPage {
             Layout.preferredWidth: Math.min(1044, root.width - 48)
             spacing: root.compact ? 8 : 12
             readonly property int cardWidth: root.compact
-                ? Math.max(1, Math.min(164, Math.floor((Layout.preferredWidth - 3 * spacing) / 4))) : 164
+                ? Math.max(1, Math.min(164, Math.floor((Layout.preferredWidth - 2 * spacing) / 3))) : 164
             readonly property int cardHeight: root.compact ? 80 : 124
-            // Capture subtitles name the last device. Remote Play always names
-            // both supported transports, including before a console is saved.
+            // Capture subtitles name the last device.
             // Only the subtitle follows the live state. The cards themselves are a fixed
             // list: when the whole array was one binding, every Xbox / PC state change
             // (polling after sign-in) destroyed and rebuilt all six cards, and a click
@@ -233,7 +232,6 @@ VPage {
                 switch (act) {
                 case "file": return qsTr("MP4 · MKV · 图片")
                 case "capture": return veyra.hasCaptureSession ? veyra.captureSessionSummary.split(" · ")[0] : qsTr("HDMI 采集设备")
-                case "moonlight": return veyra.moonlight && veyra.moonlight.state.lastLabel ? veyra.moonlight.state.lastLabel : qsTr("Sunshine 主机")
                 default: return qsTr("窗口或显示器")
                 }
             }
@@ -242,7 +240,6 @@ VPage {
                 model: [
                     { glyph: "folder", title: qsTr("打开视频"), act: "file" },
                     { glyph: "video", title: qsTr("采集卡"), act: "capture" },
-                    { glyph: "cast", title: qsTr("PC 串流"), act: "moonlight" },
                     { glyph: "monitor", title: qsTr("屏幕捕获"), act: "screen" }
                 ]
                 // The layout owns the slot's position, so the card inside it is free to
@@ -296,7 +293,6 @@ VPage {
                         switch (modelData.act) {
                         case "file": veyra.openFileDialog(); break
                         case "capture": veyra.openCaptureDialog(); break
-                        case "moonlight": veyra.openMoonlightDialog(); break
                         case "screen": veyra.openScreenCaptureDialog(); break
                         }
                     }
