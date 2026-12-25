@@ -213,12 +213,13 @@ VPage {
             onClicked: veyra.showPlaylist()
         }
 
-        // .srcgrid: 164px cards, gap 12. Six cards since PC and Xbox streaming (1044 wide,
-        // fits a 1280 window); a narrower window wraps them onto a second row.
+        // .srcgrid: 164px cards, gap 12, as wide as this fork's three cards so that they stay centred.
+        // The rows below keep the wider rowWidth.
         Flow {
             id: srcGrid
             Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: Math.min(1044, root.width - 48)
+            readonly property real rowWidth: Math.min(1044, root.width - 48)
+            Layout.preferredWidth: Math.min(3 * 164 + 2 * spacing, rowWidth)
             spacing: root.compact ? 8 : 12
             readonly property int cardWidth: root.compact
                 ? Math.max(1, Math.min(164, Math.floor((Layout.preferredWidth - 2 * spacing) / 3))) : 164
@@ -382,7 +383,7 @@ VPage {
             // The last source actually used: capture card, PS5 or screen capture.
             readonly property var last: veyra.lastSource
             visible: last.kind !== undefined
-            implicitWidth: srcGrid.width
+            implicitWidth: srcGrid.rowWidth
             implicitHeight: 54
             radius: 14
             border.width: 1
@@ -449,7 +450,7 @@ VPage {
         Item {
             id: recentBlock
             Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: srcGrid.width
+            Layout.preferredWidth: srcGrid.rowWidth
             implicitHeight: recent.height
             Layout.preferredHeight: implicitHeight
             visible: veyra.recentFiles.length > 0
