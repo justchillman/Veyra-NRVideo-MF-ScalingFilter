@@ -1,14 +1,14 @@
 # Veyra-NRVideo-MF fork notice (full portable package)
 
 This is an **unofficial fork** of [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo)
-2.2.5 (NVIDIA portable package), GPL-3.0-only like upstream (`LICENSE`, `NOTICE.md`). Not
+2.2.7 (NVIDIA portable package), GPL-3.0-only like upstream (`LICENSE`, `NOTICE.md`). Not
 endorsed by the upstream author.
 
 ## Contents and licences
 Apart from the files listed in `OVERLAY-MANIFEST.json` (fork player, launcher, QML,
 shaders and notices) and the package notices/inventory, the payload is carried over
-from the official upstream 2.2.5 NVIDIA ZIP
-(SHA-256 `33570e6958582fc73304f470ec5e0d1b88c1d7225cb042a5ee521b286eca5e4e`).
+from the official upstream 2.2.7 NVIDIA ZIP
+(SHA-256 `88e885d700775a23e3b74984df49e75db18b2a964aea2383e43f7fdef76a5246`).
 Upstream and third-party runtimes (NVIDIA, Microsoft DirectML/ONNX, Qt, FFmpeg, libdovi,
 Moonlight and others) are redistributed unchanged under their own licences, which remain
 in `app/licenses/`. This fork has **not independently audited** those redistribution rights;
@@ -16,6 +16,9 @@ they follow the upstream package. If you are a rights holder with a concern, ope
 and the affected files will be removed.
 
 ## Fork changes
+- Based on the full upstream Veyra 2.2.7 since 2.2.7-mf.1 (GPL-3.0). It replaces the selected 2.2.6 backports of the 2.2.6-mf series and adds the rest of 2.2.6 and 2.2.7, among them: Bilibili/YouTube/Twitch links
+  with chat overlay (the resolver tools are downloaded only when you ask for them), IPTV, recording that goes on when leaving fullscreen, no more black-screen loop with G-SYNC/VRR, HDR overlay brightness, capture devices listed in a
+  separate process (the Media Foundation format list as well), audio correction for slow USB capture clocks, HUD lock and minimap handling for VFG, Polish. Startup music was removed upstream.
 - Media Foundation capture backend (NV12, YUY2, RGB24, MJPEG; MJPEG/H.264/HEVC compressed
   paths), SDR transfer choices, MJPEG/VFG scheduling fix.
 - PS5/PS4 Remote Play and Xbox streaming are not built.
@@ -38,7 +41,6 @@ and the affected files will be removed.
   also read from Media Foundation (MF_MT_VIDEO_CHROMA_SITING); a stale move marker no longer pins a fullscreen buffer to the small window size; interlaced MPEG-2 field handling and AC-3 recovery after an MPEG-PS seek
   (local files); presets, VFG resolutions/performance mode, enhancement, audio and export choices are saved and restored per scope across presets and restarts.
   The C-key screen translation sizes its letters like "Match source text" (2.2.6-mf.2).
-  This is **not** the full upstream 2.2.6: its HUD lock/minimap changes, IPTV, capture profiles, recording timer, AMD native DirectML and GameSub updater are not included, and the base runtime is still the official 2.2.5 package.
 - Screen translation reworked (2.2.6-mf.3), one core for the live translation (every area to read, as a caption or over the source) and the C key: several looks at the picture are put together word by word;
   the lines of a sentence are translated as one text, list entries and two-line titles are kept apart; white subtitles over a moving picture are read. The next line of a dialogue never gets the old translation,
   and lines that change faster than they are translated are queued and shown in order. A chat model's reply is not taken for a translation. The C key reads faster and its translation no longer flickers.
@@ -55,4 +57,4 @@ and the affected files will be removed.
 
 Provenance of the MF code: `docs/MF_PROTOTYPE_PROVENANCE.md` in the source.
 Corresponding source: this repository at the tag recorded in `OVERLAY-MANIFEST.json` (and its descendants).
-Upstream corresponding source: https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5-sources
+Upstream corresponding source: https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.7

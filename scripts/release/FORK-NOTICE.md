@@ -1,19 +1,22 @@
 # Veyra-NRVideo-MF fork notice
 
 This is an **unofficial fork** of [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo)
-version 2.2.5, licensed **GPL-3.0-only** like upstream (see `LICENSE`, and upstream `NOTICE.md`
+version 2.2.7, licensed **GPL-3.0-only** like upstream (see `LICENSE`, and upstream `NOTICE.md`
 for its additional section 7 permissions). It is not endorsed by the upstream author.
 
 ## What this release is
 
 An **overlay**: it contains only files built from this fork's source. It does **not**
 redistribute upstream or third-party runtimes (NVIDIA, DirectML/ONNX, Qt, FFmpeg, libdovi,
-Moonlight, etc.). You must obtain the official `Veyra-2.2.5-NVIDIA-win64-portable.zip`
+Moonlight, etc.). You must obtain the official `Veyra-2.2.7-NVIDIA-win64-portable.zip`
 yourself and apply the overlay with `Apply-Veyra-MF-Overlay.ps1`. The upstream
 licences and notices remain in the resulting folder.
 
 ## Fork changes
 
+- Based on the full upstream Veyra 2.2.7 since 2.2.7-mf.1 (GPL-3.0). It replaces the selected 2.2.6 backports of the 2.2.6-mf series and adds the rest of 2.2.6 and 2.2.7, among them: Bilibili/YouTube/Twitch links
+  with chat overlay (the resolver tools are downloaded only when you ask for them), IPTV, recording that goes on when leaving fullscreen, no more black-screen loop with G-SYNC/VRR, HDR overlay brightness, capture devices listed in a
+  separate process (the Media Foundation format list as well), audio correction for slow USB capture clocks, HUD lock and minimap handling for VFG, Polish. Startup music was removed upstream.
 - Media Foundation capture backend (NV12, YUY2, RGB24, MJPEG; MJPEG/H.264/HEVC compressed
   paths), SDR transfer choices, and an MJPEG/VFG scheduling fix.
 - PS5/PS4 Remote Play and Xbox streaming are not built in this fork.
@@ -37,7 +40,6 @@ licences and notices remain in the resulting folder.
   also read from Media Foundation (MF_MT_VIDEO_CHROMA_SITING); a stale move marker no longer pins a fullscreen buffer to the small window size; interlaced MPEG-2 field handling and AC-3 recovery after an MPEG-PS seek
   (local files); presets, VFG resolutions/performance mode, enhancement, audio and export choices are saved and restored per scope across presets and restarts.
   The C-key screen translation sizes its letters like "Match source text" (2.2.6-mf.2).
-  This is **not** the full upstream 2.2.6: its HUD lock/minimap changes, IPTV, capture profiles, recording timer, AMD native DirectML and GameSub updater are not included, and the base runtime is still the official 2.2.5 package.
 - Screen translation reworked (2.2.6-mf.3), one core for the live translation (every area to read, as a caption or over the source) and the C key: several looks at the picture are put together word by word;
   the lines of a sentence are translated as one text, list entries and two-line titles are kept apart; white subtitles over a moving picture are read. The next line of a dialogue never gets the old translation,
   and lines that change faster than they are translated are queued and shown in order. A chat model's reply is not taken for a translation. The C key reads faster and its translation no longer flickers.
@@ -55,7 +57,7 @@ licences and notices remain in the resulting folder.
 - Pacing tests were mixed (one retest passed; earlier replay failures were recorded).
 - This overlay was built against FFmpeg 9.0.1 headers and runs with the official 9.0.2
   runtime; only basic H.264 playback was verified, not every codec/filter.
-- Only the NVIDIA 2.2.5 portable package is supported.
+- Only the NVIDIA 2.2.7 portable package is supported.
 
 ## Provenance
 

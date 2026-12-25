@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-  Applies the Veyra-NRVideo-MF overlay to the OFFICIAL Veyra 2.2.5 portable ZIP it was made for (NVIDIA or AMD: see OVERLAY-MANIFEST.json).
+  Applies the Veyra-NRVideo-MF overlay to the OFFICIAL Veyra 2.2.7 portable ZIP it was made for (NVIDIA or AMD: see OVERLAY-MANIFEST.json).
 .DESCRIPTION
   This fork does not redistribute upstream or third-party runtimes. You supply the
-  official ZIP from https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5 ;
+  official ZIP from https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.7 ;
   its SHA-256 is verified, extracted to a NEW folder, then only the fork files listed in
   OVERLAY-MANIFEST.json are replaced after their hashes are verified.
   This fork build announces its own new Releases; in-app installing is disabled.

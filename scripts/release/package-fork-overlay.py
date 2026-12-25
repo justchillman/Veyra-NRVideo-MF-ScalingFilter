@@ -7,19 +7,19 @@ official donor ZIP; each replaced file's donor hash is recorded in the manifest.
 import argparse, hashlib, json, shutil, zipfile
 from pathlib import Path
 
-# The official 2.2.5 packages. The files this fork replaces are byte-identical in both; only the GPU runtimes differ.
-DONORS = {"NVIDIA": "33570e6958582fc73304f470ec5e0d1b88c1d7225cb042a5ee521b286eca5e4e",
-          "AMD": "64e59f6b8cddc4e131ef4b3237a3198965ffe9f8728fc97e6f1b4c491b5f1b52"}
+# The official 2.2.7 packages. The files this fork replaces are byte-identical in both; only the GPU runtimes differ.
+DONORS = {"NVIDIA": "88e885d700775a23e3b74984df49e75db18b2a964aea2383e43f7fdef76a5246",
+          "AMD": "e6f00217348964583a304571446edc3c4dd4ab8a9b3469088e859e3c899c7fe8"}
 
 
 def for_flavor(text, flavor):
     """The fork notices name the NVIDIA donor; the AMD package names its own."""
     if flavor == "NVIDIA":
         return text
-    for a, b in ((DONORS["NVIDIA"], DONORS[flavor]), ("Veyra-2.2.5-NVIDIA", f"Veyra-2.2.5-{flavor}"),
-                 ("2.2.5 (NVIDIA portable package)", f"2.2.5 ({flavor} portable package)"),
-                 ("2.2.5 NVIDIA ZIP", f"2.2.5 {flavor} ZIP"),
-                 ("Only the NVIDIA 2.2.5 portable package is supported.", f"Only the {flavor} 2.2.5 portable package is supported.")):
+    for a, b in ((DONORS["NVIDIA"], DONORS[flavor]), ("Veyra-2.2.7-NVIDIA", f"Veyra-2.2.7-{flavor}"),
+                 ("2.2.7 (NVIDIA portable package)", f"2.2.7 ({flavor} portable package)"),
+                 ("2.2.7 NVIDIA ZIP", f"2.2.7 {flavor} ZIP"),
+                 ("Only the NVIDIA 2.2.7 portable package is supported.", f"Only the {flavor} 2.2.7 portable package is supported.")):
         text = text.replace(a, b)
     return text + (f"\n**{flavor} package:** the fork files are the same as in the NVIDIA package. The maintainer has no {flavor} GPU: "
                    f"nothing here was run on {flavor} hardware.\n")
@@ -45,7 +45,7 @@ def main():
     ap.add_argument("--version", required=True)
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
-    DONOR, ROOT = DONORS[a.flavor], f"Veyra-2.2.5-{a.flavor}-win64-portable"
+    DONOR, ROOT = DONORS[a.flavor], f"Veyra-2.2.7-{a.flavor}-win64-portable"
     if sha(a.donor) != DONOR:
         raise SystemExit("donor ZIP hash mismatch")
     sources = {"app/veyra_qml_ui.exe": a.player, "Veyra.exe": a.launcher}

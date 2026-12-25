@@ -45,7 +45,7 @@ Rectangle {
     // width, so the source title keeps some room.
     readonly property bool liveSource: veyra.hasSource === true && veyra.isCapture === true
     readonly property var fgChoices: veyra.fgMultiplierChoices || []
-    readonly property int liveExtraRoom: (controllerPanelAvailable ? 36 : 0) + (stopStream.visible ? 32 : 0)
+    readonly property int liveExtraRoom: (controllerPanelAvailable ? 36 : 0) // (no console stream, no stop button in this fork)
     readonly property bool liveEnhanceShown: liveSource && width >= 560 + liveExtraRoom
     readonly property bool fgSegmentsShown: liveEnhanceShown && width >= 660 + liveExtraRoom + (fgChoices.length > 3 ? 28 : 0)
                                             && fgChoices.length > 0 && fgChoices.length <= 4
