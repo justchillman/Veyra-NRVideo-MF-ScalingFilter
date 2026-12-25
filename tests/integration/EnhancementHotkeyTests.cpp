@@ -187,6 +187,27 @@ struct EnhancementHotkeyBridgeTest {
               "capture key: it cannot take the key of another action");
     }
 
+    // With a Thai layout the keys report Thai letters; the C, S and V keys still do their work, and other keys do not.
+    static void otherLayout(QmlPlayerBridge& bridge) {
+        QWindow window;
+        auto* live = bridge.liveTranslation();
+        auto press = [&](QEvent::Type type, int thai, char vk, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+            QKeyEvent event(type, thai, modifiers, 0, quint32(vk), 0, QString(QChar(thai)));
+            return bridge.eventFilter(&window, &event);
+        };
+        check(press(QEvent::KeyPress, 0x0E41, 'C') && press(QEvent::KeyRelease, 0x0E41, 'C'), "Thai layout: the C key translates the screen");
+        check(!press(QEvent::KeyPress, 0x0E1B, 'X'), "Thai layout: another key is left alone");
+        check(!press(QEvent::KeyPress, 0x0E09, 'C', Qt::ShiftModifier), "Thai layout: Shift+C is not the C shortcut");
+        live->setProperty("enabled", true);
+        check(press(QEvent::KeyPress, 0x0E2B, 'S') && live->property("captionsHidden").toBool(), "Thai layout: the S key hides the translation");
+        check(press(QEvent::KeyPress, 0x0E2B, 'S') && !live->property("captionsHidden").toBool(), "Thai layout: the S key shows it again");
+        live->setProperty("enabled", false);
+        check(press(QEvent::KeyPress, 0x0E2D, 'V') && state(bridge).holdKeyDown && press(QEvent::KeyRelease, 0x0E2D, 'V') && !state(bridge).holdKeyDown,
+              "Thai layout: the V key compares while it is held");
+        // A German layout has its own letters too, but Windows does not name them by A-Z.
+        check(!press(QEvent::KeyPress, Qt::Key_Odiaeresis, char(0xC0)), "German layout: an umlaut is no shortcut");
+    }
+
     // S toggles the live translation's visibility (only with the live translation on); the key's release and auto-repeat change nothing,
     // and losing focus keeps the state.
     static void holdHide(QmlPlayerBridge& bridge) {
@@ -662,6 +683,7 @@ int main(int argc, char** argv) {
         T::defaults(bridge);
         T::holdHide(bridge);
         T::captureKey(bridge);
+        T::otherLayout(bridge);
         T::rejections(bridge);
         check(bridge.setShortcut("fgToggle", "Ctrl+Alt+Shift+F"), "fgToggle can be rebound");
         T::presets(bridge);

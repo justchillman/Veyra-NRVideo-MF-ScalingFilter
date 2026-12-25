@@ -3,36 +3,55 @@ import QtTest
 import Veyra
 
 Item {
-    width: 620; height: 250
-    UpdateBanner { id: banner; anchors.centerIn: parent }
-    SignalSpy { id: opened; target: banner; signalName: "openRequested" }
+    width: 760; height: 420
+    UpdateBanner { id: popup; currentVersion: "2.2.7-mf.1" }
+    SignalSpy { id: opened; target: popup; signalName: "openRequested" }
     TestCase {
         name: "UpdateBanner"
         when: windowShown
-        function cleanup() { banner.dismiss(); banner.width = 500; opened.clear() }
-        function test_defaultSilent() { compare(banner.visible, false) }
-        function test_click() {
-            banner.show("2.0.8")
-            compare(banner.visible, true)
-            mouseClick(banner, 30, banner.height / 2)
+        function cleanup() { popup.blocked = false; popup.pending = false; popup.close(); opened.clear(); tryCompare(popup, "visible", false) }
+        function click(name) {
+            const button = findChild(popup, name)
+            verify(button)
+            mouseClick(button, button.width / 2, button.height / 2)
+        }
+        function test_defaultSilent() { compare(popup.visible, false) }
+        function test_open() {
+            popup.show("2.2.7-mf.2")
+            compare(popup.shown, true)
+            verify(popup.title.indexOf("2.2.7-mf.2") >= 0)
+            verify(popup.text.indexOf("2.2.7-mf.1") >= 0)
+            wait(700)
+            click("update-popup-accept")
             compare(opened.count, 1)
-            compare(banner.visible, false)
+            compare(popup.shown, false)
         }
         function test_close() {
-            banner.show("2.0.8")
-            const close = findChild(banner, "update-dismiss")
-            mouseClick(close, close.width / 2, close.height / 2)
+            popup.show("2.2.7-mf.2")
+            wait(700)
+            click("update-popup-reject")
             compare(opened.count, 0)
-            compare(banner.visible, false)
+            compare(popup.shown, false)
         }
-        function test_timeoutAndNarrow() {
-            banner.width = 230
-            banner.show("2.0.100")
-            verify(banner.height >= 54)
-            wait(7500)
-            compare(banner.visible, true)
-            tryCompare(banner, "visible", false, 1200)
+        function test_staysUntilClosed() {
+            popup.show("2.2.7-mf.2")
+            wait(9000)
+            compare(popup.shown, true)
+            keyClick(Qt.Key_Return)
             compare(opened.count, 0)
+            keyClick(Qt.Key_Escape)
+            compare(popup.shown, false)
+        }
+        function test_waitsForOtherDialog() {
+            popup.blocked = true
+            popup.show("2.2.7-mf.2")
+            compare(popup.shown, false)
+            popup.blocked = false
+            compare(popup.shown, true)
+            popup.close()
+            popup.blocked = true
+            popup.blocked = false
+            compare(popup.shown, false)
         }
     }
 }

@@ -14,6 +14,21 @@
 #include "veyra/ui/UpdateChecker.h"
 
 namespace veyra::ui {
+namespace {
+// Whether a key event is the key of a shortcut, whatever the keyboard layout. A Thai (Cyrillic, Greek...) layout reports its own letter
+// (the C key gives a Thai one), while Windows still names the key by its Latin letter or digit. Qt's own Shortcut does the same.
+bool isShortcutKey(const QKeyEvent& event, const QKeySequence& sequence) {
+    if (sequence.isEmpty()) return false;
+    const int wanted = sequence[0].key(), key = event.key();
+    if (key == wanted) return true;
+    const quint32 vk = event.nativeVirtualKey();
+    const bool latinName = (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9');
+    return key > 0xFF && key < Qt::Key_Escape && latinName && int(vk) == wanted;
+}
+bool isShortcut(const QKeyEvent& event, const QKeySequence& sequence) {
+    return isShortcutKey(event, sequence) && sequence[0].keyboardModifiers() == (event.modifiers() & ~Qt::KeypadModifier);
+}
+}
 // --- shell preferences -------------------------------------------------------
 bool QmlPlayerBridge::reducedMotion() const { return impl_->facade.reducedMotion(); }
 int QmlPlayerBridge::uiDeviceGeneration() const { return impl_->uiDeviceGeneration; }
@@ -1100,7 +1115,7 @@ void QmlPlayerBridge::updateLiveCompanionCompat() {
 int QmlPlayerBridge::uiScaleActive() const { return qApp ? qApp->property("veyraUiScale").toInt() : 0; }
 void QmlPlayerBridge::openFeedbackPage() {
     copyDiagnostics();
-    QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/Likely7/Veyra-NRVideo/issues")));
+    QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/issues")));
     emit notice(tr("诊断信息已复制，可直接粘贴到反馈里"), false);
 }
 void QmlPlayerBridge::openReleasesPage() {
@@ -1149,35 +1164,34 @@ bool QmlPlayerBridge::eventFilter(QObject* watched, QEvent* event) {
         {
             // Diagnostics: every event of the capture key (so a missing release shows in the log)
             const QKeySequence seq(shortcuts().value("captureTranslate").toString(), QKeySequence::PortableText);
-            if (!seq.isEmpty() && key->key() == seq[0].key() && qobject_cast<QWindow*>(watched))
+            if (isShortcutKey(*key, seq) && qobject_cast<QWindow*>(watched))
                 veyra::log::info("live-translate", std::format("capture key event {} repeat={} mods={} vk={} window={} typing={}", type == QEvent::KeyPress ? "press" : "release",
                     key->isAutoRepeat(), int(key->modifiers()), key->nativeVirtualKey(), watched->metaObject()->className(), textFocus()));
         }
         if (!key->isAutoRepeat() && qobject_cast<QWindow*>(watched)) {
             const QKeySequence hold(shortcuts().value("hold").toString(), QKeySequence::PortableText);
-            const int pressed = key->key() | int(key->modifiers() & ~Qt::KeypadModifier);
             // Typing into a text field never compares.
             const bool typing = textFocus();
             // The walkthrough owns keyboard input, including custom hold-to-compare bindings.
             const bool onboarding = watched->property("onboardingActive").toBool();
-            if (!hold.isEmpty() && hold[0].toCombined() == pressed && !typing && !onboarding && impl_->prefBool("holdCompare", true)) {
+            if (isShortcut(*key, hold) && !typing && !onboarding && impl_->prefBool("holdCompare", true)) {
                 const bool down = type == QEvent::KeyPress;
                 if (down != impl_->holdKeyDown) { impl_->holdKeyDown = down; holdOriginal(down); }
                 return true;
             }
-            if (type == QEvent::KeyRelease && impl_->holdKeyDown && key->key() == QKeySequence(hold)[0].key()) {
+            if (type == QEvent::KeyRelease && impl_->holdKeyDown && isShortcutKey(*key, hold)) {
                 impl_->holdKeyDown = false; holdOriginal(false);
             }
             // Pressed: hide the live translation (to see only the source text); pressed again: it is drawn again.
             const QKeySequence hide(shortcuts().value("liveSubtitleHide").toString(), QKeySequence::PortableText);
-            if (!hide.isEmpty() && hide[0].toCombined() == pressed && !typing && !onboarding && liveTranslation_->enabled()) {
+            if (isShortcut(*key, hide) && !typing && !onboarding && liveTranslation_->enabled()) {
                 if (type == QEvent::KeyPress) liveTranslation_->toggleCaptionsHidden();
                 return true;
             }
             // Pressed: everything on the picture now is translated once and drawn over its source (see LiveTranslation::startCapture).
             const QKeySequence capture(shortcuts().value("captureTranslate").toString(), QKeySequence::PortableText);
             // Held: the translation stays until the key is let go; a tap shows it for its display time.
-            if (!capture.isEmpty() && capture[0].toCombined() == pressed && !typing && !onboarding) {
+            if (isShortcut(*key, capture) && !typing && !onboarding) {
                 if (type == QEvent::KeyPress) {
                     impl_->captureKeyVk = key->nativeVirtualKey() > 0 ? int(key->nativeVirtualKey()) : (key->key() >= Qt::Key_A && key->key() <= Qt::Key_Z ? int(key->key()) : 0);
                     liveTranslation_->setCaptureKeyHeld(true);
@@ -1187,7 +1201,7 @@ bool QmlPlayerBridge::eventFilter(QObject* watched, QEvent* event) {
                 return true;
             }
             // (the release is looked at by the key alone: a modifier may have been let go first)
-            if (type == QEvent::KeyRelease && !capture.isEmpty() && key->key() == capture[0].key()) {
+            if (type == QEvent::KeyRelease && isShortcutKey(*key, capture)) {
                 liveTranslation_->setCaptureKeyHeld(false);
                 return true;
             }

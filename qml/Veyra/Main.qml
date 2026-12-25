@@ -1506,11 +1506,8 @@ Window {
     // Toasts: a refused edit, a finished export, a failed open.
     UpdateBanner {
         id: updateBanner
-        z: 35
-        anchors.top: parent.top
-        anchors.topMargin: 14 + root.topChromeInset
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(500, root.width - 32)
+        currentVersion: veyra.version
+        blocked: dialogs.anyModalOpen || root.onboardingActive || screenCrop.editing || overlayRestart.shown
         onOpenRequested: veyra.updates.openRelease()
     }
     Connections {

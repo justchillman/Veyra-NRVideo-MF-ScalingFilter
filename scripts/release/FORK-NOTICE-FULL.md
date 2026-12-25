@@ -22,8 +22,9 @@ and the affected files will be removed.
 - Media Foundation capture backend (NV12, YUY2, RGB24, MJPEG; MJPEG/H.264/HEVC compressed
   paths), SDR transfer choices, MJPEG/VFG scheduling fix.
 - PS5/PS4 Remote Play, Xbox and Moonlight/Sunshine PC streaming are not built in this fork.
-- The update check (2.2.6-mf.5) asks this repository's latest Release and only announces it; the banner opens
+- The update check (2.2.6-mf.5) asks this repository's latest Release and only announces it; since 2.2.7-mf.2 in a pop-up whose button opens
   the Release page. In-app installing and launcher cleanup stay disabled.
+- 2.2.7-mf.2: the C, S and V keys also work with a Thai (or other non-Latin) keyboard layout; "Report a problem" opens this repository.
 - Fix: non-ASCII media paths opened from the command line.
 - Preview scaling: 16 filters with independent strength, including Anime4K CNN and retro filters.
   See `app/docs/PRESENTATION_SCALING_FILTERS.md` and `app/THIRD_PARTY_NOTICES.md`.

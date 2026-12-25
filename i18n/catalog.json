@@ -21784,21 +21784,6 @@
    "pl": "Dostępna nowa wersja %1"
   },
   {
-   "zh": "发现新版本 %1，点击查看更新",
-   "src": "qml/UpdateBanner.qml",
-   "zh-TW": "發現新版本 %1，點擊查看更新",
-   "en": "Version %1 available. Click to view the update.",
-   "ja": "バージョン %1 があります。クリックして更新を確認。",
-   "ko": "버전 %1이 나왔습니다. 눌러서 변경 사항을 확인하세요.",
-   "es": "Versión %1 disponible. Haga clic para ver la actualización.",
-   "fr": "Version %1 disponible. Cliquez pour voir la mise à jour.",
-   "de": "Version %1 verfügbar. Klicken Sie, um das Update anzuzeigen.",
-   "pt-BR": "Versão %1 disponível. Clique para ver a atualização.",
-   "ru": "Версия %1 доступна. Нажмите, чтобы просмотреть обновление.",
-   "tr": "%1 sürümü mevcut. Güncellemeyi görmek için tıklayın.",
-   "pl": "Dostępna wersja %1. Kliknij, aby zobaczyć aktualizację."
-  },
-  {
    "zh": "发给 PS5 的带宽请求，主机不保证达到",
    "src": "qml/SettingsPage.qml",
    "zh-TW": "發給 PS5 的帶寬請求，主機不保證達到",
@@ -34924,6 +34909,21 @@
    "pl": "Rekomendacja dla tego źródła"
   },
   {
+   "zh": "当前版本：%1",
+   "src": "qml/Veyra/UpdateBanner.qml",
+   "zh-TW": "目前版本：%1",
+   "en": "Installed version: %1",
+   "ja": "現在のバージョン：%1",
+   "ko": "현재 버전: %1",
+   "es": "Versión instalada: %1",
+   "fr": "Version installée : %1",
+   "de": "Installierte Version: %1",
+   "pt-BR": "Versão instalada: %1",
+   "ru": "Установленная версия: %1",
+   "tr": "Yüklü sürüm: %1",
+   "pl": "Zainstalowana wersja: %1"
+  },
+  {
    "zh": "当前生效：整档预设「%1」",
    "src": "qml/ProDisplayPanel.qml",
    "zh-TW": "當前生效：整檔預設「%1」",
@@ -37668,6 +37668,21 @@
    "ru": "Открыть настройки записи Windows",
    "tr": "Windows kayıt ayarlarını aç",
    "pl": "Otwórz ustawienia nagrywania systemu Windows"
+  },
+  {
+   "zh": "打开下载页",
+   "src": "qml/Veyra/UpdateBanner.qml",
+   "zh-TW": "開啟下載頁",
+   "en": "Open download page",
+   "ja": "ダウンロードページを開く",
+   "ko": "다운로드 페이지 열기",
+   "es": "Abrir página de descarga",
+   "fr": "Ouvrir la page de téléchargement",
+   "de": "Downloadseite öffnen",
+   "pt-BR": "Abrir página de download",
+   "ru": "Открыть страницу загрузки",
+   "tr": "İndirme sayfasını aç",
+   "pl": "Otwórz stronę pobierania"
   },
   {
    "zh": "打开字幕编码器",
@@ -53224,6 +53239,21 @@
    "ru": "Нажмите на ползунок и используйте ← → для настройки на этом шаге; Esc или нажатие на картинку возвращает ключи стрелки к поиску",
    "tr": "Bir kaydırıcıya tıklayıp bu adımla ayarlamak için ← → kullanın; Esc ya da görüntüye tıklamak ok tuşlarını tekrar sarmaya verir",
    "pl": "Kliknij suwak i użyj ← →, aby regulować o ten krok; Esc lub kliknięcie obrazu oddaje klawisze strzałek z powrotem do przewijania"
+  },
+  {
+   "zh": "点击“打开下载页”会在浏览器中打开新版本的发布页面，可以查看更新内容并下载。程序不会自动下载或安装。",
+   "src": "qml/Veyra/UpdateBanner.qml",
+   "zh-TW": "點選「開啟下載頁」會在瀏覽器中開啟新版本的發布頁面，可以查看更新內容並下載。程式不會自動下載或安裝。",
+   "en": "“Open download page” opens the page of the new version in your browser, where you can see what changed and download it. Nothing is downloaded or installed automatically.",
+   "ja": "「ダウンロードページを開く」を押すと、新しいバージョンのページがブラウザーで開き、変更内容の確認とダウンロードができます。自動でダウンロードやインストールは行いません。",
+   "ko": "\"다운로드 페이지 열기\"를 누르면 브라우저에서 새 버전 페이지가 열리며 변경 내용을 확인하고 다운로드할 수 있습니다. 자동으로 다운로드하거나 설치하지 않습니다.",
+   "es": "«Abrir página de descarga» abre en el navegador la página de la nueva versión, donde puede ver los cambios y descargarla. No se descarga ni instala nada automáticamente.",
+   "fr": "« Ouvrir la page de téléchargement » ouvre dans le navigateur la page de la nouvelle version, où vous pouvez voir les changements et la télécharger. Rien n’est téléchargé ni installé automatiquement.",
+   "de": "„Downloadseite öffnen“ öffnet die Seite der neuen Version im Browser. Dort sehen Sie die Änderungen und können sie herunterladen. Es wird nichts automatisch heruntergeladen oder installiert.",
+   "pt-BR": "“Abrir página de download” abre no navegador a página da nova versão, onde você pode ver as mudanças e baixá-la. Nada é baixado ou instalado automaticamente.",
+   "ru": "«Открыть страницу загрузки» открывает в браузере страницу новой версии, где можно посмотреть изменения и скачать её. Ничего не загружается и не устанавливается автоматически.",
+   "tr": "“İndirme sayfasını aç”, yeni sürümün sayfasını tarayıcıda açar; değişiklikleri görebilir ve sürümü indirebilirsiniz. Hiçbir şey otomatik olarak indirilmez veya kurulmaz.",
+   "pl": "„Otwórz stronę pobierania” otwiera w przeglądarce stronę nowej wersji, gdzie można zobaczyć zmiany i ją pobrać. Nic nie jest pobierane ani instalowane automatycznie."
   },
   {
    "zh": "点击从 Apex Compute 下载并启用（约 4.1 MB）",

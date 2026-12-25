@@ -1,53 +1,29 @@
 import QtQuick
-import QtQuick.Controls
 
-Rectangle {
-    id: banner
-    // The native video host subtracts visible videoCover items from its region.
-    objectName: "videoCover"
-    property real coverRadius: 10
+// A newer release of this fork: a pop-up in the middle of the window that stays until it is closed.
+// Nothing is downloaded or installed here; the action opens the release page in the browser.
+VConfirm {
+    id: popup
+    objectName: "update-popup"
     property string version: ""
-    property bool shown: false
+    property string currentVersion: ""
+    // Something else has the window (a dialog, the walkthrough): the pop-up waits until that is closed.
+    property bool blocked: false
+    property bool pending: false
     signal openRequested()
-    width: 500
-    height: Math.max(54, message.implicitHeight + 24)
-    radius: 10
-    color: "#17251E"
-    border.color: "#426C51"
-    visible: shown
-    function show(value) { version = value; shown = true; dismissTimer.restart() }
-    function dismiss() { shown = false; dismissTimer.stop() }
-    // One-shot only: idle UI and playback render rates are unchanged.
-    Timer { id: dismissTimer; interval: 8000; onTriggered: banner.shown = false }
-    MouseArea {
-        anchors.fill: parent
-        cursorShape: Qt.PointingHandCursor
-        onClicked: { banner.openRequested(); banner.dismiss() }
-    }
-    Text {
-        id: message
-        anchors.left: parent.left
-        anchors.leftMargin: 16
-        anchors.right: closeButton.left
-        anchors.rightMargin: 8
-        anchors.verticalCenter: parent.verticalCenter
-        text: qsTr("发现新版本 %1，点击查看更新").arg(banner.version)
-        color: "#D5F3DE"
-        font.family: Theme.fontUi
-        font.pixelSize: Theme.fsBody
-        wrapMode: Text.WordWrap
-        textFormat: Text.PlainText
-    }
-    VButton {
-        id: closeButton
-        objectName: "update-dismiss"
-        anchors.right: parent.right
-        anchors.rightMargin: 8
-        anchors.verticalCenter: parent.verticalCenter
-        icon: true
-        iconName: "x"
-        ghost: true
-        tip: qsTr("关闭")
-        onClicked: banner.dismiss()
+    cardWidth: 600
+    glyph: "info"
+    title: qsTr("发现新版本 %1").arg(version)
+    text: qsTr("当前版本：%1").arg(currentVersion) + "\n\n"
+          + qsTr("点击“打开下载页”会在浏览器中打开新版本的发布页面，可以查看更新内容并下载。程序不会自动下载或安装。")
+    rejectText: qsTr("关闭")
+    acceptText: qsTr("打开下载页")
+    onAccepted: openRequested()
+    onBlockedChanged: present()
+    function show(value) { version = value; pending = true; present() }
+    function present() {
+        if (!pending || blocked) return
+        pending = false
+        if (!shown) open()
     }
 }
