@@ -10,9 +10,9 @@
 
 using veyra::ui::UpdateChecker;
 namespace {
-QByteArray release(QString tag = QStringLiteral("v2.0.8"), bool prerelease = false, bool draft = false,
+QByteArray release(QString tag = QStringLiteral("v2.0.8-mf.1"), bool prerelease = false, bool draft = false,
                    QString url = {}) {
-    if (url.isEmpty()) url = QStringLiteral("https://github.com/Likely7/Veyra-NRVideo/releases/tag/") + tag;
+    if (url.isEmpty()) url = QStringLiteral("https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/") + tag;
     return QJsonDocument(QJsonObject{{"tag_name", tag}, {"draft", draft}, {"prerelease", prerelease},
                                     {"html_url", url}}).toJson();
 }
@@ -47,46 +47,53 @@ public:
 class UpdateCheckerTests : public QObject {
     Q_OBJECT
 private slots:
-    void forkUpdatesDisabled() {
-        Server server;
-        UpdateChecker checker("2.0.7", nullptr, server.endpoint(), 200, false);
-        QSignalSpy done(&checker, &UpdateChecker::completed), notices(&checker, &UpdateChecker::notice);
-        checker.startAutomaticCheck();
+    void announcesWithoutInstalling() {
+        Server server; server.body = release("v2.2.6-mf.5");
+        UpdateChecker checker("2.2.6-mf.4", nullptr, server.endpoint(), 2000, false);
+        QSignalSpy done(&checker, &UpdateChecker::completed), available(&checker, &UpdateChecker::updateAvailable);
         checker.check(false);
-        checker.check(true);
-        checker.portableUpdate()->selectRelease("2.0.8");
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 3000);
+        QCOMPARE(available.size(), 1);
+        QCOMPARE(available[0][0].toString(), QString("2.2.6-mf.5"));
+        QCOMPARE(checker.releaseUrl(), QUrl("https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.6-mf.5"));
         checker.portableUpdate()->start();
-        QCOMPARE(done.size(), 2);
-        QCOMPARE(done[0][0].toString(), QString("disabled"));
-        QCOMPARE(notices.size(), 1);
-        QCOMPARE(checker.checking(), false);
         QCOMPARE(checker.portableUpdate()->available(), false);
+        QCOMPARE(checker.portableUpdate()->downloading(), false);
         QCOMPARE(checker.portableUpdate()->ready(), false);
         QTest::qWait(300);
-        QCOMPARE(server.requests, 0);
+        QCOMPARE(server.requests, 1);
     }
     void response_data() {
         QTest::addColumn<QString>("local"); QTest::addColumn<QByteArray>("body");
         QTest::addColumn<int>("http"); QTest::addColumn<QString>("result");
         QTest::newRow("new") << QStringLiteral("2.0.7") << release() << 200 << QStringLiteral("available");
-        QTest::newRow("same-test-r2") << QStringLiteral("2.0.7-test-r2") << release("v2.0.7") << 200 << QStringLiteral("current");
-        QTest::newRow("same") << QStringLiteral("2.0.7") << release("v2.0.7") << 200 << QStringLiteral("current");
+        QTest::newRow("same-test-r2") << QStringLiteral("2.0.7-mf.1-test-r2") << release("v2.0.7-mf.1") << 200 << QStringLiteral("current");
+        QTest::newRow("same") << QStringLiteral("2.0.7-mf.1") << release("v2.0.7-mf.1") << 200 << QStringLiteral("current");
         QTest::newRow("old") << QStringLiteral("2.0.9") << release() << 200 << QStringLiteral("current");
-        QTest::newRow("numeric-10-over-9") << QStringLiteral("2.0.9") << release("v2.0.10") << 200 << QStringLiteral("available");
-        QTest::newRow("numeric-9-below-10") << QStringLiteral("2.0.10") << release("v2.0.9") << 200 << QStringLiteral("current");
-        QTest::newRow("major") << QStringLiteral("2.99.99") << release("v3.0.0") << 200 << QStringLiteral("available");
+        QTest::newRow("numeric-10-over-9") << QStringLiteral("2.0.9") << release("v2.0.10-mf.1") << 200 << QStringLiteral("available");
+        QTest::newRow("numeric-9-below-10") << QStringLiteral("2.0.10") << release("v2.0.9-mf.1") << 200 << QStringLiteral("current");
+        QTest::newRow("mf-new") << QStringLiteral("2.2.6-mf.4") << release("v2.2.6-mf.5") << 200 << QStringLiteral("available");
+        QTest::newRow("mf-same") << QStringLiteral("2.2.6-mf.4") << release("v2.2.6-mf.4") << 200 << QStringLiteral("current");
+        QTest::newRow("mf-old") << QStringLiteral("2.2.6-mf.5") << release("v2.2.6-mf.4") << 200 << QStringLiteral("current");
+        QTest::newRow("mf-10-over-9") << QStringLiteral("2.2.6-mf.9") << release("v2.2.6-mf.10") << 200 << QStringLiteral("available");
+        QTest::newRow("mf-new-base") << QStringLiteral("2.2.6-mf.9") << release("v2.2.7-mf.1") << 200 << QStringLiteral("available");
+        QTest::newRow("mf-old-base") << QStringLiteral("2.2.7-mf.1") << release("v2.2.6-mf.9") << 200 << QStringLiteral("current");
+        QTest::newRow("mf-suffix-tag") << QStringLiteral("2.2.6-mf.4") << release("v2.2.6-mf.5-rc1") << 200 << QStringLiteral("invalid-release");
+        QTest::newRow("upstream-tag") << QStringLiteral("2.2.6-mf.4") << release("v2.2.7") << 200 << QStringLiteral("invalid-release");
+        QTest::newRow("upstream-repo") << QStringLiteral("2.2.6-mf.4") << release("v2.2.7-mf.1", false, false, "https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.7-mf.1") << 200 << QStringLiteral("invalid-release");
+        QTest::newRow("major") << QStringLiteral("2.99.99") << release("v3.0.0-mf.1") << 200 << QStringLiteral("available");
         QTest::newRow("four-component-local") << QStringLiteral("2.0.7.0") << release() << 200 << QStringLiteral("available");
-        QTest::newRow("draft") << QStringLiteral("2.0.7") << release("v2.0.8", false, true) << 200 << QStringLiteral("invalid-release");
-        QTest::newRow("prerelease") << QStringLiteral("2.0.7") << release("v2.0.8", true) << 200 << QStringLiteral("invalid-release");
+        QTest::newRow("draft") << QStringLiteral("2.0.7") << release("v2.0.8-mf.1", false, true) << 200 << QStringLiteral("invalid-release");
+        QTest::newRow("prerelease") << QStringLiteral("2.0.7") << release("v2.0.8-mf.1", true) << 200 << QStringLiteral("invalid-release");
         QTest::newRow("beta-tag") << QStringLiteral("2.0.7") << release("v2.0.8-beta") << 200 << QStringLiteral("invalid-release");
         QTest::newRow("sources-tag") << QStringLiteral("2.0.7") << release("v2.0.8-sources") << 200 << QStringLiteral("invalid-release");
         QTest::newRow("json") << QStringLiteral("2.0.7") << QByteArray("not json") << 200 << QStringLiteral("invalid-release");
         QTest::newRow("array") << QStringLiteral("2.0.7") << QByteArray("[]") << 200 << QStringLiteral("invalid-release");
-        QTest::newRow("missing-fields") << QStringLiteral("2.0.7") << QByteArray("{\"tag_name\":\"v2.0.8\"}") << 200 << QStringLiteral("invalid-release");
-        QTest::newRow("untrusted-link") << QStringLiteral("2.0.7") << release("v2.0.8", false, false, "https://example.com/update") << 200 << QStringLiteral("invalid-release");
-        QTest::newRow("other-repo") << QStringLiteral("2.0.7") << release("v2.0.8", false, false, "https://github.com/other/repo/releases/tag/v2.0.8") << 200 << QStringLiteral("invalid-release");
-        QTest::newRow("mismatched-tag") << QStringLiteral("2.0.7") << release("v2.0.8", false, false, "https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.0.9") << 200 << QStringLiteral("invalid-release");
-        QTest::newRow("overflow") << QStringLiteral("2.0.7") << release("v2.0.2147483648") << 200 << QStringLiteral("invalid-release");
+        QTest::newRow("missing-fields") << QStringLiteral("2.0.7") << QByteArray("{\"tag_name\":\"v2.0.8-mf.1\"}") << 200 << QStringLiteral("invalid-release");
+        QTest::newRow("untrusted-link") << QStringLiteral("2.0.7") << release("v2.0.8-mf.1", false, false, "https://example.com/update") << 200 << QStringLiteral("invalid-release");
+        QTest::newRow("other-repo") << QStringLiteral("2.0.7") << release("v2.0.8-mf.1", false, false, "https://github.com/other/repo/releases/tag/v2.0.8-mf.1") << 200 << QStringLiteral("invalid-release");
+        QTest::newRow("mismatched-tag") << QStringLiteral("2.0.7") << release("v2.0.8-mf.1", false, false, "https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.0.9-mf.1") << 200 << QStringLiteral("invalid-release");
+        QTest::newRow("overflow") << QStringLiteral("2.0.7") << release("v2.0.2147483648-mf.1") << 200 << QStringLiteral("invalid-release");
         QTest::newRow("unknown-local") << QStringLiteral("dev") << release() << 200 << QStringLiteral("invalid-release");
         QTest::newRow("404") << QStringLiteral("2.0.7") << release() << 404 << QStringLiteral("http-404-network-203");
         QTest::newRow("rate-limit") << QStringLiteral("2.0.7") << release() << 403 << QStringLiteral("http-403-network-201");
@@ -127,8 +134,8 @@ private slots:
         QCOMPARE(server.requests, 2); QCOMPARE(notices.size(), 1);
     }
     void startupOnce() {
-        Server server; server.body = release("v2.0.7");
-        UpdateChecker checker("2.0.7-test-r2", nullptr, server.endpoint());
+        Server server; server.body = release("v2.0.7-mf.1");
+        UpdateChecker checker("2.0.7-mf.1-test-r2", nullptr, server.endpoint());
         QSignalSpy done(&checker, &UpdateChecker::completed), notices(&checker, &UpdateChecker::notice);
         checker.startAutomaticCheck(); checker.startAutomaticCheck();
         QCOMPARE(server.requests, 0);
@@ -155,7 +162,8 @@ private slots:
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     if (app.arguments().contains("--live")) {
-        UpdateChecker checker("2.0.7-test-r2");
+        const int at = app.arguments().indexOf("--live");
+        UpdateChecker checker(app.arguments().value(at + 1, "2.0.7-test-r2"));
         QObject::connect(&checker, &UpdateChecker::completed, &app, [&](const QString& result) {
             qInfo().noquote() << QStringLiteral("LIVE GitHub result:") << result << QStringLiteral("version:") << checker.latestVersion();
             app.exit(result == "current" || result == "available" ? 0 : 1);

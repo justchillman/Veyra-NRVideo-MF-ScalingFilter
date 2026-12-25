@@ -66,9 +66,9 @@ QUrl releaseApiUrl(DownloadRoute route) {
     // GHFast only serves Release assets. Use the GitHub API on this route.
     if (route == DownloadRoute::GhFast) route = DownloadRoute::GitHub;
 #ifdef VEYRA_UPDATE_TEST_PORT
-    return routedUrl(origin() + QStringLiteral("/repos/Likely7/Veyra-NRVideo/releases/latest"), route);
+    return routedUrl(origin() + QStringLiteral("/repos/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest"), route);
 #else
-    return routedUrl(QStringLiteral("https://api.github.com/repos/Likely7/Veyra-NRVideo/releases/latest"), route);
+    return routedUrl(QStringLiteral("https://api.github.com/repos/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest"), route);
 #endif
 }
 

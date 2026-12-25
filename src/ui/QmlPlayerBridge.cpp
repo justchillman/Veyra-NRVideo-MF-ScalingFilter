@@ -109,7 +109,7 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
     nvidiaVrrProfile_ = vrrProfile;
     connect(vrrProfile, &NvidiaVrrProfileController::notice, this, &QmlPlayerBridge::notice);
     connect(this, &QmlPlayerBridge::preferencesChanged, vrrProfile, &NvidiaVrrProfileController::changed);
-    // Never replace this fork with an upstream portable release.
+    // Announces new releases of this fork; the in-app installer stays off (it trusts upstream packages).
     auto* checker = new UpdateChecker(version(), this, portable::releaseApiUrl(), 12000, false);
     updates_ = checker;
     connect(checker, &UpdateChecker::notice, this, &QmlPlayerBridge::notice);

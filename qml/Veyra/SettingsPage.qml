@@ -1971,21 +1971,6 @@ VPage {
                     }
                     VGroup {
                         VRow {
-                            label: qsTr("下载线路")
-                            hint: qsTr("镜像失败时自动改用 GitHub 直连。")
-                            VSelect {
-                                objectName: "set-update-download-route"
-                                options: [
-                                    { id: "github", label: qsTr("GitHub 直连") },
-                                    { id: "gh-proxy", label: "GH-Proxy · gh-proxy.com" },
-                                    { id: "ghfast", label: "GHFast · ghfast.top" }
-                                ]
-                                value: (options.find(option => option.id === veyra.preferences.updateDownloadRoute) || options[0]).label
-                                enabled: !veyra.updates.checking && !root.portableUpdate.downloading
-                                onPicked: id => veyra.setPreference("updateDownloadRoute", id)
-                            }
-                        }
-                        VRow {
                             label: qsTr("检查更新")
                             hint: veyra.updates.latestVersion.length > 0
                                   ? qsTr("发现新版本 %1").arg(veyra.updates.latestVersion)

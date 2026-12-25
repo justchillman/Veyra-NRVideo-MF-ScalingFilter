@@ -24,7 +24,7 @@
 <!-- veyra-creator-and-tutorials:end -->
 
 <!-- veyra-main-pr-integration -->
-**Veyra-NRVideo-MF 2.2.6-mf.4** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.6-mf.4) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
+**Veyra-NRVideo-MF 2.2.6-mf.5** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.6-mf.5) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
 
 
 ### Windows Video Player and Game Console Capture
@@ -96,7 +96,7 @@ This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRV
 - **Live OCR translation and the C shortcut:** translate detected text over its original position, continuously or on demand. See [Live translation and one-shot screen translation](#live-translation-and-one-shot-screen-translation).
 - **Performance and stability:** selected 2.2.6 changes include DirectML graph replay for VFG, steadier 2× scheduling for supported fixed-refresh capture, preservation of NR/VFG history during continuous preview-clock corrections, more responsive idle controls and a faster QML cache check. See the [port notes and test limits](plan/UPSTREAM_2.2.6_PERF_PORT_2026-12-20.md) and [capture-backend measurements](#measured-results-capture-backends).
 - **More 2.2.6 backports:** NR anti-flicker tier follows the pass that runs, centred chroma siting for YUY2/UYVY/YVYU (also from Media Foundation), a stale move marker no longer pins a fullscreen buffer, interlaced MPEG-2 field handling and AC-3 recovery after a seek for local files, and scoped restore of presets, VFG, enhancement, audio and export choices across restarts. Details: [backport notes](plan/UPSTREAM_2.2.6_COMPAT_PORT_2026-12-21.md).
-- **Updates:** in-app update checks and the launcher's update/cleanup logic are disabled so an upstream package cannot replace this fork. Update manually from this repository's Releases.
+- **Updates:** each start checks this repository's latest Release once, in the background. If it is newer, a banner appears; click it to open the Release page in the browser. Nothing is downloaded or installed by the app, and the launcher's update/cleanup logic stays disabled so an upstream package cannot replace this fork. Versions up to 2.2.6-mf.4 do not have this check.
 - **Provenance:** see [MF prototype provenance](docs/MF_PROTOTYPE_PROVENANCE.md) and [release audit](docs/FORK_RELEASE_AUDIT.md).
 - **Excluded:** PS5/PS4 Remote Play and Xbox Streaming are not included in this fork. A PS5, Xbox or Switch can still be used as an HDMI capture-card source. Moonlight/Sunshine PC streaming remains available.
 
@@ -157,7 +157,7 @@ DirectShow has no 4K60 NV12 mode on this card. The DirectShow "device → callba
 
 Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately. The **NVIDIA** package is the tested one. An **AMD** package is provided too, but it **has not been tested on an AMD GPU**: the maintainer has no AMD card, so please [report](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/issues) how it works for you.
 
-1. Download `Veyra-MF-2.2.6-mf.4-NVIDIA-win64-portable.zip` (or `Veyra-MF-2.2.6-mf.4-AMD-win64-portable.zip`, untested) from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt` (AMD: `SHA256SUMS-AMD.txt`).
+1. Download `Veyra-MF-2.2.6-mf.5-NVIDIA-win64-portable.zip` (or `Veyra-MF-2.2.6-mf.5-AMD-win64-portable.zip`, untested) from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt` (AMD: `SHA256SUMS-AMD.txt`).
 2. Extract to a **new folder** and run `Veyra.exe`. Do not extract over an existing Veyra folder.
 3. Alternative: use the small overlay ZIP with `Apply-Veyra-MF-Overlay.ps1` and the official upstream 2.2.5 ZIP for the same GPU vendor.
 
@@ -254,7 +254,7 @@ For OBS Game Capture, enable **Settings → General & appearance → OBS Game Ca
 
 **Monitoring compatibility** defaults to Auto: when RTSS (MSI Afterburner OSD) is running at launch, the interface uses software rendering and its OSD appears on the video only. If RTSS starts later, restart Veyra when prompted. Using RTSS with OBS Game Capture requires RTSS’s “Use Microsoft Detours API hooking” option for Veyra, or use OBS Window Capture.
 
-**Settings:** select a compute GPU, optionally enable RTX50 DLSS performance mode or variable refresh, and view version information. Update checks are disabled in this fork. Douyin Live Companion detection uses a software interface at launch and temporarily caps requested realtime GPU priority at High while it is running, restoring the requested value afterwards.
+**Settings:** select a compute GPU, optionally enable RTX50 DLSS performance mode or variable refresh, and view version information. **About → Check for updates** looks for a newer Release of this fork. Douyin Live Companion detection uses a software interface at launch and temporarily caps requested realtime GPU priority at High while it is running, restoring the requested value afterwards.
 
 Settings include language/scale, shortcuts, monitoring GPU, audio devices and component info. Report GPU/driver, media, effects, time and `logs/veyra-qml.log`; include a crash `.dmp` if available. Review private data before sharing.
 

@@ -17,8 +17,9 @@ licences and notices remain in the resulting folder.
 - Media Foundation capture backend (NV12, YUY2, RGB24, MJPEG; MJPEG/H.264/HEVC compressed
   paths), SDR transfer choices, and an MJPEG/VFG scheduling fix.
 - PS5/PS4 Remote Play and Xbox streaming are not built in this fork.
-- Upstream in-app update checking/applying and launcher cleanup are disabled so the fork
-  cannot be replaced by an upstream package. Update manually from this repository.
+- The update check (2.2.6-mf.5) asks this repository's latest Release and only announces it (the banner opens
+  the Release page). In-app installing and launcher cleanup are disabled so the fork cannot be
+  replaced by an upstream package.
 - Fix: media paths with non-ASCII characters opened from the command line.
 - Preview scaling: 16 filters with independent strength, including Anime4K CNN and retro filters.
   See `app/docs/PRESENTATION_SCALING_FILTERS.md` and `app/THIRD_PARTY_NOTICES.md`.

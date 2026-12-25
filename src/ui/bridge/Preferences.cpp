@@ -661,7 +661,7 @@ void QmlPlayerBridge::applyPreference(const QString& key) {
     }
     if (key == QLatin1String("updateDownloadRoute")) {
         const auto route = portable::parseDownloadRoute(impl_->prefString("updateDownloadRoute"));
-        static_cast<UpdateChecker*>(updates_)->setDownloadRoute(route.value_or(portable::DownloadRoute::GitHub));
+        static_cast<UpdateChecker*>(updates_)->portableUpdate()->setDownloadRoute(route.value_or(portable::DownloadRoute::GitHub));
         return;
     }
     if(key==QLatin1String("virtualCameraFps")&&virtualCameraEnabled())setVirtualCameraEnabled(true);

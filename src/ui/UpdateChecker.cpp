@@ -11,16 +11,21 @@
 namespace veyra::ui {
 namespace {
 constexpr qsizetype maxBody = 128 * 1024;
+// Releases of this fork are tagged vX.Y.Z-mf.N: N is compared as a fourth number, so mf.10 is newer than mf.9.
+// A tag must match exactly; the installed version may carry a test suffix (2.2.6-mf.4-test) or no mf part (mf.0).
 QVersionNumber versionNumber(const QString& text, bool local) {
-    static const QRegularExpression stable(QStringLiteral("^v?([0-9]+\\.[0-9]+\\.[0-9]+)$"));
-    static const QRegularExpression installed(QStringLiteral("^v?([0-9]+\\.[0-9]+\\.[0-9]+)(?:\\.0)?(?:-[A-Za-z0-9.-]+)?$"));
-    const auto match = (local ? installed : stable).match(text);
-    return match.hasMatch() ? QVersionNumber::fromString(match.captured(1)) : QVersionNumber{};
+    static const QRegularExpression released(QStringLiteral("\\Av([0-9]+\\.[0-9]+\\.[0-9]+)-mf\\.([0-9]{1,6})\\z"));
+    static const QRegularExpression installed(QStringLiteral(
+        "\\Av?([0-9]+\\.[0-9]+\\.[0-9]+)(?:\\.0)?(?:-mf\\.([0-9]{1,6}))?(?:-[A-Za-z0-9.-]+)?\\z"));
+    const auto match = (local ? installed : released).match(text);
+    const auto base = match.hasMatch() ? QVersionNumber::fromString(match.captured(1)) : QVersionNumber{};
+    if (base.segmentCount() != 3) return {};
+    return {base.majorVersion(), base.minorVersion(), base.microVersion(), match.captured(2).toInt()};
 }
 }
-UpdateChecker::UpdateChecker(QString currentVersion, QObject* parent, QUrl endpoint, int timeoutMs, bool updatesEnabled)
+UpdateChecker::UpdateChecker(QString currentVersion, QObject* parent, QUrl endpoint, int timeoutMs, bool portableInstall)
     : QObject(parent), currentVersion_(std::move(currentVersion)), endpoint_(std::move(endpoint)), timeoutMs_(timeoutMs),
-      updatesEnabled_(updatesEnabled), portable_(currentVersion_, nullptr, updatesEnabled) {
+      portable_(currentVersion_, nullptr, portableInstall) {
     connect(this, &UpdateChecker::releaseChanged, &portable_, [this] { portable_.selectRelease(latestVersion_); });
     connect(&portable_, &PortableUpdate::notice, this, &UpdateChecker::notice);
     deadline_.setSingleShot(true);
@@ -36,7 +41,6 @@ UpdateChecker::~UpdateChecker() {
     }
 }
 void UpdateChecker::startAutomaticCheck() {
-    if (!updatesEnabled_) return;
     if (currentVersion_.endsWith(QLatin1String("-RadioSub")) || currentVersion_.contains(QLatin1String("-GameSub-"))) return;
     if (automaticScheduled_ || QCoreApplication::arguments().contains(QStringLiteral("--portable-update-probe"))) return;
     automaticScheduled_ = true;
@@ -45,36 +49,25 @@ void UpdateChecker::startAutomaticCheck() {
         if (!checking() && !manual_) check(false);
     });
 }
-void UpdateChecker::setDownloadRoute(veyra::portable::DownloadRoute route) {
-    route_ = route;
-    portable_.setDownloadRoute(route);
-}
 void UpdateChecker::check(bool manual) {
-    if (!updatesEnabled_) {
-        if (manual) emit notice(tr("Automatic updates are disabled for this fork."), false);
-        emit completed(QStringLiteral("disabled"));
-        return;
-    }
     // A private player must not be replaced by an official update without GameSub.
     if (currentVersion_.endsWith(QLatin1String("-RadioSub")) || currentVersion_.contains(QLatin1String("-GameSub-"))) return;
     if (checking()) { manual_ = manual_ || manual; return; }
     manual_ = manual;
-    request(endpoint_ == veyra::portable::releaseApiUrl() ? veyra::portable::releaseApiUrl(route_) : endpoint_);
+    request();
     emit checkingChanged();
 }
-void UpdateChecker::request(const QUrl& url) {
-    usingMirror_ = url != endpoint_;
+void UpdateChecker::request() {
     body_.clear(); failure_.clear();
-    QNetworkRequest request(url);
+    QNetworkRequest request(endpoint_);
     request.setRawHeader("Accept", "application/vnd.github+json");
     request.setRawHeader("User-Agent", "Veyra-Update-Check");
     request.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, usingMirror_
-        ? QNetworkRequest::ManualRedirectPolicy : QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setMaximumRedirectsAllowed(3);
     request.setTransferTimeout(timeoutMs_);
     reply_ = network_.get(request);
-    qInfo().noquote() << "[update-check-start]" << (manual_ ? "manual" : "automatic") << url.host();
+    qInfo().noquote() << "[update-check-start]" << (manual_ ? "manual" : "automatic") << endpoint_.host();
     reply_->setReadBufferSize(maxBody + 1);
     connect(reply_, &QIODevice::readyRead, this, [this] {
         body_ += reply_->read(maxBody + 1 - body_.size());
@@ -103,14 +96,14 @@ void UpdateChecker::finish() {
         const QUrl url(obj.value(QStringLiteral("html_url")).toString());
         const bool validUrl = url.scheme() == QStringLiteral("https") && url.host() == QStringLiteral("github.com")
             && url.userInfo().isEmpty() && url.port(-1) == -1 && !url.hasQuery() && !url.hasFragment()
-            && url.path() == QStringLiteral("/Likely7/Veyra-NRVideo/releases/tag/") + tag;
+            && url.path() == QStringLiteral("/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/") + tag;
         if (error.error != QJsonParseError::NoError || !document.isObject()
             || !obj.value(QStringLiteral("draft")).isBool() || obj.value(QStringLiteral("draft")).toBool()
             || !obj.value(QStringLiteral("prerelease")).isBool() || obj.value(QStringLiteral("prerelease")).toBool()
-            || local.segmentCount() != 3 || remote.segmentCount() != 3 || !validUrl) {
+            || local.isNull() || remote.isNull() || !validUrl) {
             failure_ = QStringLiteral("invalid-release");
         } else if (QVersionNumber::compare(remote, local) > 0) {
-            latestVersion_ = remote.toString(); releaseUrl_ = url;
+            latestVersion_ = tag.sliced(1); releaseUrl_ = url;
             emit releaseChanged();
             emit updateAvailable(latestVersion_);
             result = QStringLiteral("available");
@@ -119,11 +112,6 @@ void UpdateChecker::finish() {
             if (manual_) emit notice(tr("当前已是最新版本"), false);
             result = QStringLiteral("current");
         }
-    }
-    if (!failure_.isEmpty() && usingMirror_) {
-        qInfo().noquote() << "[update-check] mirror fallback" << failure_;
-        request(endpoint_);
-        return;
     }
     if (!failure_.isEmpty()) {
         if (manual_) emit notice(tr("检查更新失败，请检查网络后重试"), true);

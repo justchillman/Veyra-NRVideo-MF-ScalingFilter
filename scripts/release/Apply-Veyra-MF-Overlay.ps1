@@ -6,7 +6,7 @@
   official ZIP from https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5 ;
   its SHA-256 is verified, extracted to a NEW folder, then only the fork files listed in
   OVERLAY-MANIFEST.json are replaced after their hashes are verified.
-  Upstream in-app updating is disabled in this fork build.
+  This fork build announces its own new Releases; in-app installing is disabled.
 #>
 param(
   [Parameter(Mandatory=$true)][string]$OfficialZip,

@@ -1479,11 +1479,7 @@ Window {
         anchors.topMargin: 12
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(500, root.width - 32)
-        onOpenRequested: {
-            root.settingsSection = "about"
-            if (root.settingsPage) root.settingsPage.section = "about"
-            root.goPage("set")
-        }
+        onOpenRequested: veyra.updates.openRelease()
     }
     Connections {
         target: veyra.updates

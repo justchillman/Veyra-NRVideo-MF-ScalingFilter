@@ -9,6 +9,7 @@
 
 namespace veyra::ui {
 // UI-only, bounded asynchronous metadata request; never touches the engine.
+// portableInstall = false: a new release is only announced, nothing is downloaded or installed.
 class UpdateChecker final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool checking READ checking NOTIFY checkingChanged)
@@ -18,13 +19,12 @@ class UpdateChecker final : public QObject {
 public:
     explicit UpdateChecker(QString currentVersion, QObject* parent = nullptr,
         QUrl endpoint = veyra::portable::releaseApiUrl(),
-        int timeoutMs = 12000, bool updatesEnabled = true);
+        int timeoutMs = 12000, bool portableInstall = true);
     ~UpdateChecker() override;
     bool checking() const { return reply_ != nullptr; }
     QString latestVersion() const { return latestVersion_; }
     QUrl releaseUrl() const { return releaseUrl_; }
     PortableUpdate* portableUpdate() { return &portable_; }
-    void setDownloadRoute(veyra::portable::DownloadRoute route);
     Q_INVOKABLE void startAutomaticCheck();
     Q_INVOKABLE void check(bool manual = true);
     Q_INVOKABLE void openRelease();
@@ -36,7 +36,7 @@ signals:
     // Terminal diagnostic result (also used by deterministic/real HTTP tests).
     void completed(const QString& result);
 private:
-    void request(const QUrl& url);
+    void request();
     void finish();
     QNetworkAccessManager network_;
     QTimer deadline_;
@@ -46,10 +46,7 @@ private:
     QByteArray body_;
     QString failure_;
     int timeoutMs_;
-    bool updatesEnabled_;
     bool automaticScheduled_ = false, manual_ = false;
-    bool usingMirror_ = false;
-    veyra::portable::DownloadRoute route_ = veyra::portable::DownloadRoute::GitHub;
     PortableUpdate portable_;
 };
 }
