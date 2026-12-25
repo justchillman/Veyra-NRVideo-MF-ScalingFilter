@@ -123,6 +123,22 @@ struct CaptureQueryBridgeTest {
         ok &= check(state.captureDevice == L"video-B" && state.captureFormatKey == pq.key &&
                     state.captureAudioChoice == 0 && state.captureColor == 1 && !bridge.captureForceSdr(),
                     "second profile restores P010, HDR10 PQ and matching audio");
+        ok &= check(!state.captureMediaFoundation && !state.capturePrefs.mediaFoundation,
+                    "a DirectShow profile selects DirectShow");
+        // This fork: a profile remembers the capture backend through its format key.
+        const source::CaptureFormat mf{.index=3, .width=2560, .height=1440, .fps=60,
+            .label=L"1440p60 NV12", .key=L"mf-nv12:2560x1440@60", .pixel=L"NV12"};
+        choose(1, mf, 1);
+        state.captureMediaFoundation = true;
+        ok &= check(bridge.saveCaptureProfile("MF"), "save a Media Foundation profile");
+        reply("PS5", q);
+        ok &= check(!state.captureMediaFoundation && state.captureFormatKey == pq.key, "back to DirectShow");
+        q.device = L"video-A"; // (the device list was reordered by the first reply)
+        q.formats = {mf};
+        reply("MF", q);
+        ok &= check(state.captureMediaFoundation && state.capturePrefs.mediaFoundation && state.captureFormatKey == mf.key,
+                    "a Media Foundation profile selects Media Foundation again");
+        ok &= check(bridge.removeCaptureProfile("MF"), "remove the Media Foundation profile");
         ok &= check(bridge.removeCaptureProfile("PS5") && !bridge.loadCaptureProfile("PS5") &&
                     bridge.captureProfiles().size() == 1, "removing a profile preserves the other");
         if (qEnvironmentVariableIsSet("VEYRA_TEST_CAPTURE_PROFILE_REAL")) {
@@ -151,6 +167,7 @@ struct CaptureQueryBridgeTest {
             for (int i = 0; i < 10 && ok; ++i) {
                 state.captureFormatKey.clear();
                 state.loadPrefs();
+                state.captureMediaFoundation = i % 2 == 0; // (the profile, not the current choice, decides the backend)
                 ok &= check(bridge.loadCaptureProfile("Real") && wait() && state.captureDevice == device &&
                             state.captureFormatKey == key, "reload real profile using fresh device enumeration");
             }

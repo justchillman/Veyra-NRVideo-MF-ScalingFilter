@@ -643,7 +643,8 @@ void QmlPlayerBridge::queryCapture(int kind, std::wstring device, bool startupFu
     // Keep driver faults and hangs confined to a short-lived helper, including
     // the enumeration used by Resume. Nothing is added to frame delivery.
     log::info("capture-query", std::format("stage=start kind={} hasPreferred={}", kind, !preferred.empty()));
-    const bool mediaFoundation = i.captureMediaFoundation;
+    // A saved profile names its own backend through the format key.
+    const bool mediaFoundation = kind==5 ? source::CaptureCardSource::isMediaFoundationFormat(preferred) : i.captureMediaFoundation;
     std::packaged_task<Impl::CaptureQuery()> query([kind, device, preferred, requested, startupFullscreen, mediaFoundation, exe = captureProbeExe()] {
         Impl::CaptureQuery q;
         q.kind = kind;
@@ -754,6 +755,9 @@ void QmlPlayerBridge::tickCapture() {
             i.prefs[key] = p.value(key);
         i.captureDevice = q.device;
         i.capturePrefs.videoPath = q.device;
+        i.captureMediaFoundation = source::CaptureCardSource::isMediaFoundationFormat(f->key);
+        i.capturePrefs.backendSet = true;
+        i.capturePrefs.mediaFoundation = i.captureMediaFoundation;
         i.capturePrefs.formatKey = f->key;
         i.capturePrefs.audioMode = mode;
         i.capturePrefs.audioPath = audio;
