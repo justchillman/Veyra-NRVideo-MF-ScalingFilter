@@ -1,5 +1,5 @@
 > [!IMPORTANT]
-> **Unofficial fork / 非官方分支.** This is **Veyra-NRVideo-MF-ScalingFilter**, a fork of [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 maintained by `justchillman`; it is not the official Veyra and is not endorsed by its author. Download this fork only from [its Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases) and verify `SHA256SUMS.txt` from the same release. For the official product use upstream Releases. Upstream warns that `veyra-nrv[.]com` impersonates Veyra and distributed a trojanized launcher ([incident #264](https://github.com/Likely7/Veyra-NRVideo/issues/264)).
+> **Unofficial fork / 非官方分支.** This is **Veyra-NRVideo-MF-ScalingFilter**, a fork of [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.7 maintained by `justchillman`; it is not the official Veyra and is not endorsed by its author. Download this fork only from [its Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases) and verify `SHA256SUMS.txt` from the same release. For the official product use upstream Releases. Upstream warns that `veyra-nrv[.]com` impersonates Veyra and distributed a trojanized launcher ([incident #264](https://github.com/Likely7/Veyra-NRVideo/issues/264)).
 
 <div align="center">
 
@@ -24,7 +24,7 @@
 <!-- veyra-creator-and-tutorials:end -->
 
 <!-- veyra-main-pr-integration -->
-**Veyra-NRVideo-MF 2.2.6-mf.5** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.6-mf.5) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
+**Veyra-NRVideo-MF 2.2.7-mf.1** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.7-mf.1) · based on [Veyra 2.2.7](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.7)
 
 **Already using 2.2.5 RadioSub?** Keep your `GameSub` folder. [Upgrade without downloading the libraries again](#radiosub-upgrade).
 
@@ -87,7 +87,7 @@ Play local video or preview a game console over HDMI with a capture card. This f
 
 ## What this fork changes
 
-This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 and focuses on console capture, preview quality and on-screen translation. It includes selected performance, quality and stability fixes from upstream 2.2.6 (the "2.2.6-mf" releases), not the full 2.2.6 upgrade; the base runtime is still the official 2.2.5 package.
+This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.7 and focuses on console capture, preview quality and on-screen translation. Since 2.2.7-mf.1 it contains the full upstream 2.2.6 and 2.2.7 (except console and PC streaming and the in-app installer) and uses the official 2.2.7 package as its base runtime. See the [merge notes](plan/UPSTREAM_2.2.7_MERGE_2026-12-25.md).
 
 - **Capture backend:** Media Foundation is the default for new selections; DirectShow remains available. If a format cannot be opened, select DirectShow manually; the backend does not silently switch.
 - **MF formats:** NV12, YUY2, RGB24 and MJPEG are the supported targets, subject to the device and driver. The maintainer reported NV12, YUY2, RGB24 and MJPEG working at 1080p60 on an LCC5046B with VFG 2x, Super Resolution, NR, AA and video denoise enabled; this is not a colour-reference, A/V-sync, latency or long-run test.
@@ -99,7 +99,7 @@ This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRV
 - **More 2.2.6 backports:** NR anti-flicker tier follows the pass that runs, centred chroma siting for YUY2/UYVY/YVYU (also from Media Foundation), a stale move marker no longer pins a fullscreen buffer, interlaced MPEG-2 field handling and AC-3 recovery after a seek for local files, and scoped restore of presets, VFG, enhancement, audio and export choices across restarts. Details: [backport notes](plan/UPSTREAM_2.2.6_COMPAT_PORT_2026-12-21.md).
 - **Updates:** each start checks this repository's latest Release once, in the background. If it is newer, a banner appears; click it to open the Release page in the browser. Nothing is downloaded or installed by the app, and the launcher's update/cleanup logic stays disabled so an upstream package cannot replace this fork. Versions up to 2.2.6-mf.4 do not have this check.
 - **Provenance:** see [MF prototype provenance](docs/MF_PROTOTYPE_PROVENANCE.md) and [release audit](docs/FORK_RELEASE_AUDIT.md).
-- **Excluded:** PS5/PS4 Remote Play and Xbox Streaming are not included in this fork. A PS5, Xbox or Switch can still be used as an HDMI capture-card source. Moonlight/Sunshine PC streaming remains available.
+- **Excluded:** PS5/PS4 Remote Play, Xbox Streaming and Moonlight/Sunshine PC streaming are not included in this fork. A PS5, Xbox or Switch can still be used as an HDMI capture-card source.
 
 ### Measured results (capture backends)
 
@@ -136,13 +136,14 @@ DirectShow has no 4K60 NV12 mode on this card. The DirectShow "device → callba
 
 - Audio was off in these runs; A/V sync, colour accuracy, HDR, other cards and other GPUs are untested. Raw data and scripts: `scripts/acceptance/capture-backend-ab.py`, `scripts/acceptance/capture-thread-profile.py` and the `capture-llano-*-vfg` scenarios in `tests/integration/PresentationPacingTests.cpp` (paths in the scripts are specific to the maintainer's machine).
 
-## Upstream base · 2.2.5
+## Upstream base · 2.2.7
 
+- Bilibili, YouTube and Twitch links with a chat overlay, IPTV playlists, recording that continues when fullscreen is left, a G-SYNC/VRR black-screen fix, HDR overlay brightness and capture profiles.
 - Rebuilt fixed-refresh frame pacing (`DisplayLockedPacing`) across 60/120/144/180 Hz displays, true DXGI scanout FPS + monitor-agnostic 200 ms 1% low, and eliminated false FG scheduling downgrades.
 - Unified NVIDIA and AMD under default-on DirectML + HLSL Performance Optimized VFG with Flash-LDS fused `FGX_Medium` shaders.
-- Upstream also includes GameSub, Dolby Vision/HDR, GPU compatibility, OBS virtual camera, CLI/IPC, and 10-language UI changes. This fork excludes PS5 and Xbox streaming.
+- Upstream also includes GameSub, Dolby Vision/HDR, GPU compatibility, OBS virtual camera, CLI/IPC, and 10-language UI changes. This fork excludes PS5, Xbox and PC (Moonlight) streaming.
 
-[Upstream 2.2.5 release notes](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
+[Upstream 2.2.7 release notes](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.7)
 
 ## Highlights
 
@@ -150,7 +151,6 @@ DirectShow has no 4K60 NV12 mode on this card. The DirectShow "device → callba
 
 - **Rebuilt interface:** Home, Cinema, Professional List, Nodes, Colour, Export and Settings; Simplified/Traditional Chinese, English, Japanese and Korean.
 - **Node editing and layered NR:** executable connections, independent NR/colour parameters, separate List/Node configurations, sessions and presets.
-- **PC streaming:** Moonlight/Sunshine-compatible PC streaming, alongside capture cards and screen capture.
 - **New export workflow:** editable ordered queue, trimming, MP4/MKV, multiple audio/embedded subtitle tracks, cancellation/retry and completion sound.
 - **Enhancement and compatibility:** SF310.9.16 performance/legacy models, NVIDIA original for RTX50 and AMD lmxxf, DLSS/XeSS/FSR options, capture improvements and a persistent OBS Game Capture switch with restart confirmation. Full details are in the Release.
 
@@ -158,11 +158,11 @@ DirectShow has no 4K60 NV12 mode on this card. The DirectShow "device → callba
 
 Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately. The **NVIDIA** package is the tested one. An **AMD** package is provided too, but it **has not been tested on an AMD GPU**: the maintainer has no AMD card, so please [report](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/issues) how it works for you.
 
-1. Download `Veyra-MF-2.2.6-mf.5-NVIDIA-win64-portable.zip` (or `Veyra-MF-2.2.6-mf.5-AMD-win64-portable.zip`, untested) from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt` (AMD: `SHA256SUMS-AMD.txt`).
+1. Download `Veyra-MF-2.2.7-mf.1-NVIDIA-win64-portable.zip` (or `Veyra-MF-2.2.7-mf.1-AMD-win64-portable.zip`, untested) from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt` (AMD: `SHA256SUMS-AMD.txt`).
 2. Extract to a **new folder** and run `Veyra.exe`. Do not extract over an existing Veyra folder.
-3. Alternative: use the small overlay ZIP with `Apply-Veyra-MF-Overlay.ps1` and the official upstream 2.2.5 ZIP for the same GPU vendor.
+3. Alternative: use the small overlay ZIP with `Apply-Veyra-MF-Overlay.ps1` and the official upstream 2.2.7 ZIP for the same GPU vendor.
 
-Each full portable uses the official 2.2.5 package for its GPU vendor as its base. `OVERLAY-MANIFEST.json` lists the fork replacements, including the player, launcher, QML, shaders and translations. Upstream and third-party runtimes are included unchanged under their own licences (`app/licenses/`); this fork has not independently audited their redistribution rights. See `FORK-NOTICE.md` in the package.
+Each full portable uses the official 2.2.7 package for its GPU vendor as its base. `OVERLAY-MANIFEST.json` lists the fork replacements, including the player, launcher, QML, shaders and translations. Upstream and third-party runtimes are included unchanged under their own licences (`app/licenses/`); this fork has not independently audited their redistribution rights. See `FORK-NOTICE.md` in the package.
 
 Start with effects off, check picture/sound, then enable effects individually. High resolution, layered NR and frame generation increase GPU/VRAM requirements.
 
@@ -176,14 +176,14 @@ For recorded radio shows and podcasts, Veyra can match [prepared subtitles again
 
 ### Sources and pages
 
-Home offers files, capture card, PC streaming and screen capture. Files/images can also be dropped into the window. Move to the bottom edge to reveal navigation between Home, Cinema, Professional, Colour, Export and Settings.
+Home offers files, capture card and screen capture. Files/images can also be dropped into the window. Move to the bottom edge to reveal navigation between Home, Cinema, Professional, Colour, Export and Settings.
 
 **Screen capture** is for viewing video from a window or display. Choose **Continue to capture** in the notice to select a source. Mouse click-through has been removed. For PC games, older titles and emulators, see [Magpie Experimental](https://github.com/SAOG0721/Magpie).
 
 - Cinema prioritises the picture with a floating source/transport/audio/fullscreen bar, optionally hidden in settings.
 - Professional List has Picture, Frame generation, Colour, Sound and Display tabs. The order strip locates effects; bottom panels report source/output, GPU stage time and load.
 - Click a file's picture to pause/resume; left/right arrows seek five seconds. Double-click or use the fullscreen button. The fullscreen top-edge bar switches Cinema/Professional; **Home** opens quick controls in fullscreen List mode, **Ctrl+L** locks controls. Shortcuts are configurable.
-- Enhancement hotkeys: **Ctrl+Alt+PgDown / PgUp** next / previous preset, **Ctrl+Alt+G** cycle the frame generation multiplier (only values the current backend offers), **Ctrl+Alt+F** frame generation, **Ctrl+Alt+S** SR, **Ctrl+Alt+N** all NR layers, **Ctrl+Alt+C** compare on/off. Each change is confirmed on screen (not in recordings, replay or the virtual camera). They can be rebound in Settings → Shortcuts but not cleared; if an older custom binding already uses one of these keys, that action keeps it and the new one starts unbound until you set it. They do nothing while a text field has focus. Shortcuts do not reach Veyra while the keyboard and mouse are captured by a PC stream; release them first. On keyboard layouts that type letters with AltGr, or with other apps that own Ctrl+Alt hotkeys, rebind them.
+- Enhancement hotkeys: **Ctrl+Alt+PgDown / PgUp** next / previous preset, **Ctrl+Alt+G** cycle the frame generation multiplier (only values the current backend offers), **Ctrl+Alt+F** frame generation, **Ctrl+Alt+S** SR, **Ctrl+Alt+N** all NR layers, **Ctrl+Alt+C** compare on/off. Each change is confirmed on screen (not in recordings, replay or the virtual camera). They can be rebound in Settings → Shortcuts but not cleared; if an older custom binding already uses one of these keys, that action keeps it and the new one starts unbound until you set it. They do nothing while a text field has focus. On keyboard layouts that type letters with AltGr, or with other apps that own Ctrl+Alt hotkeys, rebind them.
 - Use Screenshot and the preset menu to save pictures and personal settings. No imposed built-in quality presets.
 
 ### List mode
@@ -231,15 +231,14 @@ Select Nodes at the top of Professional. This is an executable chain editor:
 
 **Node mode does not support offline export or List mode's global NR protection region.** Switch to List and verify its effects before exporting; graphs are not silently converted.
 
-### Capture and streaming
+### Capture
 
 | Source | Setup |
 |---|---|
 | Capture card | Select device, resolution, rate, then a supported pixel format and audio input. Close competing apps. Match PQ/HLG/709 and Limited/Full to the signal. Magewell Pro Capture has a dedicated low-latency option. |
-| PC | Install/configure Sunshine yourself; discover/add the host, PIN-pair, select app/desktop and connect. Sunshine is not bundled. |
 | Screen | Select a window/display; avoid recursively capturing Veyra itself. |
 
-Pausing capture/streaming freezes the preview while keeping the session, not the host game. Physical hardware, networks, HDR and controllers need individual validation.
+Pausing capture freezes the preview while keeping the session, not the host game. Physical hardware and HDR need individual validation.
 
 ### Export
 
@@ -268,7 +267,7 @@ RTSS compatibility was verified locally with RTSS 7.3.7 on an RTX 5070; GamePP a
 ```mermaid
 flowchart TD
     UI[Qt Quick / QML pages] --> Bridge[Shared Bridge / settings / sessions / presets]
-    Sources[Files / capture / PC streaming / screen] --> Source[FrameSource: frames, timestamps, colour]
+    Sources[Files / links / capture / screen] --> Source[FrameSource: frames, timestamps, colour]
     Bridge --> Graph[Shared EnhanceGraph: valid chain]
     Source --> Graph
     Graph --> Effects[Multiple NR / single SR / colour / Video HDR]
@@ -288,7 +287,7 @@ ANR host source is traceable; beta runtime files are excluded under upstream res
 
 Developer entry: [current documentation](docs/README.md), [build and validation](docs/DEVELOPMENT.md), [UI code responsibilities](docs/ARCHITECTURE.md). Historical task notes are indexed separately.
 
-Original code: [GPL-3.0](LICENSE) with GPL-3.0 Section 7 additional SDK linking permissions ([NOTICE.md](NOTICE.md)). The retained upstream source and third-party notices must be reviewed for the actual components included in any distribution. [Third-party notices](THIRD_PARTY_NOTICES.md), [upstream 2.2.5 corresponding source](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5-sources) and this repository for the fork. Source Git excludes proprietary runtimes/models. Release manifests audit publisher files, not hash-lock user DLL replacements.
+Original code: [GPL-3.0](LICENSE) with GPL-3.0 Section 7 additional SDK linking permissions ([NOTICE.md](NOTICE.md)). The retained upstream source and third-party notices must be reviewed for the actual components included in any distribution. [Third-party notices](THIRD_PARTY_NOTICES.md), [upstream 2.2.7 source](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.7) and this repository for the fork. Source Git excludes proprietary runtimes/models. Release manifests audit publisher files, not hash-lock user DLL replacements.
 
 ## Support
 

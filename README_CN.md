@@ -26,11 +26,11 @@
 <!-- veyra-creator-and-tutorials:end -->
 
 <!-- veyra-main-pr-integration -->
-> **非官方分支 / Unofficial fork：** 本仓库是基于 [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 的 **Veyra-NRVideo-MF-ScalingFilter**，由 `justchillman` 维护，不是官方 Veyra，也未获上游作者认可。仅从[本分支 Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases) 下载并核对 `SHA256SUMS.txt`。
+> **非官方分支 / Unofficial fork：** 本仓库是基于 [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.7 的 **Veyra-NRVideo-MF-ScalingFilter**，由 `justchillman` 维护，不是官方 Veyra，也未获上游作者认可。仅从[本分支 Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases) 下载并核对 `SHA256SUMS.txt`。
 
-**Veyra-NRVideo-MF 2.2.5-mf.1** · [下载和发行说明](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.5-mf.1)
+**Veyra-NRVideo-MF 2.2.7-mf.1** · [下载和发行说明](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.7-mf.1)
 
-本分支新增 Media Foundation 采集（NV12、YUY2、RGB24、MJPEG；维护者在 LCC5046B 上以 1080p60 测试，未测量延迟或 CPU 占用）；不含 PS5/PS4 Remote Play 与 Xbox 串流；应用内更新已禁用，请从本仓库 Releases 手动更新；仅提供 NVIDIA 2.2.5 便携包。实测（单卡单机，仅供参考）：4K60 下 MF NV12 的 Veyra 进程 CPU 约比 DirectShow MJPEG 低 2.6 倍（约 0.40 对 1.07 个核心），显示均为 60 fps 且无丢帧，但整机 CPU 无可测差异；4K60 下不建议使用 MF MJPEG（实测丢帧、1% low 偏低）。详见 [英文说明](README.md#measured-results-capture-backends)。上游 runtime 原样包含，本分支未独立审计其再分发权利。详见 [英文说明](README.md)。
+本分支新增 Media Foundation 采集（NV12、YUY2、RGB24、MJPEG；维护者在 LCC5046B 上以 1080p60 测试，未测量延迟或 CPU 占用）；不含 PS5/PS4 Remote Play、Xbox 与 PC（Moonlight）串流；启动时仅提示本仓库的新版本，请从 Releases 手动更新；基于官方 2.2.7 便携包（NVIDIA；AMD 包未经实卡测试）。实测（单卡单机，仅供参考）：4K60 下 MF NV12 的 Veyra 进程 CPU 约比 DirectShow MJPEG 低 2.6 倍（约 0.40 对 1.07 个核心），显示均为 60 fps 且无丢帧，但整机 CPU 无可测差异；4K60 下不建议使用 MF MJPEG（实测丢帧、1% low 偏低）。详见 [英文说明](README.md#measured-results-capture-backends)。上游 runtime 原样包含，本分支未独立审计其再分发权利。详见 [英文说明](README.md)。
 
 
 **已装 2.2.5 字幕版？** 保留 `GameSub` 文件夹，[直接升级，无需重下字幕库](#字幕版升级)。
@@ -53,7 +53,7 @@ Windows 视频、图片、采集卡与串流增强工具。在同一处理链组
 
 **Veyra Windows 免安装软件包累计下载 17.8 万+ 次**（截至 2026-11-18 美西时间，178,996 次，包含早期 `.7z` 软件包及虚拟摄像头版本）；**GitHub Release 全部附件累计下载 21.4 万+ 次**（214,277 次，包含源码包、校验文件及图片等）。[GitHub Releases](https://github.com/Likely7/Veyra-NRVideo/releases) · 下载次数不是独立用户数。
 
-[下载本分支 2.2.5-mf.1](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.5-mf.1) · [📖 英文使用文档 / GitHub Wiki](https://github.com/Likely7/Veyra-NRVideo/wiki) · [完整更新（中文/English）](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.4) · [反馈](https://github.com/Likely7/Veyra-NRVideo/issues)
+[下载本分支 2.2.7-mf.1](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.7-mf.1) · [📖 英文使用文档 / GitHub Wiki](https://github.com/Likely7/Veyra-NRVideo/wiki) · [完整更新（中文/English）](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.4) · [反馈](https://github.com/Likely7/Veyra-NRVideo/issues)
 
 
 **本机新增效果开销示例：** RTX5070，4K标准测试抗锯齿FXAA约0.15ms、SMAA/MLAA约0.30ms；最终网格美颜一张脸1080p约0.93ms、4K约1.42ms。不同素材/显卡会变化；AMD新模型没有本机实卡性能百分比。[条件与限制](docs/history/releases/RELEASE_NOTES_2.1.0.md)。
@@ -64,7 +64,7 @@ Windows 视频、图片、采集卡与串流增强工具。在同一处理链组
 
 ## 本分支说明
 
-本分支基于 Veyra 2.2.5，新增采集卡 Media Foundation / DirectShow 选择与 SDR transfer 设置；**不包含 PS5/PS4 Remote Play 和 Xbox Streaming**。游戏主机仍可通过 HDMI 采集卡使用；保留 Moonlight/Sunshine PC 串流。原项目的下载包不包含本分支改动。
+本分支基于 Veyra 2.2.7，新增采集卡 Media Foundation / DirectShow 选择与 SDR transfer 设置；**不包含 PS5/PS4 Remote Play、Xbox Streaming 和 Moonlight/Sunshine PC 串流**。游戏主机仍可通过 HDMI 采集卡使用。原项目的下载包不包含本分支改动。
 
 ## 上游更新 · 2.2.5
 
@@ -80,7 +80,6 @@ Windows 视频、图片、采集卡与串流增强工具。在同一处理链组
 
 - **全新界面**：首页、极简、专业列表、节点、调色、导出和设置重新组织；支持简中、繁中、English、日本語、한국어。
 - **节点编辑与多层 NR**：连线编排处理顺序，NR/调色独立参数；列表与节点各自保存配置、会话和预设。
-- **PC 串流**：Moonlight/Sunshine 协议 PC 串流，与采集卡、屏幕捕获共用增强。
 - **导出页重做**：可编辑顺序队列、剪辑、MP4/MKV、多音轨/内嵌字幕、取消重试和完成提示音。
 - **增强与兼容**：新版SF310.9.16双模型、50系NVIDIA原版与AMD lmxxf、DLSS/XeSS/FSR 补帧入口、采集优化及带重启确认的 OBS 游戏采集开关。详细新功能与修复见 Release。
 
@@ -108,12 +107,12 @@ Windows 视频、图片、采集卡与串流增强工具。在同一处理链组
 
 ### 片源与页面
 
-首页选择 **打开视频、采集卡、PC 串流、屏幕捕获**；本地视频/图片也可拖入。底部导航切换首页、极简、专业、调色、导出和设置；隐藏时移到下沿唤出。
+首页选择 **打开视频、采集卡、屏幕捕获**；本地视频/图片也可拖入。底部导航切换首页、极简、专业、调色、导出和设置；隐藏时移到下沿唤出。
 
 - **极简**以画面为主，悬浮条控制片源、进度、音量和全屏，可在设置中隐藏。
 - **专业列表**右侧为画质、补帧、色彩、声音、显示；顶部处理顺序可定位设置，底部显示输入/输出、GPU 耗时和负载。
 - 文件画面点击暂停/继续，左右键跳转 5 秒；双击或点按钮切全屏。全屏移到顶沿可切换极简/专业，列表全屏按 **Home** 打开快速调节，**Ctrl+L** 锁定控制条。快捷键可在设置修改。
-- 增强快捷键：**Ctrl+Alt+PgDown / PgUp** 下一个 / 上一个预设，**Ctrl+Alt+G** 切换补帧倍率（只在当前后端支持的倍率间切换），**Ctrl+Alt+F** 补帧开关，**Ctrl+Alt+S** 超分开关，**Ctrl+Alt+N** 全部 NR 层开关，**Ctrl+Alt+C** 画面对比开关。每次切换都有画面提示（不进入录制、即时回放和虚拟摄像机）。可在「设置 → 快捷键」重新绑定，但不能清空；如果旧的自定义绑定已占用其中某个按键，原操作保留该键，新操作暂不绑定，需在设置中指定。文本框输入时不生效。键鼠交给 PC 串流时快捷键不生效（请先释放键鼠）；使用 AltGr 输入字母的键盘布局或其他占用 Ctrl+Alt 热键的软件时，请改绑。
+- 增强快捷键：**Ctrl+Alt+PgDown / PgUp** 下一个 / 上一个预设，**Ctrl+Alt+G** 切换补帧倍率（只在当前后端支持的倍率间切换），**Ctrl+Alt+F** 补帧开关，**Ctrl+Alt+S** 超分开关，**Ctrl+Alt+N** 全部 NR 层开关，**Ctrl+Alt+C** 画面对比开关。每次切换都有画面提示（不进入录制、即时回放和虚拟摄像机）。可在「设置 → 快捷键」重新绑定，但不能清空；如果旧的自定义绑定已占用其中某个按键，原操作保留该键，新操作暂不绑定，需在设置中指定。文本框输入时不生效。使用 AltGr 输入字母的键盘布局或其他占用 Ctrl+Alt 热键的软件时，请改绑。
 - 顶部 **截图** 保存处理画面；预设菜单保存、管理、导入自己的配置，不强加内置画质预设。
 
 ### 列表模式
@@ -144,7 +143,6 @@ Windows 视频、图片、采集卡与串流增强工具。在同一处理链组
 | 来源 | 操作要点 |
 |---|---|
 | 采集卡 | 选设备、分辨率、帧率，再选支持的像素格式和音频输入；关闭其他程序占用。PQ/HLG/709、Limited/Full 匹配实际信号。美乐威 Pro Capture 有专用低延迟选项。 |
-| PC | 主机自行安装配置 Sunshine；Veyra 发现/添加主机、PIN 配对、选应用或桌面连接。Sunshine 不随包安装。 |
 | 屏幕 | 选窗口/显示器，避免捕获 Veyra 自身形成递归。 |
 
 **屏幕捕获**现在用于观看视频。点击入口后选择「继续普通采集」，即可选用窗口或显示器。屏幕捕获的鼠标穿透已移除。PC 游戏、老游戏和模拟器推荐使用 [Magpie Experimental](https://github.com/SAOG0721/Magpie)。
@@ -178,7 +176,7 @@ RTSS 7.3.7 在本机 RTX 5070 已验证兼容，游戏加加及其他叠加层/�
 ```mermaid
 flowchart TD
     UI[Qt Quick / QML 页面] --> Bridge[共享 Bridge / 配置 / 会话 / 预设]
-    Sources[文件 / 采集卡 / PC 串流 / 屏幕] --> Source[FrameSource：帧、时间戳、色彩]
+    Sources[文件 / 采集卡 / 屏幕] --> Source[FrameSource：帧、时间戳、色彩]
     Bridge --> Graph[共享 EnhanceGraph：有效处理链]
     Source --> Graph
     Graph --> Effects[多 NR / 单 SR / 调色 / Video HDR]

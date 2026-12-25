@@ -26,7 +26,7 @@
 <!-- veyra-creator-and-tutorials:end -->
 
 <!-- veyra-main-pr-integration -->
-**Capture-focused fork based on Veyra 2.2.5** · [Upstream release notes](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5). PS5/PS4 Remote Play and Xbox Streaming are excluded; HDMI capture and Moonlight PC streaming remain available.
+**Capture-focused fork based on Veyra 2.2.7** · [Upstream release notes](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.7). PS5/PS4 Remote Play, Xbox Streaming and Moonlight PC streaming are excluded; HDMI capture remains available.
 
 **Upgrading from 2.2.5 RadioSub?** Keep your `GameSub` folder. The refreshed NVIDIA and AMD standard builds repair the original subtitle updater on launch. No separate patch or library download is needed.
 
