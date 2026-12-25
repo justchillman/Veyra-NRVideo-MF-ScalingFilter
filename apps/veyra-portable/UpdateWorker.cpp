@@ -79,6 +79,33 @@ struct DownloadCleanup {
     }
 };
 
+// Create staging directories directly with default Win32 security attributes so
+// extracted files inherit the installation folder's DACL (including SYSTEM and
+// Users). Qt's QTemporaryDir applies a protected owner-only DACL on Windows;
+// moving that tree into place with MoveFileExW preserves the protected DACL and
+// blocks Windows Camera FrameServer/camsvc from inspecting veyra_qml_ui.exe
+// (E_ACCESSDENIED 0x80070005 when opening capture cards).
+struct StagingDir {
+    fs::path path;
+    explicit StagingDir(const fs::path& parent) {
+        for (int attempt = 0; attempt < 16; ++attempt) {
+            const auto tag = QUuid::createUuid().toString(QUuid::Id128).left(12).toStdWString();
+            const auto candidate = parent / (L"stage-" + tag);
+            if (CreateDirectoryW(candidate.c_str(), nullptr)) {
+                path = candidate;
+                return;
+            }
+            if (GetLastError() != ERROR_ALREADY_EXISTS) return;
+        }
+    }
+    bool isValid() const { return !path.empty() && plainPath(path, true); }
+    ~StagingDir() {
+        if (!path.empty()) removeDirectoryTree(path);
+    }
+    StagingDir(const StagingDir&) = delete;
+    StagingDir& operator=(const StagingDir&) = delete;
+};
+
 bool runningFromActiveVersion(const fs::path& root, const InstalledVersions& state) {
     const auto self = fs::path(QCoreApplication::applicationDirPath().toStdWString());
     const auto active = activeVersionDirectory(root, state);
@@ -129,8 +156,8 @@ const char* prepareUpdate(const fs::path& root, const fs::path& updates) {
 
     reportStep(1);
     // Clean up any leftover stage-* or probe-* folders from interrupted updates.
-    pruneStaleUpdateDirs(root, state.current, state.previous);
-    QTemporaryDir staging(pathString(updates / L"stage-XXXXXX"));
+    pruneStaleUpdateDirs(root);
+    StagingDir staging(updates);
     if (!staging.isValid()) return "stage-create-failed";
     wchar_t system[32768]{};
     const auto count = GetSystemDirectoryW(system, std::size(system));
@@ -139,13 +166,13 @@ const char* prepareUpdate(const fs::path& root, const fs::path& updates) {
     if (!plainPath(tar, false)) return "extractor-unavailable";
     QProcess extractor;
     if (!runChild(extractor, pathString(tar),
-                  {QStringLiteral("-xf"), pathString(files.archive), QStringLiteral("-C"), staging.path(),
+                  {QStringLiteral("-xf"), pathString(files.archive), QStringLiteral("-C"), pathString(staging.path),
                    QStringLiteral("--strip-components"), QStringLiteral("1"),
                    QStringLiteral("--no-same-owner"), QStringLiteral("--no-same-permissions")}, 240000))
         return "extract-failed";
 
     reportStep(2);
-    const auto packageRoot = fs::path(staging.path().toStdWString());
+    const auto& packageRoot = staging.path;
     // Support both Layout v2 (<pkg>\app\) and Layout v1 (<pkg>\versions\<ver>\).
     const auto stableDir = packageRoot / activeFolder;
     const auto versionDir = plainPath(stableDir, true) && plainPath(stableDir / playerName, false)
@@ -191,6 +218,7 @@ const char* prepareUpdate(const fs::path& root, const fs::path& updates) {
         + QUuid::createUuid().toString(QUuid::Id128).left(12)).toStdString();
     const auto target = versions / identifier;
     if (!MoveFileExW(versionDir.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) return "stage-move-failed";
+    restoreInheritedDacl(target);
     if (!writeSmallFile(updates / preparedState, identifier + "\n" + package->digest.toHex().toStdString() + "\n")) {
         MoveFileExW(target.c_str(), versionDir.c_str(), MOVEFILE_WRITE_THROUGH);
         return "stage-record-failed";
@@ -221,9 +249,9 @@ const char* activateUpdate(const fs::path& root, const fs::path& updates) {
     if (!setInstalledVersions(root, {identifier, state.current})) return "activate-failed";
     DeleteFileW((updates / preparedState).c_str());
     DeleteFileW(manifest.c_str());
-    // Prune older versions beyond current + previous and self-update root Veyra.exe
+    // Trim update scratch files and self-update root Veyra.exe
     // so legacy 2.2.2 launchers automatically upgrade to the Option A launcher.
-    pruneStaleUpdateDirs(root, identifier, state.current);
+    pruneStaleUpdateDirs(root);
     replaceLauncherIfStaged(root);
     return "installed";
 }

@@ -26,6 +26,7 @@
 <!-- veyra-main-pr-integration -->
 **Veyra-NRVideo-MF 2.2.6-mf.5** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.6-mf.5) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
 
+**Already using 2.2.5 RadioSub?** Keep your `GameSub` folder. [Upgrade without downloading the libraries again](#radiosub-upgrade).
 
 ### Windows Video Player and Game Console Capture
 

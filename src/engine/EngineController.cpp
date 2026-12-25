@@ -775,6 +775,7 @@ void EngineController::saveFrame(const std::wstring& path,uint64_t requiredRevis
     idleWake_.notify();
 }
 bool EngineController::requestRecording(const RecordingSettings& options,std::wstring& error){return recorder_->start(options,error);}
+bool EngineController::setRecordingPaused(bool paused){return recorder_->setPaused(paused);}
 void EngineController::stopRecording(){recorder_->stop();}
 RecordingStatus EngineController::recordingSnapshot()const{return recorder_->status();}
 bool EngineController::setVirtualCamera(bool enabled,uint32_t fps,std::wstring& error){
@@ -1148,6 +1149,59 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
             auto ext=std::filesystem::path(path).extension().wstring();for(auto& c:ext)c=towlower(c);
             const bool networkMedia=media::networkMediaInput(path);
             const bool isImage=!networkMedia&&(ext==L".png"||ext==L".jpg"||ext==L".jpeg");
+            // Parallel connect for separate HTTP DASH audio tracks (YouTube / Bilibili):
+            // overlaps audio TLS/HTTP handshake + probe with video open, prebuffer & graph init.
+            // RAII destructor guarantees cancellation and join on every early exit or exception.
+            struct ParallelAudioOpener {
+                sink::AudioPipeline& pipe;
+                std::thread worker;
+                bool launched = false;
+                bool opened = false;
+                std::wstring target;
+                std::wstring headers;
+                std::wstring ua;
+                explicit ParallelAudioOpener(sink::AudioPipeline& p) : pipe(p) {}
+                ~ParallelAudioOpener() {
+                    if (worker.joinable()) {
+                        pipe.abortOpen();
+                        worker.join();
+                        pipe.prepareOpen();
+                    }
+                }
+                void start(const std::wstring& url, const std::wstring& hdrs, const std::wstring& userAgent,
+                           const std::atomic<bool>* stopFlag) {
+                    launched = true;
+                    target = url;
+                    headers = hdrs;
+                    ua = userAgent;
+                    pipe.prepareOpen();
+                    worker = std::thread([this, stopFlag] {
+                        try {
+                            opened = pipe.open(target, stopFlag, headers, ua);
+                        } catch (const std::exception& e) {
+                            veyra::log::error("audio", std::format(
+                                "parallel open failed: {} (targetLen={})", e.what(), target.size()));
+                            opened = false;
+                        }
+                    });
+                }
+                bool joinResult() {
+                    if (worker.joinable()) worker.join();
+                    return opened;
+                }
+                void abortAndJoin() {
+                    if (worker.joinable()) {
+                        pipe.abortOpen();
+                        worker.join();
+                    }
+                    pipe.prepareOpen();
+                    opened = false;
+                }
+            };
+            ParallelAudioOpener parallelAudio(audioPipe);
+            if (!isImage && !isCapture && !options.audioPath.empty() && media::httpMediaInput(options.audioPath)) {
+                parallelAudio.start(options.audioPath, options.network.requestHeaders, options.network.userAgent, &stop_);
+            }
             sink::RgbaImage image;
             uint32_t width=0,height=0;double duration=0;
             if(isImage){
@@ -1326,6 +1380,9 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                 {std::lock_guard lock(mutex_);
                  const auto& si=activeSource->info();
                  snapshot_.sourceWidth=si.width;snapshot_.sourceHeight=si.height;
+                 snapshot_.sourceVideoCodec=si.videoCodecName;
+                 snapshot_.sourceDeinterlaced=si.deinterlaced;
+                 snapshot_.captureCardInput=physicalCapture;
                  snapshot_.sourceDisplayAspect=si.displayAspect;
                  previewView_.rotationDegrees=si.rotationDegrees;
                  if(si.width&&si.height&&std::isfinite(si.displayAspect)&&si.displayAspect>0&&std::abs(si.displayAspect-double(si.width)/si.height)>.001)
@@ -1892,23 +1949,71 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
             // Network sources and files on a server share ONE connection between picture and sound:
             // the audio pipeline reads the same demux session instead of opening the address again.
             const auto demuxSession=isImage||isCapture?std::shared_ptr<media::DemuxSession>{}:source.sharedSession();
-            // A DASH source (Bilibili) has no audio in its video container: the audio
+            // A DASH source (Bilibili/YouTube) has no audio in its video container: the audio
             // arrives as its own address, so that address wins over the shared video
-            // session, which carries no audio stream at all.
-            const bool separateAudio=!options.audioPath.empty();
-            const std::wstring audioTarget=separateAudio?options.audioPath:path;
+            // session, which carries no audio stream at all. If DemuxSession::open() switched
+            // to a same-tier fallback or refreshed its endpoint on initial 403, pick up its
+            // synchronized audio endpoint here.
+            bool separateAudio=!options.audioPath.empty();
+            std::wstring activeAudioTarget=separateAudio?options.audioPath:path;
+            std::wstring activeAudioHeaders=options.network.requestHeaders;
+            std::wstring activeAudioUa=options.network.userAgent;
+            uint64_t seenAudioRefreshVersion=0;
+            if(demuxSession){
+                const auto freshAtOpen=demuxSession->refreshedAudioEndpoint();
+                if(freshAtOpen.version>0){
+                    seenAudioRefreshVersion=freshAtOpen.version;
+                    if(freshAtOpen.useSharedSession){
+                        separateAudio=false;
+                    }else if(!freshAtOpen.audioUrl.empty()){
+                        separateAudio=true;
+                        activeAudioTarget=freshAtOpen.audioUrl;
+                        activeAudioHeaders=freshAtOpen.requestHeaders;
+                        activeAudioUa=freshAtOpen.userAgent;
+                    }
+                }
+            }
             // Opening the audio address runs FFmpeg's demuxer, which can throw. Without
             // this guard a failure there escapes into the engine's outer catch and ends
             // the whole session, which is exactly what "bad allocation" was reporting.
             bool audioOpened=false;
             try{
-                // The DASH audio address needs the same Referer/UA the video one uses.
-                audioOpened=!isImage&&!isCapture&&((demuxSession&&!separateAudio)
-                    ?audioPipe.open(demuxSession)
-                    :audioPipe.open(audioTarget,&stop_,options.network.requestHeaders,options.network.userAgent));
+                if(parallelAudio.launched){
+                    const bool sameEndpoint=separateAudio&&activeAudioTarget==parallelAudio.target&&
+                        activeAudioHeaders==parallelAudio.headers&&activeAudioUa==parallelAudio.ua;
+                    if(sameEndpoint){
+                        audioOpened=!stop_&&parallelAudio.joinResult();
+                    }else{
+                        parallelAudio.abortAndJoin();
+                        audioOpened=!stop_&&!isImage&&!isCapture&&((demuxSession&&!separateAudio)
+                            ?audioPipe.open(demuxSession)
+                            :audioPipe.open(activeAudioTarget,&stop_,activeAudioHeaders,activeAudioUa));
+                    }
+                }else{
+                    // The DASH audio address needs the same Referer/UA the video one uses.
+                    audioOpened=!isImage&&!isCapture&&((demuxSession&&!separateAudio)
+                        ?audioPipe.open(demuxSession)
+                        :audioPipe.open(activeAudioTarget,&stop_,activeAudioHeaders,activeAudioUa));
+                }
+                // If primary separate DASH audio failed (e.g., 403) while video succeeded, try any
+                // distinct fallback audio endpoint before giving up on audio.
+                if(!audioOpened&&!stop_&&separateAudio&&!options.network.fallbackEndpoints.empty()){
+                    for(const auto& fb:options.network.fallbackEndpoints){
+                        if(stop_)break;
+                        if(fb.audioUrl.empty()||fb.audioUrl==activeAudioTarget)continue;
+                        veyra::log::warn("audio",std::format("primary separate audio failed; trying fallback audio label={}",fb.label));
+                        activeAudioTarget=fb.audioUrl;
+                        activeAudioHeaders=fb.requestHeaders;
+                        activeAudioUa=fb.userAgent;
+                        if(audioPipe.open(activeAudioTarget,&stop_,activeAudioHeaders,activeAudioUa)){
+                            audioOpened=true;
+                            break;
+                        }
+                    }
+                }
             }catch(const std::exception& e){
                 veyra::log::error("audio",std::format("open failed: {} (separateAudio={} targetLen={})",
-                                                      e.what(),separateAudio?1:0,audioTarget.size()));
+                                                      e.what(),separateAudio?1:0,activeAudioTarget.size()));
                 audioOpened=false;
             }
             if(audioOpened){
@@ -2043,6 +2148,8 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
             };
             double playbackRate=1.0;
             auto anchor=Clock::now(),statsStart=anchor;double anchorMs=0;uint64_t frames=0,sourceFrames=0;bool wasPaused=false;double discardBefore=0;
+            Clock::time_point captureRateStart{};
+            uint64_t captureVideoBytes=0,captureAudioBytes=0,captureRateEpoch=0;
             double lastAudioClockMs=0;bool audioClockExhausted=false;auto audioTailAnchor=anchor;
             bool publishedAudioRecovery=false;HRESULT publishedAudioError=S_OK;uint64_t publishedAudioRecoveries=0;
             const bool injectFileEndpointLoss=GetEnvironmentVariableW(L"VEYRA_TEST_FILE_ENDPOINT_LOSS",nullptr,0)>0;
@@ -3073,16 +3180,59 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                     // audio address and continue from the current media time. The sound stays
                     // the reference on purpose - the picture takes one small step instead of
                     // drifting out of sync.
-                    if(gateAction==engine::BufferingGate::Action::Reconnect){
+                    const bool audioUrlExpired=audioPipe.authExpired();
+                    if(gateAction==engine::BufferingGate::Action::Reconnect||audioUrlExpired){
+                        EngineWatchdog::ScopedGrace audioReconnectGrace(watchdog_.get(), 35000, "audio-reconnect");
                         const double resumeMs=lastAudioClockMs;
+                        bool updatedFromDemux=false;
+                        if(demuxSession){
+                            const auto fresh=demuxSession->refreshedAudioEndpoint();
+                            if(fresh.version>seenAudioRefreshVersion&&!fresh.audioUrl.empty()){
+                                seenAudioRefreshVersion=fresh.version;
+                                activeAudioTarget=fresh.audioUrl;
+                                activeAudioHeaders=fresh.requestHeaders;
+                                activeAudioUa=fresh.userAgent;
+                                updatedFromDemux=true;
+                            }
+                        }
+                        bool refreshedDirectly=false;
+                        if(audioUrlExpired&&!updatedFromDemux&&options.network.refreshCallback&&(*options.network.refreshCallback)){
+                            refreshedDirectly=true;
+                            try{
+                                if(auto refreshed=(*options.network.refreshCallback)(
+                                       AVERROR_HTTP_FORBIDDEN,int64_t(std::max(0.0,resumeMs)*1000.0));
+                                   refreshed&&!refreshed->audioUrl.empty()){
+                                    activeAudioTarget=refreshed->audioUrl;
+                                    activeAudioHeaders=refreshed->requestHeaders;
+                                    activeAudioUa=refreshed->userAgent;
+                                }
+                            }catch(const std::exception& e){
+                                veyra::log::error("buffering-gate",std::format("audio URL refresh threw: {}",e.what()));
+                            }
+                        }
                         veyra::log::warn("buffering-gate",std::format(
-                            "reopening the audio address (attempt {}) at {:.0f} ms",bufferingGate.reconnects(),resumeMs));
+                            "reopening the audio address (attempt {}, authExpired={}, fromDemux={}) at {:.0f} ms",
+                            bufferingGate.reconnects(),audioUrlExpired?1:0,updatedFromDemux?1:0,resumeMs));
                         audioPipe.stopThread();
                         bool reopened=false;
                         try{
-                            reopened=audioPipe.open(audioTarget,&stop_,options.network.requestHeaders,options.network.userAgent);
+                            reopened=audioPipe.open(activeAudioTarget,&stop_,activeAudioHeaders,activeAudioUa);
                         }catch(const std::exception& e){
                             veyra::log::error("buffering-gate",std::format("audio reopen threw: {}",e.what()));
+                        }
+                        if(!reopened&&!refreshedDirectly&&options.network.refreshCallback&&(*options.network.refreshCallback)){
+                            try{
+                                if(auto refreshed=(*options.network.refreshCallback)(
+                                       AVERROR_HTTP_FORBIDDEN,int64_t(std::max(0.0,resumeMs)*1000.0));
+                                   refreshed&&!refreshed->audioUrl.empty()){
+                                    activeAudioTarget=refreshed->audioUrl;
+                                    activeAudioHeaders=refreshed->requestHeaders;
+                                    activeAudioUa=refreshed->userAgent;
+                                    reopened=audioPipe.open(activeAudioTarget,&stop_,activeAudioHeaders,activeAudioUa);
+                                }
+                            }catch(const std::exception& e){
+                                veyra::log::error("buffering-gate",std::format("audio fallback refresh threw: {}",e.what()));
+                            }
                         }
                         if(reopened){
                             audioPipe.holdForVideo();audioPipe.startThread(&audio,true);
@@ -3948,7 +4098,8 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                     audioPipe.setPaused(paused_);audioPipe.startThread(&audio,true,std::max(0.0,trackPosition*1000));
                     switchedAudio=true;
                     {std::lock_guard lock(mutex_);snapshot_.selectedAudioTrack=audioPipe.selectedTrack();snapshot_.audioInputChannels=audioPipe.pcmFormat().channels;
-                        if(!changed)snapshot_.backendWarning=L"音轨切换失败，已保留原音轨";
+                        if(changed)snapshot_.inputAudioBps=0;
+                        else snapshot_.backendWarning=L"音轨切换失败，已保留原音轨";
                         if(seekSeconds_.load()<0){snapshot_.seekTarget=trackPosition;++snapshot_.seekRequested;seekSeconds_=trackPosition;}}
                     log::info("audio-track",std::format("requested={} selected={} changed={} positionSeconds={:.3f}",track,audioPipe.selectedTrack(),changed,trackPosition));
                     bufferingGate.rearm(gateNow());   // 换音轨后缓冲会先清空再填，别当成断流
@@ -6119,7 +6270,27 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                         if(!isCapture&&audioStarted&&fileAudioAlignPending){
                             if(audioPipe.endpointRecovering())return {State::Pending,now+10000};
                             const double ptsMs=double(batch.batch.b100ns)/10000,media=audio.mediaTimeMs();
-                            if(std::isfinite(media)&&media+1<ptsMs&&!std::isfinite(audioPipe.requestSeek(ptsMs)))return {State::Failed};
+                            const double lagMs=std::isfinite(media)?(ptsMs-media):0.0;
+                            if(std::isfinite(media)&&lagMs>1.0){
+                                const bool primingOffset=(media<0.0&&ptsMs<=50.0&&lagMs<=120.0);
+                                const bool networkAudio=audioPipe.networkTarget()||audioPipe.sharedSession();
+                                if(primingOffset||(networkAudio&&lagMs<=80.0)){
+                                    // Micro offset (e.g. Opus -7ms / AAC priming or tiny container skew):
+                                    // never issue a remote HTTP seek; let the audio clock glide naturally into video PTS.
+                                    veyra::log::info("audio",std::format(
+                                        "initial align skipped micro offset mediaMs={:.1f} videoPtsMs={:.1f} lagMs={:.1f}",
+                                        media,ptsMs,lagMs));
+                                }else if(networkAudio&&lagMs<=150.0){
+                                    // Moderate network offset (80..150ms): align in memory if buffered; never issue a slow remote HTTP seek.
+                                    if(!audioPipe.discardUntil(ptsMs)){
+                                        veyra::log::info("audio",std::format(
+                                            "initial align deferred minor network lag mediaMs={:.1f} videoPtsMs={:.1f} lagMs={:.1f}",
+                                            media,ptsMs,lagMs));
+                                    }
+                                }else if(!std::isfinite(audioPipe.requestSeek(ptsMs))){
+                                    return {State::Failed};
+                                }
+                            }
                             fileAudioAlignPending=false;
                         }
                         while(s.next<batch.batch.count){auto& item=batch.batch.frames[s.next];const bool generated=item.kind==pipeline::FrameKind::Generated;
@@ -7003,6 +7174,26 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                     snapshot_.sourceHdrLabel=sourceHdrLabel;
                     snapshot_.colorStatus=std::move(colorStatus);snapshot_.position=(isCapture||isImage?pts:lastFilePresentedMs)/1000;snapshot_.frames=sourceFrames;snapshot_.generated=graphStats.fgGeneratedFrames;snapshot_.lateMs=lateness;snapshot_.lateP95Ms=lateP95Ms;
                     snapshot_.videoHdrActive=graph->videoHdrActive();
+                    if(!isCapture&&!isImage){
+                        // The last complete second at presentation, independent of decode-ahead and playback speed.
+                        const auto second=int64_t(snapshot_.position)-1;
+                        snapshot_.inputVideoBps=source.videoBits(second);
+                        snapshot_.inputAudioBps=audioStarted?audioPipe.audioBits(second):0;
+                    }else if(physicalCapture){
+                        // Count incoming samples, before decode, preview drops, enhancement and frame generation.
+                        const auto& audioIn=snapshot_.captureAudio;
+                        const bool resetRates=captureRateStart==Clock::time_point()||captureRateEpoch!=pkt.sourceEpoch||
+                            captureStats.inputBytes<captureVideoBytes||audioIn.inputBytes<captureAudioBytes;
+                        if(resetRates||speedNow-captureRateStart>=std::chrono::seconds(1)){
+                            const double seconds=std::chrono::duration<double>(speedNow-captureRateStart).count();
+                            snapshot_.inputVideoBps=resetRates?0:std::llround((captureStats.inputBytes-captureVideoBytes)*8.0/seconds);
+                            // Decoded PCM byte counts cannot describe the encoded HDMI bitstream.
+                            snapshot_.inputAudioBps=resetRates||!audioIn.inputBitstream.empty()?0:
+                                std::llround((audioIn.inputBytes-captureAudioBytes)*8.0/seconds);
+                            captureRateStart=speedNow;captureRateEpoch=pkt.sourceEpoch;
+                            captureVideoBytes=captureStats.inputBytes;captureAudioBytes=audioIn.inputBytes;
+                        }
+                    }
                     snapshot_.hdrOutput=graph->hdrOutput()||graph->videoHdrActive();
                     snapshot_.beautyActive=graph->beautyNodesActive();snapshot_.beautyFaces=graph->beautyFaceCount();
                     snapshot_.beautyNotice=graph->beautyNotice();

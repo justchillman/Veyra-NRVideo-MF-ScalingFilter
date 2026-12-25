@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Taken from upstream Veyra 2.2.6 (GPL-3.0); the plain ORT baseline is selected with VEYRA_VFG_DML_NO_GRAPH_REPLAY=1 in this fork.
 // Zero-disk GPU benchmark and A/B pixel-parity harness for VfgAmdDmlBackend.
 // Supports:
 //   --sustained <raw> <runtime> <quality> <flow> <mult> <warmup> <pairs>
@@ -436,13 +435,13 @@ int wmain(int argc, wchar_t** argv) {
             return 0;
         }
         if (mode == L"--ab-parity") {
-            // Save caller's VEYRA_VFG_DML_NO_GRAPH_REPLAY, run the plain ORT baseline (no graph replay) first, then restore for candidate.
+            // Save caller's VEYRA_VFG_DML_FORCE_ORT, run ORT baseline first, then restore for candidate.
             wchar_t savedEnv[32]{};
-            const DWORD savedLen = GetEnvironmentVariableW(L"VEYRA_VFG_DML_NO_GRAPH_REPLAY", savedEnv, 32);
-            SetEnvironmentVariableW(L"VEYRA_VFG_DML_NO_GRAPH_REPLAY", L"1");
+            const DWORD savedLen = GetEnvironmentVariableW(L"VEYRA_VFG_DML_FORCE_ORT", savedEnv, 32);
+            SetEnvironmentVariableW(L"VEYRA_VFG_DML_FORCE_ORT", L"1");
             auto ref = runHeldoutPass(ctx, rawPath, runtimeDir, quality, flow, mult, true);
-            if (savedLen > 0) SetEnvironmentVariableW(L"VEYRA_VFG_DML_NO_GRAPH_REPLAY", savedEnv);
-            else SetEnvironmentVariableW(L"VEYRA_VFG_DML_NO_GRAPH_REPLAY", nullptr);
+            if (savedLen > 0) SetEnvironmentVariableW(L"VEYRA_VFG_DML_FORCE_ORT", savedEnv);
+            else SetEnvironmentVariableW(L"VEYRA_VFG_DML_FORCE_ORT", nullptr);
 
             auto cand = runHeldoutPass(ctx, rawPath, runtimeDir, quality, flow, mult, true);
             require(ref.frames.size() == cand.frames.size() && !ref.frames.empty(), "A/B frame count mismatch");

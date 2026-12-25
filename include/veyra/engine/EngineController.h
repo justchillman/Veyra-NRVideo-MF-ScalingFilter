@@ -77,8 +77,8 @@ struct PlayerOptions { bool nr=false,sr=false,fg=false,realtime=true; uint32_t f
     static PlayerOptions from(EnhancementSettings s,std::optional<ChainRuntimeOrder> order=std::nullopt,const PlayerOptions* keep=nullptr){
         PlayerOptions o;o.nr=s.nr;o.sr=s.sr;o.fg=s.multiplier>1;o.fgMultiplier=std::max(2u,s.multiplier);o.realtime=s.nrPolicy!=pipeline::NrSizePolicy::Native;o.settings=s;o.nodeOrder=order;
         // Per-open state that EnhancementSettings does not carry: a rebuild would
-        // otherwise drop the DASH audio address and the site's request headers.
-        if(keep){o.deinterlace=keep->deinterlace;o.audioPath=keep->audioPath;o.network.requestHeaders=keep->network.requestHeaders;o.network.userAgent=keep->network.userAgent;o.iptvHlgMode=keep->iptvHlgMode;}
+        // otherwise drop the DASH audio address, request headers, and URL refresh hook.
+        if(keep){o.deinterlace=keep->deinterlace;o.audioPath=keep->audioPath;o.network.requestHeaders=keep->network.requestHeaders;o.network.userAgent=keep->network.userAgent;o.network.refreshCallback=keep->network.refreshCallback;o.iptvHlgMode=keep->iptvHlgMode;}
         return o;}
 };
 enum class TransportState { Empty, Opening, Playing, Paused, Ended, Stopping, Failed };
@@ -158,6 +158,9 @@ struct PlayerSnapshot {
     // Source geometry for the UI: coded size and the container's display aspect
     // ratio (0 = use coded size). Known at open time, before the first frame.
     uint32_t sourceWidth=0,sourceHeight=0;
+    std::string sourceVideoCodec;
+    bool sourceDeinterlaced=false,captureCardInput=false;
+    uint64_t inputVideoBps=0,inputAudioBps=0;
     bool sourceHdr=false;
     // Where the source's transfer came from (vui / fallback / iptv-hlg / manual), so
     // the colour panel can say why a stream reads as SDR.
@@ -418,6 +421,7 @@ public:
     // (LiveRecorder.h). Any thread; the file opens with the next presented
     // frame and is finished in the background.
     bool requestRecording(const RecordingSettings& options,std::wstring& error);
+    bool setRecordingPaused(bool paused);
     void stopRecording();
     RecordingStatus recordingSnapshot()const;
     bool setVirtualCamera(bool enabled,uint32_t fps,std::wstring& error);

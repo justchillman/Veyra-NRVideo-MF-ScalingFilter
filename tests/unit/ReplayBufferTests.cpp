@@ -3,7 +3,9 @@
 // recording audio tap with two listeners (a recording and the replay buffer).
 #include "veyra/engine/ReplayBuffer.h"
 #include "veyra/engine/RecordingGrid.h"
+#include "veyra/engine/RecordingTimeline.h"
 #include "veyra/sink/RecordingAudioTap.h"
+#include "veyra/ui/RecordingFullscreenPolicy.h"
 
 #include <cstdio>
 #include <memory>
@@ -37,6 +39,27 @@ struct Collect final : veyra::sink::RecordingAudioSink {
 }
 
 int main(){
+    {
+        using veyra::engine::RecordingTimeline;
+        RecordingTimeline recording,replay;
+        recording.setPaused(true,1'000'000);
+        recording.setPaused(true,2'000'000);
+        check(recording.paused()&&recording.timeUs(5'000'000)==1'000'000&&replay.timeUs(5'000'000)==5'000'000,
+              "pause before the first picture freezes only the manual recorder");
+        recording.setPaused(false,5'000'000);
+        recording.setPaused(false,5'250'000);
+        const auto origin=recording.timeUs(5'500'000);
+        recording.setPaused(true,6'000'000);
+        check(recording.timeUs(66'000'000)-origin==500'000,
+              "stopping while paused uses the last recording timestamp");
+        recording.setPaused(false,66'000'000);
+        check(!recording.paused()&&recording.timeUs(66'500'000)-origin==1'000'000&&
+              RecordingGrid(60).indexAt(recording.timeUs(66'500'000)-origin)==60,
+              "multiple pauses add no gaps or CFR repeats");
+        check(recording.resumeTrim(65'995'000)==240&&recording.resumeTrim(65'999'999)==1&&
+              recording.resumeTrim(66'000'000)==0&&RecordingTimeline::samplesBefore(4000,9000)==240,
+              "cut partial microphone and queued playout buffers at 48 kHz");
+    }
     {
         const RecordingGrid grid(60);
         check(grid.indexAt(16'667)==1&&grid.indexAt(33'333)==2,
@@ -192,6 +215,35 @@ int main(){
         check(first->calls==1&&second->calls==2&&veyra::sink::recordingAudioActive(),"a removed listener gets nothing more");
         veyra::sink::removeRecordingAudioSink(second.get());
         check(!veyra::sink::recordingAudioActive()&&!veyra::sink::recordingAudioSink(),"tap is idle again");
+    }
+    {
+        // Fullscreen <-> windowed recording policy: never flip Windows HDR or
+        // display-following SR target mid-recording.
+        using veyra::ui::autoWindowsHdrDesiredState;
+        using veyra::ui::shouldDeferDisplaySrTarget;
+        // Fullscreen HDR recording -> exit to windowed: keep managed Windows HDR ON.
+        check(autoWindowsHdrDesiredState(true, false, true, false, true, true, true, false),
+              "fullscreen HDR recording exiting to windowed holds Windows HDR on");
+        // Once recording stops while windowed, restore Windows HDR OFF.
+        check(!autoWindowsHdrDesiredState(true, false, true, false, true, false, true, false),
+              "stopping recording while windowed releases managed Windows HDR");
+        // Windowed SDR recording -> enter fullscreen: hold Windows HDR OFF until recording stops.
+        check(!autoWindowsHdrDesiredState(true, true, true, false, true, true, false, false),
+              "windowed SDR recording entering fullscreen holds Windows HDR off");
+        // Once recording stops while fullscreen, enable Windows HDR ON.
+        check(autoWindowsHdrDesiredState(true, true, true, false, true, false, false, false),
+              "stopping recording while fullscreen allows auto Windows HDR");
+        // Explicit user disable, force SDR, playback stop, or immediate teardown still restores immediately.
+        check(!autoWindowsHdrDesiredState(false, false, true, false, true, true, true, false),
+              "disabling autoWindowsHdr restores immediately even while recording");
+        check(!autoWindowsHdrDesiredState(true, false, false, false, true, true, true, false),
+              "stopping playback restores managed Windows HDR");
+        check(!autoWindowsHdrDesiredState(true, false, true, true, true, true, true, false),
+              "forcing SDR preview restores managed Windows HDR");
+        check(!autoWindowsHdrDesiredState(true, false, true, false, true, true, true, true),
+              "immediate teardown restores managed Windows HDR");
+        check(shouldDeferDisplaySrTarget(true), "display-following SR target defers while recording");
+        check(!shouldDeferDisplaySrTarget(false), "display-following SR target runs when not recording");
     }
     std::printf("Totals: %d passed, %d failed\n",passes,failures);
     return failures?1:0;

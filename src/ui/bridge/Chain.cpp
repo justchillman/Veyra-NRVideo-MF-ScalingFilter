@@ -604,6 +604,10 @@ QVariantList QmlPlayerBridge::effectCatalog() const {
             for(const auto& choice:fgBackendChoices())if(!choice.toMap().value("disabled").toBool()){
                 cap=QVariantMap{{"available",true},{"reason",QString{}}};break;
             }
+        if(info.type==engine::EffectType::SuperResolution && !cap.value("available").toBool())
+            for(const auto& choice:srBackendChoices())if(!choice.toMap().value("disabled").toBool()){
+                cap=QVariantMap{{"available",true},{"reason",QString{}}};break;
+            }
         item["disabled"] = !cap.value("available").toBool();
         item["note"] = cap.value("reason");
         out << item;
@@ -827,6 +831,28 @@ int QmlPlayerBridge::addEffect(const QString& type, bool residualStack) {
         for(const auto& choice:fgBackendChoices()){
             const auto row=choice.toMap();if(row.value("disabled").toBool()||row.value("download").toBool())continue;
             return addEffect(row.value("id").toString()+QStringLiteral("-fg"));
+        }
+    }
+    // Mirror effectCatalog(): when adding SR and the current videoSrQuality is
+    // unavailable (e.g. RTX VSR on a non-RTX card), fall back to an available SR backend (#637).
+    if (type == QLatin1String("sr") && !effectAvailability(type).value("available").toBool()) {
+        const auto caps = effectCapabilities();
+        const auto srRuns = [&](uint32_t quality) {
+            return caps.value("sr" + QString::number(quality)).toMap().value("available").toBool();
+        };
+        const engine::VideoSrAvailability srAvailable{
+            srRuns(engine::kDefaultVideoSrQuality), srRuns(engine::kVideoSrFsr),
+            srRuns(engine::kVideoSrNis), srRuns(engine::kVideoSrAmf10),
+            srRuns(engine::kVideoSrXess), srRuns(engine::kVideoSrFsr4), srRuns(0)};
+        const auto gpu = effectGpu();
+        const uint32_t savedSr = settings().videoSrQuality;
+        const uint32_t nextSr = engine::restoredVideoSrQuality(savedSr, false, srAvailable, gpu.vendor, gpu.rtx);
+        if (nextSr != savedSr && srRuns(nextSr)) {
+            auto next = settings();
+            next.videoSrQuality = nextSr;
+            if (impl_->chain.mode == engine::ChainMode::Node) impl_->draftGlobals.videoSrQuality = nextSr;
+            impl_->commit(std::move(next));
+            emit settingsChanged();
         }
     }
     const auto cap = effectAvailability(type);
@@ -1480,7 +1506,7 @@ bool QmlPlayerBridge::applyPresetIndex(int index) {
 QVariantList QmlPlayerBridge::scenarioPresets() const {
     return {
         QVariantMap{{"id", "pure"}, {"label", tr("纯净原画")}, {"note", tr("零处理直通，最低延迟，适合核对原画基准")}},
-        QVariantMap{{"id", "console30"}, {"label", tr("主机 30 帧 → 流畅 60 帧")}, {"note", tr("PS5 / Switch / Xbox 推荐：固定 60→30 去重 + 2X 补帧 + 准心保护")}},
+        QVariantMap{{"id", "console30"}, {"label", tr("主机 30 帧 → 流畅 60 帧")}, {"note", tr("PS5 / Switch / Xbox 推荐：固定 60→30 去重 + 2X 补帧 + GTA6 准心/HUD 保护")}},
         QVariantMap{{"id", "consoleRemaster"}, {"label", tr("主机高清重制")}, {"note", tr("画质与流畅兼顾：4K 超分 + 1 层性能 NR + 2X 补帧")}},
         QVariantMap{{"id", "cinema"}, {"label", tr("电影 / 番剧质感增强")}, {"note", tr("适合 24/30 帧影视：4K 超分 + 1 层 NR + 柔和防闪烁")}},
         QVariantMap{{"id", "esports"}, {"label", tr("低延迟竞技采集")}, {"note", tr("无补帧零拖影：轻度超分 + 低延迟队列，极致跟手")}},
@@ -1507,9 +1533,21 @@ bool QmlPlayerBridge::applyScenarioPreset(const QString& id) {
         if (capOk("nr4")) return engine::NrRuntime::LmxxfAmd;
         return std::nullopt;
     };
-    const uint32_t bestSr = capOk("sr") && primaryGpuVendor() == 0x10de
-        ? engine::kDefaultVideoSrQuality
-        : engine::kVideoSrFsr;
+    const auto srOk = [&](uint32_t q) {
+        return caps.value("sr" + QString::number(q)).toMap().value(QStringLiteral("available")).toBool();
+    };
+    const auto bestSr = [&]() -> std::optional<uint32_t> {
+        const auto gpu = effectGpu();
+        if (gpu.vendor == 0x10de && gpu.rtx && srOk(engine::kDefaultVideoSrQuality))
+            return engine::kDefaultVideoSrQuality;
+        const engine::VideoSrAvailability srAvail{
+            srOk(engine::kDefaultVideoSrQuality), srOk(engine::kVideoSrFsr),
+            srOk(engine::kVideoSrNis), srOk(engine::kVideoSrAmf10),
+            srOk(engine::kVideoSrXess), srOk(engine::kVideoSrFsr4), srOk(0)};
+        const uint32_t picked = engine::restoredVideoSrQuality(
+            engine::kDefaultVideoSrQuality, false, srAvail, gpu.vendor, gpu.rtx);
+        return srOk(picked) ? std::optional<uint32_t>(picked) : std::nullopt;
+    }();
     const auto previous = impl_->facade.pendingSettings();
     auto s = previous;
     s.nr = false; s.sr = false; s.multiplier = 1;
@@ -1518,7 +1556,7 @@ bool QmlPlayerBridge::applyScenarioPreset(const QString& id) {
     s.nrLayerCount = 0; s.nrHoldStrength = 0.0f; s.nrReuse = engine::NrReuseMode::Off;
     s.lowLatency = false; s.smartSr = false; s.dualSrEnabled = false;
     s.srTarget = pipeline::SrTarget::Uhd4K;
-    s.videoSrQuality = bestSr;
+    if (bestSr) s.videoSrQuality = *bestSr;
     s.hudProtect = engine::HudProtectMode::Off;
     s.content = engine::ContentRate::Transport;
 
@@ -1541,7 +1579,7 @@ bool QmlPlayerBridge::applyScenarioPreset(const QString& id) {
         }
     } else if (id == QLatin1String("consoleRemaster")) {
         title = tr("主机高清重制");
-        s.sr = capOk("sr");
+        s.sr = bestSr.has_value();
         if (const auto nr = bestNr()) { s.nr = true; s.nrRuntime = *nr; nrPerf = true; }
         if (const auto fg = bestFg()) {
             s.frameGenerationBackend = *fg;
@@ -1550,16 +1588,16 @@ bool QmlPlayerBridge::applyScenarioPreset(const QString& id) {
         }
     } else if (id == QLatin1String("cinema")) {
         title = tr("电影 / 番剧质感增强");
-        s.sr = capOk("sr");
+        s.sr = bestSr.has_value();
         if (const auto nr = bestNr()) { s.nr = true; s.nrRuntime = *nr; nrPerf = false; nrFlicker = engine::NrAntiFlicker::Flow; }
     } else if (id == QLatin1String("esports")) {
         title = tr("低延迟竞技采集");
-        s.sr = capOk("sr");
+        s.sr = bestSr.has_value();
         s.lowLatency = true;
         wantLowQueue = true;
     } else if (id == QLatin1String("efficient")) {
         title = tr("中端显卡 / 笔记本省性能");
-        s.sr = capOk("sr");
+        s.sr = bestSr.has_value();
         s.srTarget = pipeline::SrTarget::Qhd;
         if (const auto nr = bestNr()) { s.nr = true; s.nrRuntime = *nr; nrPerf = true; }
         if (const auto fg = bestFg()) {

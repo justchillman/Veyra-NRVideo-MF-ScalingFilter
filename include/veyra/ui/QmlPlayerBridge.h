@@ -35,6 +35,8 @@
 #include "veyra/engine/EffectChain.h"
 #include "veyra/engine/ExportJobManager.h"
 #include "veyra/engine/EnhancementSettings.h"
+#include "veyra/media/NetworkSettings.h"
+#include "veyra/media/OnlineStream.h"
 #include "veyra/ui/PlayerUiFacade.h"
 
 class QQmlEngine;
@@ -63,6 +65,8 @@ class QmlPlayerBridge : public QObject {
     Q_PROPERTY(bool doviP7Compose READ doviP7Compose WRITE setDoviP7Compose NOTIFY settingsChanged)
     Q_PROPERTY(bool doviFollowAverage READ doviFollowAverage WRITE setDoviFollowAverage NOTIFY settingsChanged)
     Q_PROPERTY(QString outputSummary READ outputSummary NOTIFY mediaStateChanged)
+    Q_PROPERTY(QVariantMap inputSignal READ inputSignal NOTIFY inputSignalChanged)
+    Q_PROPERTY(QString previewSummary READ previewSummary NOTIFY telemetryChanged)
     Q_PROPERTY(QString srStageSummary READ srStageSummary NOTIFY mediaStateChanged)
     Q_PROPERTY(QString srStageNote READ srStageNote NOTIFY mediaStateChanged)
     // True when SR is enabled on a >=4K video source without enlargement, Smart SR, or 1:1 Deblur.
@@ -110,6 +114,8 @@ class QmlPlayerBridge : public QObject {
     Q_PROPERTY(bool fgLowQueue READ fgLowQueue WRITE setFgLowQueue NOTIFY settingsChanged)
     Q_PROPERTY(int nvidiaLowLatency READ nvidiaLowLatency WRITE setNvidiaLowLatency NOTIFY presentationChanged)
     Q_PROPERTY(bool nvidiaLowLatencyAvailable READ nvidiaLowLatencyAvailable NOTIFY effectCapabilitiesChanged)
+    // In effect on the running presenter; nvidiaLowLatency is the saved request.
+    Q_PROPERTY(bool nvidiaLowLatencyActive READ nvidiaLowLatencyActive NOTIFY perfChanged)
     Q_PROPERTY(int latencyProfile READ latencyProfile WRITE setLatencyProfile NOTIFY presentationChanged)
 
     // --- colour settings ---------------------------------------------------
@@ -147,6 +153,7 @@ class QmlPlayerBridge : public QObject {
     // --- capture dialog ----------------------------------------------------
     // Device and format lists come from the source's own enumeration, so the UI
     // can only offer what the machine actually reports.
+    Q_PROPERTY(QVariantList captureProfiles READ captureProfiles NOTIFY preferencesChanged)
     Q_PROPERTY(QVariantList captureDevices READ captureDevices NOTIFY captureChanged)
     Q_PROPERTY(QString captureDeviceId READ captureDeviceId WRITE setCaptureDeviceId NOTIFY captureChanged)
     Q_PROPERTY(QString captureDeviceLabel READ captureDeviceLabel NOTIFY captureChanged)
@@ -282,6 +289,8 @@ class QmlPlayerBridge : public QObject {
     Q_PROPERTY(bool launchAtLogin READ launchAtLogin NOTIFY launchAtLoginChanged)
     Q_PROPERTY(QString gpuPriorityMode READ gpuPriorityMode NOTIFY preferencesChanged)
     Q_PROPERTY(QString gpuPriorityStatus READ gpuPriorityStatus NOTIFY preferencesChanged)
+    Q_PROPERTY(QString nvidiaPowerProfileMode READ nvidiaPowerProfileMode NOTIFY preferencesChanged)
+    Q_PROPERTY(bool nvidiaDrsRestartPending READ nvidiaDrsRestartPending NOTIFY nvidiaDrsRestartPendingChanged)
     Q_PROPERTY(bool enhancementPrewarmAvailable READ enhancementPrewarmAvailable CONSTANT)
     // The interface language in use after "auto" is resolved;
     // preferences.language holds the choice itself.
@@ -545,6 +554,11 @@ class QmlPlayerBridge : public QObject {
     // Effective FG tier/multiplier when auto step-down or VFG auto-regulate is active.
     Q_PROPERTY(QString fgEffectiveBadge READ fgEffectiveBadge NOTIFY perfChanged)
     Q_PROPERTY(QString fgEffectiveDetail READ fgEffectiveDetail NOTIFY perfChanged)
+    // --- online streaming (Bilibili / YouTube / Twitch direct playback) -----
+    Q_PROPERTY(QVariantMap onlineStreamState READ onlineStreamState NOTIFY onlineStreamChanged)
+    Q_PROPERTY(QVariantMap bilibiliAuth READ bilibiliAuth NOTIFY onlineAuthChanged)
+    Q_PROPERTY(QVariantMap onlineResolverTools READ onlineResolverTools NOTIFY onlineToolsChanged)
+    Q_PROPERTY(bool danmakuEnabled READ danmakuEnabled WRITE setDanmakuEnabled NOTIFY preferencesChanged)
     Q_PROPERTY(bool fgOverBudget READ fgOverBudget NOTIFY perfChanged)
     Q_PROPERTY(QString fgDowngradeLabel READ fgDowngradeLabel NOTIFY perfChanged)
     Q_PROPERTY(QVariantList scenarioPresets READ scenarioPresets NOTIFY effectCapabilitiesChanged)
@@ -702,6 +716,7 @@ class QmlPlayerBridge : public QObject {
     // --- dialogs the UI opens ----------------------------------------------
     Q_PROPERTY(QVariantList recentFiles READ recentFiles NOTIFY recentFilesChanged)
     Q_PROPERTY(QObject* playlist READ playlist CONSTANT)
+    Q_PROPERTY(bool m3uBusy READ m3uBusy NOTIFY m3uStateChanged)
     Q_PROPERTY(QVariantList presets READ presets NOTIFY presetsChanged)
     // The name of the preset currently in effect, or "自定义" when the
     // settings no longer match any stored preset. Derived, never guessed.
@@ -780,10 +795,16 @@ class QmlPlayerBridge : public QObject {
 
 public:
     QObject* playlist() const;
+    bool m3uBusy() const;
     Q_INVOKABLE void showPlaylist();
     Q_INVOKABLE bool playAdjacentTrack(int delta);
     Q_INVOKABLE void addPlaylistFilesDialog();
     Q_INVOKABLE void addPlaylistFolderDialog();
+    Q_INVOKABLE void importM3uFileDialog();
+    Q_INVOKABLE bool importM3uFile(const QString& path, bool autoPlayFirst = false);
+    Q_INVOKABLE bool importM3uUrl(const QString& address, bool autoPlayFirst = false);
+    Q_INVOKABLE bool refreshM3uSource(const QString& sourceId);
+    Q_INVOKABLE bool removeM3uSource(const QString& sourceId);
     Q_INVOKABLE void openDroppedUrls(const QList<QUrl>& urls);
     bool amdNrGpu() const;
     QVariantMap effectCapabilities() const;
@@ -803,6 +824,8 @@ public:
     ~QmlPlayerBridge() override;
 
     QString outputSummary() const;
+    QVariantMap inputSignal() const;
+    QString previewSummary() const;
     QString srStageSummary() const;
     QString srStageNote() const;
     bool srUnscaled4kNotice() const;
@@ -859,6 +882,7 @@ public:
     int nvidiaLowLatency() const;
     void setNvidiaLowLatency(int value);
     bool nvidiaLowLatencyAvailable() const;
+    bool nvidiaLowLatencyActive() const;
     int latencyProfile() const;
     void setLatencyProfile(int value);
     void setFgLowQueue(bool value);
@@ -946,6 +970,10 @@ public:
     // Declared here, in the public section: a Q_INVOKABLE above `public:` is
     // private to QML ("is not a function").
     Q_INVOKABLE void refreshCaptureTargets();
+    QVariantList captureProfiles() const;
+    Q_INVOKABLE bool saveCaptureProfile(const QString& name);
+    Q_INVOKABLE bool removeCaptureProfile(const QString& name);
+    Q_INVOKABLE bool loadCaptureProfile(const QString& name);
     Q_INVOKABLE void refreshCaptureDevices();
     bool captureVirtualAudioInstalled() const;
     bool captureVirtualAudioRemovalBlocked() const;
@@ -1050,6 +1078,8 @@ public:
     Q_INVOKABLE void setLaunchAtLogin(bool enabled);
     QString gpuPriorityMode() const;
     QString gpuPriorityStatus() const;
+    QString nvidiaPowerProfileMode() const;
+    bool nvidiaDrsRestartPending() const;
     bool enhancementPrewarmAvailable() const;
     QString uiLanguage() const;
     // main.cpp hands over the QML engine so a language change retranslates the scene.
@@ -1674,6 +1704,33 @@ public:
     Q_INVOKABLE void openFileDialog();
     Q_INVOKABLE void openNetworkDialog();
     Q_INVOKABLE bool openNetworkAddress(const QString& address);
+    // Online streaming (Bilibili / YouTube / Twitch) direct-URL playback & controls.
+    QVariantMap onlineStreamState() const;
+    QVariantMap bilibiliAuth() const;
+    QVariantMap onlineResolverTools() const;
+    bool danmakuEnabled() const;
+    void setDanmakuEnabled(bool enabled);
+    Q_INVOKABLE QVariantMap classifyOnlineUrl(const QString& url) const;
+    Q_INVOKABLE void cancelOnlineResolve();
+    Q_INVOKABLE bool retryLastOnlineStream();
+    Q_INVOKABLE void dismissOnlineError();
+    Q_INVOKABLE bool selectOnlineQuality(int index);
+    Q_INVOKABLE void startBilibiliQrLogin();
+    Q_INVOKABLE void cancelBilibiliQrLogin();
+    Q_INVOKABLE void logoutBilibili();
+    Q_INVOKABLE void refreshOnlineResolverTools();
+    Q_INVOKABLE void installOnlineResolverTools();
+    Q_INVOKABLE void cancelOnlineResolverInstall();
+    Q_INVOKABLE void chooseOnlineToolPath(const QString& toolId);
+    Q_INVOKABLE void clearOnlineToolPath(const QString& toolId);
+    Q_INVOKABLE void openOnlineSettings();
+    // Direct entrypoint used by online resolvers and E2E tests to launch a resolved stream
+    // (separate DASH audio, site headers, 403 refresh callback, post-refresh external subtitles).
+    bool openResolvedOnlineStream(const media::OnlineStreamResult& result,
+                                  double startPositionSec = -1.0,
+                                  std::shared_ptr<media::StreamRefreshCallback> customRefresh = {});
+    // Pushes live or test danmaku items directly into Layer 2 post-VFG overlay.
+    void pushDanmakuItem(const media::DanmakuItem& item);
     // Custom (Chrome bridge): pull the player window to the foreground. The
     // browser extension calls this before every /play so a click always shows
     // the picture, even when Veyra was behind the browser.
@@ -1719,6 +1776,8 @@ public:
     QVariantMap virtualCameraState()const;
     int virtualCameraFps()const;
     void pollVirtualCamera();
+    Q_INVOKABLE bool setRecordingPaused(bool paused);
+    Q_INVOKABLE void excludeRecordingIndicator(QObject* window) const;
     Q_INVOKABLE bool stopRecording(const QString& source = QString());
     Q_INVOKABLE void toggleRecording(const QString& source = QString());
     Q_INVOKABLE void chooseRecordingDirectory();
@@ -1795,6 +1854,9 @@ public:
     // validation, and confirms the result with a notice.
     Q_INVOKABLE bool cyclePreset(int step);      // +1 next, -1 previous, same edit mode, wraps
     Q_INVOKABLE bool cycleFgMultiplier();        // next of fgMultiplierChoices(), wraps
+    // The fullscreen bar's multiplier segments: sets an offered multiplier while
+    // frame generation is on, never switches it on (unlike the fgMultiplier setter).
+    Q_INVOKABLE bool pickFgMultiplier(int multiplier);
     Q_INVOKABLE bool toggleFgHotkey();
     Q_INVOKABLE bool toggleSrHotkey();
     Q_INVOKABLE bool toggleNrHotkey();           // every NR layer, like the NR master switch
@@ -1834,6 +1896,10 @@ signals:
     void startupFullscreenRequested();
 
     void playlistRequested();
+    void m3uStateChanged();
+    void onlineStreamChanged();
+    void onlineAuthChanged();
+    void onlineToolsChanged();
     void nodeAnchorsChanged();
     void ps5Changed();
     void gamepadButtonMapChanged();
@@ -1860,6 +1926,7 @@ signals:
     void colourLibraryChanged();
     // Emitted only when structural/media state changes (never 60 Hz frame ticks).
     void mediaStateChanged();
+    void inputSignalChanged();
     // Emitted at ~4 Hz (or on seek/pause) for timeline position/progress/speed.
     void playbackTickChanged();
     // Emitted at ~4 Hz (or on state/revision change) for FPS, stage timings and counters.
@@ -1896,6 +1963,7 @@ signals:
     // Emitted when the capture device or screen-target lists are re-enumerated.
     void captureChanged();
     void uiDeviceGenerationChanged();
+    void nvidiaDrsRestartPendingChanged();
     // User-facing notices the UI shows as a transient message: a rejected
     // chain edit, an export that finished, a failed open.
     void notice(const QString& text, bool isError);
@@ -1948,6 +2016,18 @@ private:
     void applyAspect(bool force);
     void resumeSource(const QVariantMap& last, bool startupFullscreen);
     void openPath(const QString& path, bool startupFullscreen);
+    void openDirectPath(const QString& path, bool startupFullscreen);
+    bool openOnlineStreamUrl(const media::ClassifiedOnlineUrl& classified, bool startupFullscreen);
+    void setupOnlineStream();
+    void teardownOnlineStream();
+    void stopOnlineStreamSession(bool keepStreamState = false, bool synchronous = false);
+    void setOnlineFailure(const QString& message);
+    void clearOnlineFailure();
+    void tickOnlineStream();
+    void syncDanmakuConfig();
+    void queueResolvedSubtitles(const QStringList& localPaths);
+    bool importM3uFileInternal(const QString& path, bool autoPlayFirst, bool startupFullscreen);
+    bool importM3uUrlInternal(const QString& address, bool autoPlayFirst, bool fallbackDirectStream, bool startupFullscreen);
     void resumeCaptureSession(bool startupFullscreen);
     bool startCaptureSession(bool startupFullscreen);
     bool ps5Connect(bool startupFullscreen);
@@ -1957,7 +2037,7 @@ private:
     // live source so the video viewport has time to settle.
     void openAfterLivePage(const QString& pending, std::function<void()> open,
                            const QString& homeTarget = QStringLiteral("min"), bool startupFullscreen = false);
-    bool rememberSource(const QString& kind, const QString& label);
+    bool rememberSource(const QString& kind, const QString& label, const QString& protectedAddress = {});
     // Edits either mask node in the active chain; rolls back when refused.
     void updateMaskOverlay();
     QVariantMap maskState(bool hud) const;
@@ -1973,6 +2053,7 @@ private:
     bool commitGamepadButtonMap(const QVariantList& targets);
     // "自动" GPU priority: High in a window, Realtime in fullscreen (no-op for an explicit choice).
     void applyAutomaticGpuPriority();
+    void syncNvidiaPowerProfileAsync();
     void scheduleEnhancementPrewarm();
     // Hold-to-compare key (press/release), handled for the whole application.
     bool eventFilter(QObject* watched, QEvent* event) override;

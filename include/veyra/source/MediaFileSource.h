@@ -10,9 +10,15 @@
 // Forward declaration: the RPU parsed by libdovi from the EL stream (see the
 // elDoviMeta_ member). FFmpeg owns the struct layout; only a pointer is stored here.
 struct AVDOVIMetadata;
+struct AVCodecContext;
+struct AVCodecParameters;
+struct AVCodecParserContext;
+struct AVFrame;
+struct AVPacket;
 
 #include "veyra/pipeline/DoviCm4.h"   // creative anchors from libdovi
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -58,6 +64,9 @@ public:
     // ---- network / server playback (#48) -----------------------------------------
     // The shared demux session the audio pipeline reads from too; null for local files.
     std::shared_ptr<media::DemuxSession> sharedSession() const { return demuxer_.session(); }
+    uint64_t videoBits(int64_t second) const {
+        return second < firstRateSecond_ ? 0 : demuxer_.videoBits(second);
+    }
     // Zeroed (active=false) when the source does not go through a session.
     media::NetworkStats networkStats() const;
     // Playback position on the media timeline, written by the engine each turn so the
@@ -67,6 +76,12 @@ public:
 private:
     pipeline::ColorDescription parseColor(const AVCodecParameters* params) const;
     bool fallbackToSoftware(std::string_view reason);
+    bool openD3D11Decoder(const AVCodecParameters* params, bool interlaced);
+    // Software or D3D11VA. seekBack: resume after the last delivered frame.
+    bool reopenDecoder(bool software, bool seekBack);
+    ID3D12Device* d3d12Device_ = nullptr;   // borrowed from SourceOpenDesc
+    uint64_t d3d12AdapterLuid_ = 0;
+    bool d3d11vaAtKeyframe_ = false;
     void beginDiscontinuity();
     void resetCorruptionState();
     void startKeyframeWait();
@@ -166,6 +181,24 @@ private:
     void drainElFrames();
     void closeEnhancementLayer();
     bool deinterlaceEnabled_=true,filterDraining_=false;
+    // Field-coded H.264 (#362): FFmpeg flags its pictures bottom field first
+    // whatever the stream sends. A parser notes which field each pair starts
+    // with; a decoded picture keeps the PTS of its first field's packet.
+    AVCodecParserContext* fieldParser_=nullptr;
+    AVCodecContext* fieldParserContext_=nullptr;
+    struct PictureStart{int64_t pts=INT64_MIN;int structure=0;};
+    std::array<PictureStart,64> pictureStarts_{};
+    size_t pictureStartNext_=0;
+    int openField_=0,openFieldOrderCount_=0;   // first field still waiting for its second one
+    std::optional<bool> lastPairTopFirst_;
+    bool fieldOrderLogged_=false;
+    void openFieldParser(const AVCodecParameters* params);
+    void resetFieldParser();
+    void closeFieldParser();
+    PictureStart& lastPictureStart();
+    void noteFieldPacket(const AVPacket* packet);
+    void noteField(const uint8_t* data, int size, int64_t pts);
+    std::optional<bool> sentTopFieldFirst(const AVFrame* frame);
     pipeline::DoviFrameInfo doviFrameInfo{};   // Dolby Vision L1 (RPU), invalid unless present
     // Damaged data tolerance (network sources, MPEG-TS) and buffering reads.
     bool nonBlocking_=false,tolerant_=false,waitKeyframe_=false,pendingDiscontinuity_=false;
@@ -185,6 +218,7 @@ private:
     uint64_t ptsFallbacks_ = 0; // frames delivered with best_effort/dts timestamps
     uint64_t seekCount_ = 0;
     bool pendingSeekFlag_ = false;
+    int64_t firstRateSecond_ = 0;
     bool draining_ = false;
     // E3 (deep-perf 2026-11-30): after a frame is handed out, the next packet is sent
     // to the hardware decoder at once, so its decode runs while the graph processes

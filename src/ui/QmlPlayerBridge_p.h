@@ -4,6 +4,7 @@
 #include "veyra/media/FFmpegDeinterlacer.h"
 #include "veyra/remoteplay/GyroToStick.h"
 #include "veyra/ui/QmlPlayerBridge.h"
+#include "veyra/ui/CaptureProbe.h"
 #include "StartupFullscreenRequest.h"
 #include "RecordingHudRenderer.h"
 #include "veyra/engine/RecordingHud.h"
@@ -11,6 +12,9 @@
 #include "veyra/gfx/NvidiaVrr.h"
 #include "veyra/pipeline/AmdNrProvider.h"
 #include "veyra/media/NetworkInput.h"
+#include "veyra/media/OnlineStream.h"
+#include "veyra/media/BilibiliStream.h"
+#include "veyra/ui/DanmakuOverlay.h"
 #include "veyra/media/FormatBadgeWindow.h"
 #include "veyra/ngx/DlssgLite.h"
 #include "veyra/RuntimePaths.h"
@@ -39,6 +43,10 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QPointer>
+#include <QProcess>
 #include <QFileInfo>
 #include <QDesktopServices>
 #include <QStandardPaths>
@@ -418,6 +426,50 @@ struct QmlPlayerBridge::Impl {
     PlaylistModel* playlist = nullptr;
     QString playlistPath;
     uint64_t playlistSession = 0, playlistCompletedSession = 0, networkHistorySession = 0;
+    QNetworkAccessManager* m3uNam = nullptr;
+    QPointer<QNetworkReply> m3uReply;
+    uint64_t m3uFetchGen = 0;
+    bool m3uBusy = false;
+    // --- online streaming (Bilibili / YouTube / Twitch) ---
+    std::unique_ptr<media::BilibiliClient> biliClient;
+    std::unique_ptr<media::TwitchChatClient> twitchChat;
+    media::OnlineAuthState onlineAuth;
+    QString biliQrState, biliQrImage, biliQrMessage;
+    bool onlineResolving = false;
+    QString onlineResolveStatus;
+    uint64_t onlineResolveGen = 0;
+    media::OnlineStreamResult onlineActiveStream;
+    QString onlineSourcePageUrl;
+    QString lastOnlineAttemptUrl;
+    QString lastOnlinePlatformLabel;
+    QString lastOnlineError;
+    bool onlineFailed = false;
+    uint64_t onlinePlaybackSession = 0;
+    QStringList onlinePendingSubFiles;
+    DanmakuScheduler danmakuScheduler;
+    DanmakuOverlayRenderer danmakuRenderer;
+    QElapsedTimer danmakuClock;
+    int64_t danmakuLastPublishMs = -1;
+    bool danmakuPublished = false;
+    QProcess* ytDlpProcess = nullptr;
+    HANDLE ytDlpJob = nullptr;
+    QProcess* streamlinkProbeProcess = nullptr;
+    HANDLE streamlinkProbeJob = nullptr;
+    QProcess* streamlinkRelayProcess = nullptr;
+    HANDLE streamlinkRelayJob = nullptr;
+    QTimer* streamlinkReadyTimer = nullptr;
+    quint16 streamlinkRelayPort = 0;
+    QNetworkAccessManager* onlineSubNam = nullptr;
+    QNetworkAccessManager* onlineToolNam = nullptr;
+    QPointer<QNetworkReply> onlineToolReply;
+    QProcess* onlineToolExtract = nullptr;
+    HANDLE onlineToolExtractJob = nullptr;
+    bool onlineToolsBusy = false;
+    bool onlineToolsCancel = false;
+    int onlineToolsPercent = 0;
+    QString onlineToolsStatus;
+    uint64_t onlineToolsGen = 0;
+    QVariantMap onlineToolsCache;
     // --- subtitles (ported from the Win32 shell, same semantics) ---
     std::unique_ptr<engine::SubtitleLoader> subLoader;
     // Embedded-subtitle scan of a file on a server (#48): reads only while playback has its own
@@ -502,12 +554,8 @@ struct QmlPlayerBridge::Impl {
     std::vector<sink::RenderEndpoint> audioEndpoints;
     // --- capture connection (P4-e) ---
     struct CaptureQueryRequest { int kind = 0; std::wstring device; bool startupFullscreen = false; };
-    struct CaptureQuery : CaptureQueryRequest {
+    struct CaptureQuery : CaptureQueryRequest, CaptureProbeResult {
         std::wstring requestedResolution;
-        std::vector<source::CaptureDevice> video, audio;
-        std::vector<source::CaptureFormat> formats;
-        source::CaptureFormatQueryInfo info;
-        bool virtualAudioInstalled = false;
     };
     std::future<CaptureQuery> captureQuery;
     std::optional<CaptureQueryRequest> captureNextQuery;
@@ -574,6 +622,14 @@ struct QmlPlayerBridge::Impl {
     double captureFps = 0;
     QString captureStatus;
     ui::CapturePreferences capturePrefs;
+    QString loadingCaptureProfile;
+    bool writeCaptureProfiles(const QVariantMap& profiles) {
+        const auto previous = prefs;
+        prefs.insert(QStringLiteral("captureProfiles"), profiles);
+        if (savePrefs()) return true;
+        prefs = previous;
+        return false;
+    }
     // --- PS5 Remote Play ---
     QVariantMap ps5Form;
     // The pairing ps5Form was loaded from. ps5Load() runs on every dialog and
@@ -749,10 +805,10 @@ struct QmlPlayerBridge::Impl {
     mutable QVariantList cachedStageTimings, cachedCpuTimings;
     mutable QVariantMap cachedNodeTimings;
     bool hasLastRecording = false;
-    bool lastRecActive = false, lastRecFailed = false, lastRecFinishing = false, lastRecAudio = false, lastRecMic = false;
+    bool lastRecActive = false, lastRecPaused = false, lastRecFailed = false, lastRecFinishing = false, lastRecAudio = false, lastRecMic = false;
     uint64_t lastRecFrames = 0, lastRecDropped = 0, lastRecSaved = 0;
     int lastRecFiles = 0, lastRecQuarterSec = -1;
-    std::wstring lastRecPath, lastRecError, lastRecNote, lastRecEncoder;
+    std::wstring lastRecPath, lastRecSavedPath, lastRecError, lastRecNote, lastRecEncoder;
     bool hasLastVirtualCam = false;
     bool lastVcActive = false, lastVcInstalled = false, lastVcFailed = false, lastVcSysInstalled = false, lastVcInstalling = false, lastVcOutdated = false;
     uint32_t lastVcW = 0, lastVcH = 0, lastVcFpsLim = 0, lastVcProcW = 0, lastVcProcH = 0;
@@ -765,6 +821,8 @@ struct QmlPlayerBridge::Impl {
     uint64_t lastRpSaved = 0;
     std::wstring lastRpErr, lastRpPath, lastRpEnc, lastRpMicErr;
     std::atomic<bool> overlayScanRunning{false};
+    std::shared_ptr<std::atomic<uint64_t>> vrrDrsSyncGen = std::make_shared<std::atomic<uint64_t>>(0);
+    bool nvidiaDrsRestartPending = false;
     QString runStatus, runLevel, runDetail, runAction, runHint;
     QStringList runOptions;
     double effectiveOutputFps=-1;
@@ -783,6 +841,7 @@ struct QmlPlayerBridge::Impl {
     uint64_t displayRecheckGeneration=0;
     std::chrono::steady_clock::time_point displayRecheckSince{};
     bool autoHdrManaged=false,autoHdrLastSignal=false;
+    bool pendingDisplaySrTarget=false;
     HMONITOR autoHdrMonitor=nullptr;
     std::optional<bool> autoHdrSavedState,autoHdrPendingWant;
     std::chrono::steady_clock::time_point autoHdrPendingSince{},autoHdrCooldownUntil{};

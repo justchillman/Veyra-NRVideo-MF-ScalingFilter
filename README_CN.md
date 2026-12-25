@@ -33,6 +33,7 @@
 本分支新增 Media Foundation 采集（NV12、YUY2、RGB24、MJPEG；维护者在 LCC5046B 上以 1080p60 测试，未测量延迟或 CPU 占用）；不含 PS5/PS4 Remote Play 与 Xbox 串流；应用内更新已禁用，请从本仓库 Releases 手动更新；仅提供 NVIDIA 2.2.5 便携包。实测（单卡单机，仅供参考）：4K60 下 MF NV12 的 Veyra 进程 CPU 约比 DirectShow MJPEG 低 2.6 倍（约 0.40 对 1.07 个核心），显示均为 60 fps 且无丢帧，但整机 CPU 无可测差异；4K60 下不建议使用 MF MJPEG（实测丢帧、1% low 偏低）。详见 [英文说明](README.md#measured-results-capture-backends)。上游 runtime 原样包含，本分支未独立审计其再分发权利。详见 [英文说明](README.md)。
 
 
+**已装 2.2.5 字幕版？** 保留 `GameSub` 文件夹，[直接升级，无需重下字幕库](#字幕版升级)。
 
 <p align="center"><img src="assets/veyra-wordmark-sun.gif" alt="Veyra NR · 透明字标与太阳动效" width="480"></p>
 
@@ -71,7 +72,7 @@ Windows 视频、图片、采集卡与串流增强工具。在同一处理链组
 - 统一 NVIDIA 与 AMD 性能优先 VFG（DirectML + HLSL 默认开启），含 Flash-LDS 融合 `FGX_Medium` 着色器。
 - 上游还更新了 GameSub、Dolby Vision/HDR、AMD NR、OBS 虚拟摄像头、CLI/IPC 和多语言界面；本分支不包含主机串流。
 
-[查看完整更新](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.4) · [2.2.3 历史发行](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.3)
+[查看完整更新](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.6) · [2.2.5 历史发行](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
 
 ## 功能重点
 
@@ -90,7 +91,18 @@ Windows 视频、图片、采集卡与串流增强工具。在同一处理链组
 3. 先关闭效果确认基础画面和声音，再逐项开启。8K、多层 NR 和补帧会增加显存与处理时间，不保证所有组合实时运行。
 4. **1.4.4 教程不再适用。** 2.0 使用独立配置目录，保留旧版用于回退；不要直接复制旧 `veyra.ini`、整个 `runtime_local` 或混装 DLL 覆盖新版。
 
-**升级并保留设置。** 退出 Veyra 后，同分版安装器可以在原目录覆盖。更换目录或从旧便携版迁移时，复制旧版的 `runtime_local/user-data-2.0.0` 和自定义 `runtime_local/luts` 到新的 `runtime_local`。自定义数据路径以「设置 → 关于」显示为准。
+**升级并保留设置。** 原来使用安装版的用户，退出 Veyra 后，可用对应显卡的安装器在原目录升级。更换目录时，将旧版的 `runtime_local/user-data-2.0.0` 和 `runtime_local/luts` 复制到新版相同位置，即可保留设置、预设和自定义 LUT。自定义数据路径以「设置 → 关于」显示为准。
+
+### 字幕版升级
+
+**从 2.2.5 字幕版升级，以下两种方式任选其一。** 新版 2.2.6 标准包会在启动时自动修复原版字幕更新器，四个字幕库都能继续用，无需单独打补丁。
+
+- **推荐用软件内更新。** 在 2.2.5 打开「设置 → 关于 → 检查更新」，点击「立即更新」，准备好后点「重启完成更新」。保留原目录里的 `GameSub` 即可。
+- **手动升级。** 完全退出 Veyra，把对应显卡的 [2.2.6 标准便携 ZIP](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.6) 解压到**新目录**。将旧版整个 `GameSub` 文件夹复制到新版 `Veyra.exe` 旁边，再启动。请勿直接覆盖旧便携目录。
+
+**已经是 2.2.6？** 使用完整字幕版、打过补丁或字幕更新检查正常的用户无需操作。自行修改过脚本或单独升级过插件的用户，请保留现有文件。
+
+首批 2.2.6 不会再收到同版本推送。如果还在使用 2.2.5 原版字幕更新器，可以按上面的手动步骤换用新版标准包，也可以下载 [5.5 KB 备用补丁](https://github.com/Likely7/Veyra-NRVideo/releases/download/v2.2.6/Veyra-2.2.6-GameSub-updater-only.zip)。用 [SHA256SUMS.txt](https://github.com/Likely7/Veyra-NRVideo/releases/download/v2.2.6/SHA256SUMS.txt) 核对后，退出 Veyra，把补丁解压到 `Veyra.exe` 所在目录，合并 `GameSub` 文件夹并覆盖原版脚本，再启动。
 
 ## 新版操作
 
@@ -188,7 +200,7 @@ ANR 自写适配源码可追溯，公开包继续遵守上游 Beta 运行组件�
 
 [RX 7000 实验 NR 接入](docs/AMD_RDNA3_NR_PLAN_2026-10-29.md)支持 Small / Original 与内部百分比，保留 RX 9000 和 NVIDIA 路径。本地协议和界面回归已完成，RX 7000 实卡推理尚待验收。
 
-Veyra 原有代码采用 [GPL-3.0](LICENSE) 并附 GPL-3.0 第 7 条 SDK 链接附加许可（见 [NOTICE.md](NOTICE.md)）；含 Chiaki 串流的组合程序同时适用 AGPL-3.0 与上游 OpenSSL 例外（见 licenses/remoteplay）。[第三方来源与许可](THIRD_PARTY_NOTICES.md)、[2.2.4 对应源码](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.4-sources)。源码与运行库/模型分离；Release manifest 用于发行审计，不用哈希锁阻止用户替换 DLL。
+Veyra 原有代码采用 [GPL-3.0](LICENSE) 并附 GPL-3.0 第 7 条 SDK 链接附加许可（见 [NOTICE.md](NOTICE.md)）；含 Chiaki 串流的组合程序同时适用 AGPL-3.0 与上游 OpenSSL 例外（见 licenses/remoteplay）。[第三方来源与许可](THIRD_PARTY_NOTICES.md)、[2.2.6 对应源码](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.6-sources)。源码与运行库/模型分离；Release manifest 用于发行审计，不用哈希锁阻止用户替换 DLL。
 
 ## 支持与反馈
 

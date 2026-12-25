@@ -1,7 +1,9 @@
 // QML bridge: FrameGeneration responsibilities.
+#include "veyra/base/NvidiaPowerProfile.h"
 #include "veyra/engine/DisplayFgBudget.h"
 #include "veyra/pipeline/VfgAmdDmlBackend.h"
 #include "../QmlPlayerBridge_p.h"
+#include <QThread>
 
 namespace veyra::ui {
 // --- frame generation --------------------------------------------------------
@@ -306,6 +308,10 @@ void QmlPlayerBridge::setFgLowQueue(bool value) {
 }
 int QmlPlayerBridge::nvidiaLowLatency()const{return int(impl_->presentation.nvidiaLowLatency);}
 bool QmlPlayerBridge::nvidiaLowLatencyAvailable()const{return primaryGpuVendor()==0x10de;}
+bool QmlPlayerBridge::nvidiaLowLatencyActive()const{
+    const auto& s=impl_->snapshot;
+    return s.running&&s.presentationEffective.nvidiaLowLatency!=engine::NvidiaLowLatency::Off;
+}
 void QmlPlayerBridge::setNvidiaLowLatency(int value){
     const bool nvidia=nvidiaLowLatencyAvailable();
     if(value<0||value>2||(!nvidia&&value!=0))return;
@@ -494,7 +500,7 @@ void QmlPlayerBridge::setHudLock(bool value) {
     auto s = settings();
     if (s.hudLock == value) return;
     s.hudLock = value;
-    if (!impl_->commit(std::move(s))) { emit notice(tr("引擎未接受 HUD 自动锁定，原设置保留"), true); return; }
+    if (!impl_->commit(std::move(s))) { emit notice(tr("引擎未接受 GTA6 HUD 自动锁定，原设置保留"), true); return; }
     impl_->prefs[QStringLiteral("hudLock")] = value;
     if (!impl_->savePrefs()) veyra::log::warn("ui-prefs", "HUD lock not saved");
     emit settingsChanged();
@@ -523,7 +529,7 @@ void QmlPlayerBridge::setSubtitleHold(bool value) {
     auto s = settings();
     if (s.subtitleHold == value) return;
     s.subtitleHold = value;
-    if (!impl_->commit(std::move(s))) { emit notice(tr("字幕保护设置未生效"), true); return; }
+    if (!impl_->commit(std::move(s))) { emit notice(tr("GTA6 游戏字幕防拖影设置未生效"), true); return; }
     impl_->prefs[QStringLiteral("subtitleHold")] = value;
     if (!impl_->savePrefs()) veyra::log::warn("ui-prefs", "subtitle hold setting not saved");
     emit settingsChanged();
@@ -533,7 +539,7 @@ void QmlPlayerBridge::setDynamicHud(bool value) {
     auto s = settings();
     if (s.dynamicHud == value) return;
     s.dynamicHud = value;
-    if (!impl_->commit(std::move(s))) { emit notice(tr("动态 HUD 保护设置未生效"), true); return; }
+    if (!impl_->commit(std::move(s))) { emit notice(tr("GTA6 动态 HUD 保护设置未生效"), true); return; }
     impl_->prefs[QStringLiteral("dynamicHud")] = value;
     if (!impl_->savePrefs()) veyra::log::warn("ui-prefs", "dynamic HUD setting not saved");
     emit settingsChanged();
@@ -593,6 +599,41 @@ void QmlPlayerBridge::setDisplaySync(int value) {
     impl_->presentation.display = static_cast<engine::DisplaySync>(value);
     applyPresentation();
 }
+bool QmlPlayerBridge::nvidiaDrsRestartPending() const { return impl_->nvidiaDrsRestartPending; }
+void QmlPlayerBridge::syncNvidiaPowerProfileAsync() {
+    // Synchronize the isolated NVIDIA DRS profile against the G-SYNC partitioned
+    // policy (#707) on a background thread so UI stays non-blocking. Rely on NVAPI
+    // availability directly (not primaryGpuVendor()) so hybrid/Optimus systems stay
+    // in sync, and use a monotonic generation so rapid toggles are latest-wins.
+    const auto genPtr = impl_->vrrDrsSyncGen;
+    const uint64_t myGen = genPtr->fetch_add(1, std::memory_order_acq_rel) + 1;
+    const auto selfPath = QCoreApplication::applicationFilePath().toStdWString();
+    const bool wantVrr = impl_->presentation.variableRefresh;
+    const auto powerMode = base::parseNvidiaPowerProfileMode(nvidiaPowerProfileMode().toStdString());
+    auto result = std::make_shared<base::NvidiaPowerProfileResult>();
+    auto skipped = std::make_shared<bool>(false);
+    auto* worker = QThread::create([selfPath, wantVrr, powerMode, genPtr, myGen, result, skipped] {
+        if (genPtr->load(std::memory_order_acquire) != myGen) {
+            *skipped = true;
+            return;
+        }
+        *result = base::ensureNvidiaPreferMaxPowerProfile(selfPath, wantVrr, powerMode, genPtr.get(), myGen);
+    });
+    connect(worker, &QThread::finished, this, [this, genPtr, myGen, result, skipped] {
+        if (*skipped || genPtr->load(std::memory_order_acquire) != myGen) return;
+        if (result->status != base::NvidiaPowerProfileStatus::Unavailable)
+            log::info("gpu-power-profile", base::formatNvidiaPowerProfileDiagnostic(*result));
+        if (result->changed && result->status == base::NvidiaPowerProfileStatus::Applied) {
+            if (!impl_->nvidiaDrsRestartPending) {
+                impl_->nvidiaDrsRestartPending = true;
+                emit nvidiaDrsRestartPendingChanged();
+            }
+            emit notice(tr("配置已写入 NVIDIA 驱动，需重启 Veyra 生效"), false);
+        }
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+}
 bool QmlPlayerBridge::variableRefresh() const { return impl_->presentation.variableRefresh; }
 void QmlPlayerBridge::setVariableRefresh(bool value) {
     if (impl_->presentation.variableRefresh == value) return;
@@ -600,6 +641,7 @@ void QmlPlayerBridge::setVariableRefresh(bool value) {
     // Turning it on reads the monitor again: the driver setting may have changed.
     if (value) impl_->engine.displayStates().invalidate("vrr-switch-on");
     applyPresentation();
+    syncNvidiaPowerProfileAsync();
 }
 int QmlPlayerBridge::vrrState() const { return impl_->vrrState; }
 int QmlPlayerBridge::displayHdr() const { return impl_->displayHdr; }

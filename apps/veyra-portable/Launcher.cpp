@@ -312,6 +312,7 @@ bool activateStableSwap(const fs::path& root, InstalledVersions& state) {
         if (hadRollback) MoveFileExW(failedRollback.c_str(), rollbackDir.c_str(), MOVEFILE_WRITE_THROUGH);
         return false;
     }
+    restoreInheritedDacl(stableDir);
 
     const InstalledVersions nextState{newVersion, std::string(versionFromDirectory(state.current))};
     if (!setInstalledVersions(root, nextState)) {
@@ -324,7 +325,7 @@ bool activateStableSwap(const fs::path& root, InstalledVersions& state) {
     DeleteFileW((updates / preparedState).c_str());
     DeleteFileW((updates / L"pending.json").c_str());
     if (plainPath(failedRollback, true)) removeDirectoryTree(failedRollback);
-    pruneStaleUpdateDirs(root, "", "");
+    pruneStaleUpdateDirs(root);
     replaceLauncherIfStaged(root);
     writeSmallFile(updates / L"result.txt", "installed\n");
     return true;
@@ -391,6 +392,28 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     auto state = installedVersions(root);
     if (state.current.empty()) return showError(L"便携包版本记录损坏。\nInvalid Veyra version record.");
 
+    // A direct extraction of the compatibility ZIP is the one case where
+    // 2.2.6 still has a plain versions/<version> folder. The signed update
+    // path instead has a digest receipt and a suffixed directory or app/.
+    if (state.current == "2.2.6" && state.previous.empty() && !manualRollback &&
+        plainPath(versions, true) && plainPath(versions / state.current, true)) {
+        const auto incoming = versions / state.current;
+        const auto stable = root / activeFolder;
+        const auto manifest = parsePackageManifestAllowlist(incoming / L"package-manifest.json");
+        if (manifest && manifest->version == state.current && manifest->gpuPackage == packageFlavor(root)
+            && plainPath(incoming / playerName, false) && plainPath(incoming / workerName, false)) {
+            std::error_code error;
+            if (!fs::exists(stable, error) && !error) {
+                // Same volume, no replacement. On read-only media v1 is runnable.
+                MoveFileExW(incoming.c_str(), stable.c_str(), MOVEFILE_WRITE_THROUGH);
+            } else {
+                const auto installed = parsePackageManifestAllowlist(stable / L"package-manifest.json");
+                if (!installed || installed->version != state.current)
+                    return showError(L"请将新版 ZIP 解压到新目录，或使用应用内更新。旧文件已保留。\n"
+                                     L"Extract the ZIP to a new folder or use in-app update. Existing files were kept.");
+            }
+        }
+    }
     auto rollback = [&] {
 #ifdef VEYRA_FORK_NO_UPDATER
         // Never activate an upstream or stale rollback in the fork.
@@ -451,12 +474,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 #else
         const auto activeDir = activeVersionDirectory(root, state);
 #endif
+        if (!activeDir.empty()) repairProtectedDaclIfNeeded(activeDir);
         const auto program = activeDir / playerName;
         const bool updateProbe = std::find(playerArgs.begin(), playerArgs.end(), L"--portable-update-probe") != playerArgs.end();
         if (!updateProbe) {
-            // Configure NVIDIA per-app PREFERRED_PSTATE=PREFER_MAX before launching
+            // Sync NVIDIA per-app power profile (partitioned by monitor G-SYNC state,
+            // saved presentation.vrr, and nvidiaPowerProfileMode, #707) before launching
             // veyra_qml_ui.exe so D3D12/CUDA pick it up immediately on launch #1.
-            (void)veyra::base::ensureNvidiaPreferMaxPowerProfile(program.native());
+            const bool wantVrr = veyra::base::readSavedVrrPreference(currentProfile);
+            const auto powerMode = veyra::base::readSavedNvidiaPowerProfileMode(currentProfile);
+            (void)veyra::base::ensureNvidiaPreferMaxPowerProfile(program.native(), wantVrr, powerMode);
         }
         auto result = run(program, playerArgs);
         if (!result.failure && (result.exitCode == kInvalidImage || result.exitCode == kInvalidImageNotMz

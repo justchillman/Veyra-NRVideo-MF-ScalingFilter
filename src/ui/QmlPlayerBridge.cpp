@@ -108,6 +108,12 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
     auto* vrrProfile = new NvidiaVrrProfileController(impl_->dataDir, this);
     nvidiaVrrProfile_ = vrrProfile;
     connect(vrrProfile, &NvidiaVrrProfileController::notice, this, &QmlPlayerBridge::notice);
+    connect(vrrProfile, &NvidiaVrrProfileController::changed, this, [this, vrrProfile] {
+        if (vrrProfile->restartRequired() && !impl_->nvidiaDrsRestartPending) {
+            impl_->nvidiaDrsRestartPending = true;
+            emit nvidiaDrsRestartPendingChanged();
+        }
+    });
     connect(this, &QmlPlayerBridge::preferencesChanged, vrrProfile, &NvidiaVrrProfileController::changed);
     // Announces new releases of this fork; the in-app installer stays off (it trusts upstream packages).
     auto* checker = new UpdateChecker(version(), this, portable::releaseApiUrl(), 12000, false);
@@ -127,6 +133,7 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
     // The compute GPU decides which effects exist, so it is settled before
     // anything below samples the capabilities or restores the saved chain.
     impl_->loadPrefs();
+    setupOnlineStream();
     impl_->restoreExportPreferences();
     applySavedGamepadButtonMap();
     gameSub_->setTraditionalChinese(i18n::current() == QLatin1String("zh-TW"));
@@ -241,6 +248,7 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
     applyPreference(QStringLiteral("audioDevice"));
     applyPreference(QStringLiteral("audioForceStereo"));
     applyPreference(QStringLiteral("magewellLowLatency"));
+    applyPreference(QStringLiteral("hdrOverlayNits"));
     const bool presetsLoaded = impl_->facade.importLegacyStores();
     const auto presetNotice = uiText(impl_->facade.error());
     if (!presetNotice.isEmpty())
@@ -535,24 +543,27 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
             const auto live=impl_->engine.recordingSnapshot();
             const int qSec = int(std::floor(live.seconds * 4.0));
             const bool recSame = impl_->hasLastRecording &&
-                live.active == impl_->lastRecActive && live.failed == impl_->lastRecFailed &&
+                live.active == impl_->lastRecActive && live.paused == impl_->lastRecPaused && live.failed == impl_->lastRecFailed &&
                 live.finishing == impl_->lastRecFinishing && live.audio == impl_->lastRecAudio &&
                 live.microphone == impl_->lastRecMic && live.frames == impl_->lastRecFrames &&
                 live.dropped == impl_->lastRecDropped && live.saved == impl_->lastRecSaved &&
                 int(live.files) == impl_->lastRecFiles && qSec == impl_->lastRecQuarterSec &&
-                live.path == impl_->lastRecPath && live.error == impl_->lastRecError &&
+                live.path == impl_->lastRecPath && live.savedPath == impl_->lastRecSavedPath &&
+                live.error == impl_->lastRecError &&
                 live.note == impl_->lastRecNote && live.encoder == impl_->lastRecEncoder;
             if (!recSame) {
                 impl_->hasLastRecording = true;
-                impl_->lastRecActive = live.active; impl_->lastRecFailed = live.failed;
+                impl_->lastRecActive = live.active; impl_->lastRecPaused = live.paused; impl_->lastRecFailed = live.failed;
                 impl_->lastRecFinishing = live.finishing; impl_->lastRecAudio = live.audio;
                 impl_->lastRecMic = live.microphone; impl_->lastRecFrames = live.frames;
                 impl_->lastRecDropped = live.dropped; impl_->lastRecSaved = live.saved;
                 impl_->lastRecFiles = int(live.files); impl_->lastRecQuarterSec = qSec;
-                impl_->lastRecPath = live.path; impl_->lastRecError = live.error;
+                impl_->lastRecPath = live.path; impl_->lastRecSavedPath = live.savedPath;
+                impl_->lastRecError = live.error;
                 impl_->lastRecNote = live.note; impl_->lastRecEncoder = live.encoder;
                 QVariantMap state;
                 state["active"]=live.active;
+                state["paused"]=live.paused;
                 state["failed"]=live.failed;
                 if (!live.active && impl_->recordingState.value("includeGameSubHud").toBool()) {
                     impl_->activeRecordingHudMailbox.reset();
@@ -574,6 +585,8 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
                 state["includeGameSubHud"] = live.active && impl_->prefBool("recordGameSubHud", true);
                 state["finishing"]=live.finishing;
                 state["path"]=QString::fromStdWString(live.path);
+                const QString savedPath=QString::fromStdWString(live.savedPath.empty()?live.path:live.savedPath);
+                state["savedPath"]=savedPath;
                 state["error"]=live.error.empty()?QString():uiText(live.error);
                 state["note"]=live.note.empty()?QString():uiText(live.note);
                 state["encoder"]=uiText(live.encoder);
@@ -585,15 +598,20 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
                 state["microphone"]=live.microphone;
                 if(state!=impl_->recordingState){
                     const auto previous=impl_->recordingState;
+                    const bool wasActive=previous.value("active").toBool();
                     impl_->recordingState=state;
                     emit recordingChanged();
+                    if(wasActive&&!live.active){
+                        syncAutoWindowsHdr();
+                        if(impl_->pendingDisplaySrTarget)applyDisplaySrTarget();
+                    }
                     // One notice per event: a failure, a finished file, a new file.
                     const QString error=state.value("error").toString(),note=state.value("note").toString();
                     if(live.failed&&!error.isEmpty()&&error!=previous.value("error").toString())emit notice(error,true);
                     if(live.saved!=impl_->recordingSaved){
                         impl_->recordingSaved=live.saved;
-                        emit notice(note.isEmpty()?tr("录制已保存：%1").arg(state.value("path").toString())
-                                                  :tr("录制已保存：%1（%2）").arg(state.value("path").toString(),note),false);
+                        emit notice(note.isEmpty()?tr("录制已保存：%1").arg(savedPath)
+                                                  :tr("录制已保存：%1（%2）").arg(savedPath,note),false);
                     }else if(live.active&&!note.isEmpty()&&note!=previous.value("note").toString())emit notice(note,false);
                 }
             }
@@ -638,6 +656,7 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
         }
         updateMaskOverlay();
         tickSubtitles();
+        tickOnlineStream();
         tickImageBatch();
         tickCapture();
         tickPs5();
@@ -717,6 +736,15 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
             if (had && !wasFailed && s.failed && !s.capture && !s.remotePlay &&
                 impl_->prefString("decode") == QLatin1String("hardware"))
                 emit notice(tr("已设为“强制硬解”，这个文件无法用硬件解码打开；可在 设置 → 播放 改回“自动”"), true);
+            if (!s.failed && s.running && s.metrics.flow.counters.realPresented > 0 && impl_->onlineFailed) {
+                clearOnlineFailure();
+            }
+            if (had && !wasFailed && s.failed && impl_->liveKind == QLatin1String("url") &&
+                (impl_->onlineActiveStream.ok || !impl_->onlineSourcePageUrl.isEmpty() ||
+                 (impl_->onlinePlaybackSession != 0 && s.sessionId == impl_->onlinePlaybackSession))) {
+                const QString why = veyra::ui::i18n::text(!s.network.message.empty() ? s.network.message : s.status);
+                setOnlineFailure(why.isEmpty() ? tr("在线视频播放失败，请检查网络或重试") : why);
+            }
             // A live source that fails says why, and the user is taken back to the
             // start page: the reason used to land only in the (closed) PS5 panel,
             // leaving a black cinema strip that looked like a minimised window.
@@ -736,7 +764,13 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
                 const bool reconnect = s.gpuFailed && !s.remotePlay && impl_->liveKind == QLatin1String("capture") &&
                     (impl_->gpuReconnectLast == std::chrono::steady_clock::time_point{} || now - impl_->gpuReconnectLast > std::chrono::minutes(10));
                 if (s.gpuFailed) veyra::log::warn("gpu-reconnect", std::format("session={} kind={} automatic={}", s.sessionId, impl_->liveKind.toStdString(), reconnect));
-                if (reconnect) { impl_->gpuReconnectSession = s.sessionId; impl_->gpuReconnectDue = {}; text += QStringLiteral("；") + tr("将自动重新连接采集卡一次"); }
+                if (reconnect) {
+                    impl_->gpuReconnectSession = s.sessionId;
+                    impl_->gpuReconnectDue = {};
+                    text += QStringLiteral("；") + (fgEnabled()
+                        ? tr("将暂时关闭补帧并自动重新连接采集卡一次")
+                        : tr("将自动重新连接采集卡一次"));
+                }
                 emit notice(text, true);
                 if (!reconnect && impl_->currentPage == QLatin1String("min")) emit navigate(QStringLiteral("home"));
             }
@@ -804,6 +838,12 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
                 prevSnap.metrics.resolution.output.height != s.metrics.resolution.output.height ||
                 prevSnap.xessGenerationSuppressed != s.xessGenerationSuppressed;
 
+            if (structuralChanged || prevSnap.inputVideoBps != s.inputVideoBps ||
+                prevSnap.inputAudioBps != s.inputAudioBps || prevSnap.sourceVideoCodec != s.sourceVideoCodec ||
+                prevSnap.sourceDeinterlaced != s.sourceDeinterlaced ||
+                prevSnap.captureAudio.inputChannels != s.captureAudio.inputChannels ||
+                prevSnap.captureAudio.inputChannelMask != s.captureAudio.inputChannelMask ||
+                prevSnap.captureAudio.inputBitstream != s.captureAudio.inputBitstream) emit inputSignalChanged();
             if (structuralChanged) {
                 ++impl_->telemetryGeneration;
                 impl_->playbackTickCounter = 0;
@@ -845,8 +885,15 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
                 if (impl_->gpuReconnectDue == std::chrono::steady_clock::time_point{}) impl_->gpuReconnectDue = now + std::chrono::seconds(3);
                 else if (now >= impl_->gpuReconnectDue) {
                     impl_->gpuReconnectSession = 0; impl_->gpuReconnectLast = now;
+                    const bool disabledFg = fgEnabled();
+                    if (disabledFg) {
+                        setFgEnabled(false);
+                        veyra::log::warn("gpu-reconnect", "disabled frame generation before capture reconnect after GPU failure");
+                    }
                     veyra::log::warn("gpu-reconnect", "reconnecting the capture card after the GPU failure");
-                    emit notice(tr("正在自动重新连接采集卡"), false);
+                    emit notice(disabledFg
+                        ? tr("已暂时关闭补帧以避免再次卡死，正在自动重新连接采集卡")
+                        : tr("正在自动重新连接采集卡"), false);
                     resumeCaptureSession();
                 }
             }
@@ -1016,6 +1063,14 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
 QObject* QmlPlayerBridge::liveTranslation() const { return liveTranslation_; }
 
 QmlPlayerBridge::~QmlPlayerBridge() {
+    teardownOnlineStream();
+    ++impl_->m3uFetchGen;
+    if (impl_->m3uReply) {
+        impl_->m3uReply->disconnect(this);
+        impl_->m3uReply->abort();
+        impl_->m3uReply->deleteLater();
+        impl_->m3uReply = nullptr;
+    }
     // The child owns the local matcher. Prevent a repaint during bridge teardown.
     gameSub_->disconnect(this);
     gameSub_->setEnabled(false);
@@ -1027,8 +1082,10 @@ QmlPlayerBridge::~QmlPlayerBridge() {
     impl_->captureSubtitleRasterizer.clearCache();
     impl_->engine.displayOverlays().subtitles.publish({});
     impl_->engine.displayOverlays().gameSubHud.publish({});
+    impl_->engine.displayOverlays().danmakuChat.publish({});
     impl_->engine.captureOverlays().subtitles.publish({});
     impl_->engine.captureOverlays().gameSubHud.publish({});
+    impl_->engine.captureOverlays().danmakuChat.publish({});
 #if defined(VEYRA_ENABLE_REMOTEPLAY) || defined(VEYRA_ENABLE_MOONLIGHT)
     impl_->streamInput->releasePs5();
     impl_->streamInput->capture(false);

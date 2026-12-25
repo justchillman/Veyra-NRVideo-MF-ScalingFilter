@@ -93,7 +93,7 @@ Window {
     // The floating playback bar now sits inside the picture's bottom edge in 极简 mode,
     // matching fullscreen with zero overhang below the window.
     readonly property rect screenArea: veyra.screenAvailableAt(root.x + root.width / 2, root.y + 20)
-    readonly property real maxPictureHeight: Math.max(200, root.screenArea.height - 16)
+    readonly property real maxPictureHeight: Math.max(200, root.screenArea.height)
     readonly property real pictureHeight: Math.min(Math.round(width / filmAspect), maxPictureHeight)
     // The width a tall film took away, given back when a wider film fits again.
     property real widthBeforeNarrow: 0
@@ -118,7 +118,7 @@ Window {
     function keepPillOnScreen() {
         const a = root.screenArea
         const bottom = a.y + a.height
-        if (y + pictureHeight + 8 > bottom) y = Math.max(a.y, bottom - pictureHeight - 8)
+        if (y + pictureHeight > bottom) y = Math.max(a.y, bottom - pictureHeight)
     }
     // .vy.cine transition: height .7s var(--spring-soft)
     Behavior on height {
@@ -455,6 +455,7 @@ Window {
         // passes the pointer through: a hidden page control must not take a click
         // meant for the picture.
         visible: !root.fullscreen || root.page === "home" || root.page === "set" || root.quickPanelShown
+        enabled: !dialogs.anyModalOpen || root.onboardingActive
         // Each page is shown while current or while sinking out; the sinking one
         // takes no input (.page.leave { pointer-events: none }).
         HomePage {
@@ -643,6 +644,7 @@ Window {
     // The dock floats above every page and retracts on its own.
     TopDock {
         id: dock
+        enabled: !dialogs.anyModalOpen && !root.onboardingActive
         width: root.videoAreaWidth
         controllerPanelAvailable: root.controllerEntryAvailable
         controllerPanelOpen: controllerPanel.opened
@@ -761,7 +763,9 @@ Window {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.margins: 16
-        width: Math.min(330, Math.max(180, parent.width - 424))
+        // Clear of a docked controller panel (its own window over the right edge).
+        anchors.rightMargin: 16 + root.controllerInset
+        width: Math.min(330, Math.max(180, root.videoAreaWidth - 424))
         maximumHeight: Math.max(120, root.height - (root.page === "node" ? Math.min(root.height * 0.6, 460) : 90))
         visible: root.quickPanelShown && veyra.hasSource
         onCloseRequested: root.closeQuickPanel()
@@ -1263,6 +1267,7 @@ Window {
         owner: root
         playlist: veyra.playlist
         hasRecentFiles: veyra.recentFiles.length > 0
+        m3uBusy: veyra.m3uBusy
         toggleShortcut: veyra.shortcuts.playlist || "Ctrl+P"
         pinned: veyra.preferences.playlistPinned === true
         savedWidth: Number(veyra.preferences.playlistWidth || 500)
@@ -1275,6 +1280,10 @@ Window {
         onAddFiles: veyra.addPlaylistFilesDialog()
         onAddFolder: veyra.addPlaylistFolderDialog()
         onClearRecentFiles: veyra.clearRecentFiles()
+        onImportM3uFile: veyra.importM3uFileDialog()
+        onImportM3uUrl: url => veyra.importM3uUrl(url)
+        onRefreshM3uSource: id => veyra.refreshM3uSource(id)
+        onRemoveM3uSource: id => veyra.removeM3uSource(id)
     }
     NrTuningWindow {
         id: nrTuningWindow
@@ -1286,6 +1295,29 @@ Window {
         onSizeSaved: (w, h) => {
             veyra.setPreference("nrStudioWidth", w)
             veyra.setPreference("nrStudioHeight", h)
+        }
+    }
+    // Independent of the auto-hiding controls. Keep this out of both the
+    // D3D12 picture and the optional subtitle / GameSub recording overlays.
+    Loader {
+        id: recordingIndicator
+        active: root.visible && root.fullscreen && veyra.recording && veyra.preferences.recordingTimerVisible !== false
+        sourceComponent: RecordingIndicator {
+            owner: root
+            paused: veyra.recordingState.paused === true
+            elapsed: veyra.formatTime(Math.floor(veyra.recordingState.seconds || 0)).padStart(5, "0")
+            interactive: !root.fullLocked && !root.ps5InputLocked && !veyra.moonlightCaptured && dialogs.dialog === ""
+            offset: Qt.point(Number(veyra.preferences.recordingTimerOffsetX || 0),
+                             Number(veyra.preferences.recordingTimerOffsetY || 0))
+            onPauseRequested: pause => veyra.setRecordingPaused(pause)
+            onOffsetCommitted: (dx, dy) => {
+                veyra.setPreference("recordingTimerOffsetX", dx)
+                veyra.setPreference("recordingTimerOffsetY", dy)
+            }
+            Component.onCompleted: {
+                veyra.excludeRecordingIndicator(this)
+                show()
+            }
         }
     }
     FullscreenBar {
@@ -1476,7 +1508,7 @@ Window {
         id: updateBanner
         z: 35
         anchors.top: parent.top
-        anchors.topMargin: 12
+        anchors.topMargin: 14 + root.topChromeInset
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(500, root.width - 32)
         onOpenRequested: veyra.updates.openRelease()
@@ -1497,7 +1529,7 @@ Window {
         property bool on: false
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        anchors.topMargin: 12
+        anchors.topMargin: 14 + root.topChromeInset
         // Over the picture: cut out of the video window.
         objectName: "videoCover"
         property real coverRadius: 9
@@ -1704,6 +1736,12 @@ Window {
         }
         function onNavigate(p) {
             onboarding.close()
+            if (p === "settings-online") {
+                root.settingsSection = "online"
+                if (root.settingsPage) root.settingsPage.section = "online"
+                root.goPage("set")
+                return
+            }
             // A dialog key opens the dialog; anything else is a page.
             if (p === "network" || p === "capture" || p === "ps5" || p === "moonlight" || p === "xbox" || p === "screen"
                 || p === "subtitle" || p === "translation" || p === "audio" || p === "save" || p === "manage") {
@@ -1807,9 +1845,7 @@ Window {
         if (!root.fullscreen && !root.maximized && !root.cinema)
             veyra.rememberWindowSize(root.width, root.height)
     }
-    // Per-palette startup intros: ClassicIntro (~1.52s) / LightIntro (~1.48s) run at a
-    // clean fixed pace independent of startup music; DuskIntro (~3.26s) keeps its music
-    // beat sync. Unloaded cleanly on finish so idle cost stays zero.
+    // Each intro uses its own frame clock and unloads on completion.
     property string introPalette: "classic"
     Component {
         id: classicIntroComp
@@ -1833,7 +1869,6 @@ Window {
         id: duskIntroComp
         DuskIntro {
             skipText: qsTr("单击或按任意键跳过")
-            musicClock: () => { const s = vyMusic.position(); return s >= 0 ? s * 1000 : -1 }
             onFrame: target = root.introTarget()
             onRevealHome: homePage.introHold = false
             onFinished: root.endIntro()
@@ -1883,10 +1918,8 @@ Window {
         function onFrameSwapped() {
             const i = introLoader.item
             if (!i || i.running || i.dismissing || i.ms !== 0) return
-            // Only the legacy dusk intro beat-syncs to startup music; classic & light run at 1.5 s.
-            i.followMusic = (root.introPalette === "dusk") && root.musicOn && root.musicSounding
             i.start()
-            veyra.logUi("ui-intro", "started palette=" + root.introPalette + " musicSync=" + i.followMusic)
+            veyra.logUi("ui-intro", "started palette=" + root.introPalette)
         }
         function onPageChanged() { if (introLoader.item && root.page !== "home") introLoader.item.dismiss() }
     }
@@ -1905,11 +1938,6 @@ Window {
         if (root.testAspect > 0) root.fitToFilm(root.testAspect)
         if (root.test.dialog !== undefined) dialogs.open(root.test.dialog)
         videoHost.syncRect()
-        // Independent of animation, palette, reduced motion and initial page. Never restart.
-        if (root.musicOn && vyMusic.available && !veyra.hasSource && !veyra.openingSource) {
-            vyMusic.prepare(veyra.volume)
-            vyMusic.play()
-        }
         if (root.test.menu !== undefined) testMenuTimer.start()
         if (root.test.fullBar !== undefined) testFullTimer.start()
         const activePalette = (veyra.preferences.palette === "light" || veyra.preferences.palette === "dusk")
@@ -1922,60 +1950,12 @@ Window {
         }
     }
 
-    // Startup music plays once, continuing after the intro or without it. Media-open
-    // intent or the shared setting/button permanently stops it for this launch.
-    readonly property bool musicOn: typeof vyMusic !== "undefined" && veyra.preferences.introMusic === true
-    readonly property bool musicSounding: typeof vyMusic !== "undefined" && (vyMusic.state === "loading" || vyMusic.state === "playing")
-    function stopStartupMusicForSession() {
-        if (typeof vyMusic === "undefined") return
-        vyMusic.pause()
-        veyra.logUi("ui-music", "stopped for this launch (button)")
-    }
     readonly property bool sourceOpen: veyra.hasSource
     onSourceOpenChanged: {
-        if (sourceOpen && typeof vyMusic !== "undefined") vyMusic.pause()
         if (sourceOpen && root.cinema && !root.fullscreen) {
             root.cineControls = true
             cineHide.restart()
         }
-    }
-    // Bottom right of the home page, above the intro too, while the music plays.
-    Rectangle {
-        id: musicButton
-        objectName: "music-toggle"
-        z: 1001
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 16
-        width: 34
-        height: 34
-        radius: 17
-        visible: root.musicSounding && !veyra.hasSource
-        color: musicHover.hovered ? Theme.card3 : (Theme.light ? Qt.rgba(1, 1, 1, 0.84) : Qt.rgba(0, 0, 0, 0.28))
-        border.width: 1
-        border.color: Theme.stroke2
-        VIcon {
-            anchors.centerIn: parent
-            name: "music"
-            size: 16
-            color: vyMusic.muted ? Theme.t3 : Theme.t1
-        }
-        // Muted: the note crossed out.
-        Rectangle {
-            visible: vyMusic.muted
-            anchors.centerIn: parent
-            width: 22
-            height: 2
-            radius: 1
-            rotation: -45
-            color: Theme.t2
-        }
-        HoverHandler { id: musicHover; cursorShape: Qt.PointingHandCursor }
-        TapHandler {
-            onTapped: root.stopStartupMusicForSession()
-        }
-        ToolTip.visible: musicHover.hovered
-        ToolTip.text: qsTr("停止本次启动音乐")
     }
     // The menu anchors on laid-out buttons, so it opens once the page has settled.
     // --full-bar shown|hidden: enter fullscreen with the control window held shown
