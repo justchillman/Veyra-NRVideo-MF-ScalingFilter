@@ -160,6 +160,21 @@ QtObject {
             ? "models/parakeet-tdt-0.6b-v2-int8/encoder.int8.onnx"
             : "models/whisper-large-v3-turbo-int8/turbo-tokens.txt"
         property int recognitionOpenCount: 0
+        property QtObject ocrPack: QtObject {
+            property bool missing: false
+            property bool installable: true
+            property bool japaneseMissing: true
+            property int state: 0
+            property string errorCode: ""
+            property string command: 'Add-WindowsCapability -Online -Name "Language.OCR~~~ja-JP~0.0.1.0"'
+            property int installs: 0
+            property int settingsOpened: 0
+            property int copies: 0
+            function refresh() {}
+            function install() { installs += 1; state = 1 }
+            function copyCommand() { copies += 1 }
+            function openWindowsSettings() { settingsOpened += 1; return true }
+        }
         property bool recognitionInstalled: false
         property bool recognitionDownloading: false
         property real recognitionProgress: 0

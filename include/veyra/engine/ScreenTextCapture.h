@@ -36,6 +36,7 @@ struct ScreenTextOptions {
     // enough, for one picture that is read now and not followed for long (the capture translation).
     uint32_t settleMs=300;
     uint32_t loneLetters=4;    // blocks: a word by itself with fewer letters is left out (a HUD label)
+    uint32_t requestBytes=480; // Japanese and Chinese: the longest text of one block, in UTF-8 bytes (a paragraph is not cut where the translator takes it whole)
     bool burst=false; // the looks of one read run at the same time (the capture translation: a second or two, not a stream)
     bool operator==(const ScreenTextOptions&) const=default;
 };
@@ -93,6 +94,9 @@ struct ScreenTextStatus {
 // Diagnostics: with the environment variable VEYRA_SCREEN_TEXT_DEBUG set, every read's
 // words and a few images of the read area go to logs/screen-text (opt-in only; the
 // normal log carries counts and timing, never the text).
+
+// Windows can read this language on screen (its OCR language is installed). Asks Windows every time.
+bool screenTextLanguageInstalled(const std::wstring& tag);
 
 class ScreenTextCapture final : public PresentCapture {
 public:

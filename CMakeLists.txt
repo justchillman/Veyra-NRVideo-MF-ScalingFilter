@@ -1727,6 +1727,7 @@ if(VEYRA_BUILD_QML_UI AND Qt6_FOUND)
   add_library(veyra_qml_bridge STATIC src/ui/QmlExportQueueModel.cpp include/veyra/ui/QmlExportQueueModel.h src/ui/QmlPlayerBridge.cpp src/ui/ThumbnailProvider.cpp
     src/ui/PlaylistModel.cpp include/veyra/ui/PlaylistModel.h
     src/ui/LiveTranslation.cpp src/ui/LiveTranslation.h
+    src/ui/OcrLanguagePack.cpp src/ui/OcrLanguagePack.h
     src/ui/LiveSentences.cpp src/ui/LiveSentences.h
     src/ui/LiveAsr.cpp src/ui/LiveAsr.h
     src/ui/AsrAudioTap.cpp src/ui/AsrAudioTap.h

@@ -288,6 +288,62 @@ Item {
             dialog.translation.enabled = false
         }
 
+        // Text on the picture in a language Windows cannot read yet: the pop-up offers the pack, and says how to do it by hand when that fails.
+        function test_liveTranslationOcrPack() {
+            const host = createTemporaryObject(liveTranslationFixture, root)
+            verify(host !== null)
+            const dialog = findChild(host, "live-translation-dialog")
+            tryCompare(dialog, "shown", true)
+            const t = dialog.translation, pack = t.ocrPack, popup = dialog.packPopup
+            const language = findChild(dialog, "live-translation-source-language")
+            const row = findChild(dialog, "ocr-pack-row"), note = findChild(dialog, "ocr-pack-auto-note")
+            verify(language && row && note && popup)
+            t.recognitionSource = 2
+            t.sourceLanguage = ""
+            tryCompare(note, "visible", true)
+            const missing = note.text
+            pack.japaneseMissing = false
+            verify(note.text.length < missing.length)
+            compare(row.visible, false)
+            // a language that is there: nothing is asked
+            language.picked("ja")
+            compare(t.sourceLanguage, "ja")
+            compare(note.visible, false)
+            compare(popup.shown, false)
+            // one that is not
+            pack.missing = true
+            language.picked("ja")
+            compare(popup.shown, true)
+            compare(popup.manual, false)
+            compare(row.visible, true)
+            wait(700)
+            const accept = findChild(popup, "ocr-pack-popup-accept")
+            mouseClick(accept, accept.width / 2, accept.height / 2)
+            compare(pack.installs, 1)
+            compare(popup.shown, false)
+            compare(findChild(dialog, "ocr-pack-install").enabled, false)
+            // it failed: how to do it by hand
+            pack.errorCode = "0x800f081f"
+            pack.state = 2
+            compare(popup.shown, true)
+            compare(popup.manual, true)
+            verify(popup.text.indexOf("0x800f081f") >= 0)
+            verify(popup.text.indexOf(pack.command) >= 0)
+            wait(700)
+            const copy = findChild(popup, "ocr-pack-copy")
+            compare(copy.visible, true)
+            copy.clicked()
+            compare(pack.copies, 1)
+            mouseClick(accept, accept.width / 2, accept.height / 2)
+            compare(pack.settingsOpened, 1)
+            // speech needs no such pack
+            t.recognitionSource = 0
+            compare(row.visible, false)
+            language.picked("ja")
+            compare(popup.shown, false)
+            pack.missing = false; pack.state = 0; pack.errorCode = ""; pack.japaneseMissing = true; t.sourceLanguage = ""
+        }
+
         // The area to read is outlined on the picture while the dialog is open, and the dialog can be dragged by its title bar.
         function test_liveTranslationRegionPreviewAndDrag() {
             const host = createTemporaryObject(liveTranslationFixture, root)

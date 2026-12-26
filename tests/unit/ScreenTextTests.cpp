@@ -860,6 +860,74 @@ void paragraphs() {
     check(merged.words.front().text == L"sent", "a line only another reading saw takes its place from the top");
     check(mergeReadings({right, right}).agreement == 1.0 && !mergeReadings({right, right}).unsupported && mergeReadings({right, wrong}).unsupported, "agreement of the readings");
 }
+
+// Japanese as Windows OCR reports it: every character a word of its own, no spaces.
+void japanese() {
+    const FrameMap full{0, 0, 1, 2560, 1440};
+    auto line = [](const wchar_t* text, uint32_t x, uint32_t y, uint32_t number, uint32_t size = 32) {
+        std::vector<Word> out;
+        for (; *text; ++text, x += size) {
+            const bool flat = *text == L'ー', dot = *text == L'、' || *text == L'。';
+            if (*text == L'　') continue;
+            out.push_back({std::wstring(1, *text), flat ? Rect{x + 1, y + size / 2, size - 2, 4} : dot ? Rect{x + 2, y + size - 12, 11, 11} : Rect{x + 1, y + 1, size - 2, size - 2}, number});
+        }
+        return out;
+    };
+    auto all = [](std::initializer_list<std::vector<Word>> parts) { std::vector<Word> out; for (const auto& p : parts) out.insert(out.end(), p.begin(), p.end()); return out; };
+    auto blocksOf = [&](const std::vector<Word>& words) { return groupBlocks(words, full, false, 32, 4, 900); };
+
+    const auto talk = all({line(L"この先に進むには、鍵が必要だ。", 400, 800, 0), line(L"村の長老に話を聞いてみよう。", 400, 850, 1)});
+    auto found = blocksOf(talk);
+    check(found.size() == 1 && found[0].lines == 2 && found[0].text == L"この先に進むには、鍵が必要だ。村の長老に話を聞いてみよう。", "japanese: a dialogue with punctuation is kept, without spaces");
+    check(captionText(talk, full, false, false) == L"この先に進むには、鍵が必要だ。村の長老に話を聞いてみよう。", "japanese: the caption has the same text");
+    found = blocksOf(all({line(L"昨日の夜から何も食べていないので、とても", 400, 800, 0), line(L"お腹が空いている。", 400, 850, 1)}));
+    check(found.size() == 1 && found[0].lines == 2, "japanese: a sentence goes on in the next line");
+    check(blocksOf(all({line(L"はじめから", 800, 500, 0), line(L"つづきから", 800, 550, 1), line(L"オプション", 800, 600, 2)})).size() == 3, "japanese: the entries of a menu stay apart");
+    check(blocksOf(all({line(L"アイテムを使う", 800, 500, 0), line(L"セーブデータ", 800, 545, 1), line(L"ゲームを終了する", 800, 590, 2)})).size() == 3, "japanese: entries set closely too");
+    found = blocksOf(all({line(L"漢字", 400, 800, 0), line(L"かんじ", 404, 784, 1, 14), line(L"を読んでください。", 464, 800, 0)}));
+    check(found.size() == 1 && found[0].text == L"漢字を読んでください。", "japanese: furigana are left out");
+    found = blocksOf(all({line(L"漢字を読んでください、", 400, 800, 0), line(L"はや", 404, 834, 1, 14), line(L"早くしないと間に合わない。", 400, 850, 2)}));
+    check(found.size() == 1 && found[0].lines == 2 && found[0].text == L"漢字を読んでください、早くしないと間に合わない。", "japanese: furigana between two lines do not part them");
+    found = blocksOf(all({line(L"約", 400, 800, 0), line(L"２０", 432, 800, 0), {Word{L"HP", {500, 801, 50, 30}, 0}}, line(L"を回復する", 552, 800, 0)}));
+    check(found.size() == 1 && found[0].text == L"約２０HPを回復する", "japanese: Latin letters in a sentence without spaces");
+    found = blocksOf(all({{Word{L"2", {400, 801, 14, 30}, 0}, Word{L"0", {432, 801, 16, 30}, 0}, Word{L"0", {464, 801, 16, 30}, 0}}, line(L"年前の話", 496, 800, 0)}));
+    check(found.size() == 1 && found[0].text == L"200年前の話", "japanese: a number whose digits are reported one by one");
+    found = blocksOf(all({line(L"用語確認", 400, 800, 0), {Word{L"②", {540, 799, 34, 34}, 0}}, line(L"戻る", 580, 800, 0)}));
+    check(found.size() == 2, "japanese: a button's icon parts two labels");
+    found = blocksOf(all({line(L"謁見", 400, 500, 0), line(L"凶異", 400, 640, 0), line(L"足音", 400, 780, 0)}));
+    check(found.size() == 3, "japanese: labels the OCR took for one line are apart");
+    found = blocksOf(all({line(L"石化現象が起きた。それは", 400, 500, 0), {Word{L"ZR", {2000, 500, 26, 19}, 1}}}));
+    check(found.size() == 1, "japanese: a button's letters are no text");
+    std::vector<Word> page;
+    for (uint32_t i = 0; i < 8; ++i) { const auto l = line(L"石化の地で調査に没頭するのは王子である、そして次の行へと続く", 400, 300 + i * 50, i); page.insert(page.end(), l.begin(), l.end()); }
+    const auto cut = groupBlocks(page, full, false, 32, 4, 480);
+    check(cut.size() == 2 && std::all_of(cut.begin(), cut.end(), [](const Block& b) { return b.text.size() * 3 <= 480; }), "japanese: a long page is cut to what one request takes");
+
+    // readings
+    const auto soft = line(L"選んでください", 400, 800, 0), hard = line(L"選んでくたさい", 400, 800, 0);
+    auto joined = [](const Merged& m) { std::wstring t; for (const auto& x : m.words) t += x.text; return t; };
+    check(joined(mergeReadings({hard, hard, soft}, false)) == L"選んでください", "japanese: a lost voicing mark is put back");
+    check(joined(mergeReadings({soft, hard, hard}, false)) == L"選んでください", "japanese: and not taken away by the others");
+    const auto wrong = line(L"アズラルの匪子", 400, 800, 0), right = line(L"アズラルの王子", 400, 800, 0);
+    check(joined(mergeReadings({wrong, right, right}, false)) == L"アズラルの王子", "japanese: a character two others read alike");
+    check(joined(mergeReadings({talk, all({talk, line(L"足音", 900, 400, 5)}), all({talk, line(L"足音", 901, 400, 7)})}, false)).find(L"足音") != std::wstring::npos, "japanese: a label only the other readings have");
+    std::vector<Word> torn = line(L"シモン", 400, 800, 0), whole = line(L"シモンに", 400, 800, 0);
+    torn.push_back({L"!", {497, 801, 7, 30}, 0}); torn.push_back({L"こ", {506, 803, 20, 25}, 0});
+    check(joined(mergeReadings({torn, whole}, false)) == L"シモンに", "japanese: a character read in two pieces");
+
+    // over time
+    auto block = [](const wchar_t* text, float v = 0.5f) { Block b; b.text = text; b.u0 = 0.2f; b.v0 = v; b.u1 = 0.8f; b.v1 = v + 0.1f; b.lineH = 0.03f; return b; };
+    BlockTracker t;
+    const auto one = L"国王は、隣国が戦の備えを整えつつあると告げる。", two = L"聖域への帰還を唯一の解決策とする会談は物別れに終わった。";
+    for (int i = 0; i < 4; ++i) t.feed({block(one)}, true, i * 400);
+    check(t.shown().size() == 1 && t.shown()[0].text == one, "japanese: settled");
+    t.feed({block(L"国王は、隣国が戦の備えを整えつつあると告ける。")}, true, 1600);
+    check(t.shown()[0].text == one, "japanese: one misread changes nothing");
+    for (int i = 5; i < 9; ++i) t.feed({block(two)}, true, i * 400);
+    check(t.shown().size() == 1 && t.shown()[0].text == two, "japanese: the next line of the dialogue takes its place");
+    check(partialOf(L"隣国が戦の備えを", one) && !partialOf(L"会談は物別れに", one), "japanese: a part of a line");
+    check(textScore(L"選んでください") > textScore(L"選んで"), "japanese: the whole line is the better reading");
+}
 } // namespace
 
 int main() {
@@ -880,5 +948,6 @@ int main() {
     partialReads();
     textColors();
     paragraphs();
+    japanese();
     return failures ? 1 : 0;
 }

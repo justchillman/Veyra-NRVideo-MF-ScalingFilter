@@ -1426,6 +1426,21 @@
    "pl": "%1 elem."
   },
   {
+   "zh": "%1文字识别包",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "%1文字識別包",
+   "en": "%1 text recognition pack",
+   "ja": "%1の文字認識パック",
+   "ko": "%1 텍스트 인식 팩",
+   "es": "Paquete de reconocimiento de texto: %1",
+   "fr": "Module de reconnaissance de texte : %1",
+   "de": "Texterkennungspaket: %1",
+   "pt-BR": "Pacote de reconhecimento de texto: %1",
+   "ru": "Пакет распознавания текста: %1",
+   "tr": "%1 metin tanıma paketi",
+   "pl": "Pakiet rozpoznawania tekstu: %1"
+  },
+  {
    "zh": "%1（校验失败）",
    "src": "src/ui/bridge/OnlineStream.cpp",
    "zh-TW": "%1（校驗失敗）",
@@ -9257,6 +9272,21 @@
    "pl": "Veyra się uruchamia lub zamyka. Poczekaj chwilę i spróbuj ponownie."
   },
   {
+   "zh": "Veyra 用 Windows 文字识别读取画面上的文字，这台电脑还没有%1的识别包。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "Veyra 用 Windows 文字識別讀取畫面上的文字，這台電腦還沒有%1的識別包。",
+   "en": "Veyra reads text on the picture with Windows text recognition, and this PC does not have the recognition pack for %1 yet.",
+   "ja": "Veyra は Windows の文字認識で画面上の文字を読み取ります。この PC にはまだ%1の認識パックがありません。",
+   "ko": "Veyra는 Windows 텍스트 인식으로 화면의 글자를 읽습니다. 이 PC에는 아직 %1 인식 팩이 없습니다.",
+   "es": "Veyra lee el texto de la imagen con el reconocimiento de texto de Windows, y este PC aún no tiene el paquete de %1.",
+   "fr": "Veyra lit le texte de l’image avec la reconnaissance de texte de Windows, et ce PC n’a pas encore le module pour : %1.",
+   "de": "Veyra liest Text im Bild mit der Windows-Texterkennung. Auf diesem PC fehlt noch das Paket für %1.",
+   "pt-BR": "O Veyra lê o texto da imagem com o reconhecimento de texto do Windows, e este PC ainda não tem o pacote de %1.",
+   "ru": "Veyra читает текст на изображении средствами распознавания Windows, а на этом ПК ещё нет пакета для языка: %1.",
+   "tr": "Veyra görüntüdeki metni Windows metin tanıma ile okur; bu bilgisayarda henüz %1 paketi yok.",
+   "pl": "Veyra odczytuje tekst na obrazie za pomocą rozpoznawania tekstu Windows, a na tym komputerze nie ma jeszcze pakietu dla języka: %1."
+  },
+  {
    "zh": "Veyra 的屏幕捕获已移除鼠标穿透，仅保留用于观看视频的窗口和显示器采集。",
    "src": "qml/DialogHost.qml",
    "zh-TW": "Veyra 的螢幕擷取已移除滑鼠穿透，僅保留用於觀看影片的視窗與顯示器擷取。",
@@ -10800,6 +10830,21 @@
    "ru": "Показатель «1% low» скачет ступенями, хотя время кадра стабильно",
    "tr": "Kare süreleri sabitken “1% low” göstergesi adım adım sıçrıyor",
    "pl": "Wskaźnik „1% low” skacze skokowo, mimo że czasy klatek są stabilne"
+  },
+  {
+   "zh": "“自动识别原文”只读英文。要翻译日文，请把原文语言选为“日本語”。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "“自動識別原文”只讀英文。要翻譯日文，請把原文語言選為“日本語”。",
+   "en": "“Detect source language” reads English only. To translate Japanese, set the source language to “日本語”.",
+   "ja": "「原文の言語を検出」は英語だけを読み取ります。日本語を翻訳するには、原文の言語を「日本語」にしてください。",
+   "ko": "‘원문 언어 감지’는 영어만 읽습니다. 일본어를 번역하려면 원문 언어를 ‘日本語’로 선택하세요.",
+   "es": "«Detectar idioma de origen» solo lee inglés. Para traducir japonés, elige «日本語» como idioma de origen.",
+   "fr": "« Détecter la langue source » ne lit que l’anglais. Pour traduire du japonais, choisissez « 日本語 » comme langue source.",
+   "de": "„Ausgangssprache erkennen“ liest nur Englisch. Für Japanisch wähle „日本語“ als Ausgangssprache.",
+   "pt-BR": "“Detectar idioma de origem” lê apenas inglês. Para traduzir japonês, escolha “日本語” como idioma de origem.",
+   "ru": "«Определить исходный язык» читает только английский. Чтобы переводить с японского, выберите исходный язык «日本語».",
+   "tr": "“Kaynak dili algıla” yalnızca İngilizce okur. Japonca çevirmek için kaynak dili “日本語” olarak seçin.",
+   "pl": "„Wykryj język źródłowy” czyta tylko angielski. Aby tłumaczyć z japońskiego, wybierz „日本語” jako język źródłowy."
   },
   {
    "zh": "“覆盖在原文上”只适用于“画面文字”来源，目前按“自动”显示。",
@@ -25699,6 +25744,21 @@
    "pl": "Skopiuj, a następnie dołącz do zgłoszenia"
   },
   {
+   "zh": "复制命令",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "複製命令",
+   "en": "Copy command",
+   "ja": "コマンドをコピー",
+   "ko": "명령 복사",
+   "es": "Copiar comando",
+   "fr": "Copier la commande",
+   "de": "Befehl kopieren",
+   "pt-BR": "Copiar comando",
+   "ru": "Копировать команду",
+   "tr": "Komutu kopyala",
+   "pl": "Kopiuj polecenie"
+  },
+  {
    "zh": "复制失败：预设数量可能已达上限",
    "src": "qml/ManagePresetsDialog.qml",
    "zh-TW": "複製失敗：預設數量可能已達上限",
@@ -26282,6 +26342,21 @@
    "ru": "Как выбрать формат захвата?",
    "tr": "Yakalama formatını nasıl seçerim?",
    "pl": "Jak wybrać format przechwytywania?"
+  },
+  {
+   "zh": "如果提示找不到源文件（0x800f081f），请重启电脑后再试一次；仍然失败时，先运行 DISM /Online /Cleanup-Image /RestoreHealth。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "如果提示找不到源檔案（0x800f081f），請重啟電腦後再試一次；仍然失敗時，先執行 DISM /Online /Cleanup-Image /RestoreHealth。",
+   "en": "If Windows says the source files could not be found (0x800f081f), restart the PC and try again. If it still fails, run DISM /Online /Cleanup-Image /RestoreHealth first.",
+   "ja": "ソース ファイルが見つからない (0x800f081f) と表示されたら、PC を再起動してもう一度お試しください。それでも失敗する場合は、先に DISM /Online /Cleanup-Image /RestoreHealth を実行してください。",
+   "ko": "원본 파일을 찾을 수 없다는 메시지(0x800f081f)가 나오면 PC를 다시 시작한 뒤 다시 시도하세요. 그래도 실패하면 먼저 DISM /Online /Cleanup-Image /RestoreHealth를 실행하세요.",
+   "es": "Si Windows indica que no encuentra los archivos de origen (0x800f081f), reinicia el PC e inténtalo de nuevo. Si sigue fallando, ejecuta antes DISM /Online /Cleanup-Image /RestoreHealth.",
+   "fr": "Si Windows indique que les fichiers sources sont introuvables (0x800f081f), redémarrez le PC et réessayez. Si l’échec persiste, exécutez d’abord DISM /Online /Cleanup-Image /RestoreHealth.",
+   "de": "Meldet Windows, dass die Quelldateien nicht gefunden wurden (0x800f081f), starte den PC neu und versuche es erneut. Schlägt es weiterhin fehl, führe zuerst DISM /Online /Cleanup-Image /RestoreHealth aus.",
+   "pt-BR": "Se o Windows informar que os arquivos de origem não foram encontrados (0x800f081f), reinicie o PC e tente de novo. Se ainda falhar, execute antes DISM /Online /Cleanup-Image /RestoreHealth.",
+   "ru": "Если Windows сообщает, что исходные файлы не найдены (0x800f081f), перезагрузите ПК и повторите попытку. Если ошибка остаётся, сначала выполните DISM /Online /Cleanup-Image /RestoreHealth.",
+   "tr": "Windows kaynak dosyaların bulunamadığını bildirirse (0x800f081f) bilgisayarı yeniden başlatıp tekrar deneyin. Yine olmazsa önce DISM /Online /Cleanup-Image /RestoreHealth komutunu çalıştırın.",
+   "pl": "Jeśli system Windows zgłasza brak plików źródłowych (0x800f081f), uruchom komputer ponownie i spróbuj jeszcze raz. Jeśli to nie pomoże, najpierw uruchom DISM /Online /Cleanup-Image /RestoreHealth."
   },
   {
    "zh": "如果要开启 DLSS5（NR），建议帧率设置 60，减少 DLSS5 需要处理的画面量，减轻负担",
@@ -27212,6 +27287,21 @@
    "ru": "В пределах диапазона",
    "tr": "Aralık içinde",
    "pl": "W zakresie"
+  },
+  {
+   "zh": "安装",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "安裝",
+   "en": "Install",
+   "ja": "インストール",
+   "ko": "설치",
+   "es": "Instalar",
+   "fr": "Installer",
+   "de": "Installieren",
+   "pt-BR": "Instalar",
+   "ru": "Установить",
+   "tr": "Kur",
+   "pl": "Zainstaluj"
   },
   {
    "zh": "安装 Veyra 虚拟扬声器",
@@ -30797,6 +30887,21 @@
    "ru": "Установлено",
    "tr": "Kuruldu",
    "pl": "Zainstalowano"
+  },
+  {
+   "zh": "已安装。请重新打开 Veyra；如果仍不可用，请重启电脑。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "已安裝。請重新開啟 Veyra；如果仍不可用，請重啟電腦。",
+   "en": "Installed. Reopen Veyra; if it is still not available, restart the PC.",
+   "ja": "インストールしました。Veyra を開き直してください。まだ使えない場合は PC を再起動してください。",
+   "ko": "설치했습니다. Veyra를 다시 여세요. 그래도 사용할 수 없으면 PC를 다시 시작하세요.",
+   "es": "Instalado. Vuelve a abrir Veyra; si aún no está disponible, reinicia el PC.",
+   "fr": "Installé. Rouvrez Veyra ; si ce n’est toujours pas disponible, redémarrez le PC.",
+   "de": "Installiert. Öffne Veyra erneut; falls es noch nicht verfügbar ist, starte den PC neu.",
+   "pt-BR": "Instalado. Abra o Veyra novamente; se ainda não estiver disponível, reinicie o PC.",
+   "ru": "Установлено. Откройте Veyra заново; если пакет всё ещё недоступен, перезагрузите ПК.",
+   "tr": "Kuruldu. Veyra’yı yeniden açın; hâlâ kullanılamıyorsa bilgisayarı yeniden başlatın.",
+   "pl": "Zainstalowano. Otwórz Veyrę ponownie; jeśli pakiet nadal jest niedostępny, uruchom komputer ponownie."
   },
   {
    "zh": "已安装系统级组件，支持管理员运行的直播软件",
@@ -37234,6 +37339,21 @@
    "pl": "Instalacja ręczna"
   },
   {
+   "zh": "手动安装%1文字识别包",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "手動安裝%1文字識別包",
+   "en": "Install the %1 text recognition pack by hand",
+   "ja": "%1の文字認識パックを手動でインストール",
+   "ko": "%1 텍스트 인식 팩 수동 설치",
+   "es": "Instalar a mano el reconocimiento de texto: %1",
+   "fr": "Installer manuellement la reconnaissance de texte : %1",
+   "de": "Texterkennung manuell installieren: %1",
+   "pt-BR": "Instalar manualmente o reconhecimento de texto: %1",
+   "ru": "Установка распознавания текста вручную: %1",
+   "tr": "%1 metin tanıma paketini elle kur",
+   "pl": "Ręczna instalacja rozpoznawania tekstu: %1"
+  },
+  {
    "zh": "手动强制智能遮罩",
    "src": "qml/NrTuningWindow.qml",
    "zh-TW": "手動強制智慧遮罩",
@@ -37668,6 +37788,21 @@
    "ru": "Открыть настройки записи Windows",
    "tr": "Windows kayıt ayarlarını aç",
    "pl": "Otwórz ustawienia nagrywania systemu Windows"
+  },
+  {
+   "zh": "打开 Windows 设置",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "開啟 Windows 設定",
+   "en": "Open Windows Settings",
+   "ja": "Windows の設定を開く",
+   "ko": "Windows 설정 열기",
+   "es": "Abrir Configuración de Windows",
+   "fr": "Ouvrir les paramètres Windows",
+   "de": "Windows-Einstellungen öffnen",
+   "pt-BR": "Abrir Configurações do Windows",
+   "ru": "Открыть параметры Windows",
+   "tr": "Windows Ayarları’nı aç",
+   "pl": "Otwórz ustawienia Windows"
   },
   {
    "zh": "打开下载页",
@@ -41734,6 +41869,36 @@
    "ru": "Профиль",
    "tr": "Senaryo",
    "pl": "Scenariusz"
+  },
+  {
+   "zh": "方法一：打开 Windows 设置 → 时间和语言 → 语言和区域 → 添加语言，选择%1并安装。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "方法一：開啟 Windows 設定 → 時間和語言 → 語言和區域 → 添加語言，選擇%1並安裝。",
+   "en": "Option 1: open Windows Settings → Time & language → Language & region → Add a language, choose %1 and install it.",
+   "ja": "方法 1: Windows の設定 → 時刻と言語 → 言語と地域 → 言語の追加 で%1を選んでインストールします。",
+   "ko": "방법 1: Windows 설정 → 시간 및 언어 → 언어 및 지역 → 언어 추가에서 %1을(를) 선택해 설치하세요.",
+   "es": "Opción 1: abre Configuración de Windows → Hora e idioma → Idioma y región → Agregar un idioma, elige %1 e instálalo.",
+   "fr": "Option 1 : ouvrez Paramètres Windows → Heure et langue → Langue et région → Ajouter une langue, choisissez %1 et installez-la.",
+   "de": "Möglichkeit 1: Windows-Einstellungen → Zeit und Sprache → Sprache und Region → Sprache hinzufügen öffnen, %1 wählen und installieren.",
+   "pt-BR": "Opção 1: abra Configurações do Windows → Hora e idioma → Idioma e região → Adicionar um idioma, escolha %1 e instale.",
+   "ru": "Способ 1: откройте Параметры Windows → Время и язык → Язык и регион → Добавить язык, выберите %1 и установите.",
+   "tr": "1. yol: Windows Ayarları → Saat ve dil → Dil ve bölge → Dil ekle bölümünü açın, %1 dilini seçip kurun.",
+   "pl": "Sposób 1: otwórz Ustawienia Windows → Czas i język → Język i region → Dodaj język, wybierz %1 i zainstaluj."
+  },
+  {
+   "zh": "方法二：以管理员身份打开 PowerShell，运行下面的命令：",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "方法二：以管理員身份開啟 PowerShell，執行下面的命令：",
+   "en": "Option 2: open PowerShell as administrator and run this command:",
+   "ja": "方法 2: 管理者として PowerShell を開き、次のコマンドを実行します:",
+   "ko": "방법 2: 관리자 권한으로 PowerShell을 열고 다음 명령을 실행하세요:",
+   "es": "Opción 2: abre PowerShell como administrador y ejecuta este comando:",
+   "fr": "Option 2 : ouvrez PowerShell en tant qu’administrateur et exécutez cette commande :",
+   "de": "Möglichkeit 2: PowerShell als Administrator öffnen und diesen Befehl ausführen:",
+   "pt-BR": "Opção 2: abra o PowerShell como administrador e execute este comando:",
+   "ru": "Способ 2: откройте PowerShell от имени администратора и выполните команду:",
+   "tr": "2. yol: PowerShell’i yönetici olarak açıp şu komutu çalıştırın:",
+   "pl": "Sposób 2: otwórz PowerShell jako administrator i uruchom to polecenie:"
   },
   {
    "zh": "旋转显示器请使用 Windows 采集方式",
@@ -49611,6 +49776,21 @@
    "pl": "Przetwarzanie profilu sterownika…"
   },
   {
+   "zh": "正在安装…",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "正在安裝…",
+   "en": "Installing…",
+   "ja": "インストール中…",
+   "ko": "설치 중…",
+   "es": "Instalando…",
+   "fr": "Installation…",
+   "de": "Wird installiert …",
+   "pt-BR": "Instalando…",
+   "ru": "Установка…",
+   "tr": "Kuruluyor…",
+   "pl": "Instalowanie…"
+  },
+  {
    "zh": "正在安装或卸载，请完成 Windows 管理员确认",
    "src": "qml/SettingsPage.qml",
    "zh-TW": "正在安裝或解除安裝，請完成 Windows 系統管理員確認",
@@ -49654,6 +49834,21 @@
    "ru": "Установка обновления",
    "tr": "Güncelleme kuruluyor",
    "pl": "Instalowanie aktualizacji"
+  },
+  {
+   "zh": "正在安装，通常需要几分钟，可以继续使用 Veyra。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "正在安裝，通常需要幾分鐘，可以繼續使用 Veyra。",
+   "en": "Installing. This usually takes a few minutes; you can keep using Veyra.",
+   "ja": "インストール中です。通常は数分かかります。その間も Veyra を使えます。",
+   "ko": "설치 중입니다. 보통 몇 분 걸리며 Veyra를 계속 사용할 수 있습니다.",
+   "es": "Instalando. Suele tardar unos minutos; puedes seguir usando Veyra.",
+   "fr": "Installation en cours. Cela prend généralement quelques minutes ; vous pouvez continuer à utiliser Veyra.",
+   "de": "Wird installiert. Das dauert meist einige Minuten; du kannst Veyra weiter benutzen.",
+   "pt-BR": "Instalando. Costuma levar alguns minutos; você pode continuar usando o Veyra.",
+   "ru": "Идёт установка. Обычно это занимает несколько минут; Veyra можно продолжать пользоваться.",
+   "tr": "Kuruluyor. Genellikle birkaç dakika sürer; Veyra’yı kullanmaya devam edebilirsiniz.",
+   "pl": "Instalowanie. Zwykle trwa to kilka minut; możesz dalej korzystać z Veyry."
   },
   {
    "zh": "正在完成 PSN 登录…",
@@ -53239,6 +53434,21 @@
    "ru": "Нажмите на ползунок и используйте ← → для настройки на этом шаге; Esc или нажатие на картинку возвращает ключи стрелки к поиску",
    "tr": "Bir kaydırıcıya tıklayıp bu adımla ayarlamak için ← → kullanın; Esc ya da görüntüye tıklamak ok tuşlarını tekrar sarmaya verir",
    "pl": "Kliknij suwak i użyj ← →, aby regulować o ten krok; Esc lub kliknięcie obrazu oddaje klawisze strzałek z powrotem do przewijania"
+  },
+  {
+   "zh": "点击“安装”后 Windows 会请求管理员权限，并从 Microsoft 下载安装，通常需要几分钟。安装期间可以继续使用 Veyra。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "點擊“安裝”後 Windows 會請求管理員權限，並從 Microsoft 下載安裝，通常需要幾分鐘。安裝期間可以繼續使用 Veyra。",
+   "en": "After you click “Install”, Windows asks for administrator permission, then downloads and installs the pack from Microsoft. This usually takes a few minutes; you can keep using Veyra meanwhile.",
+   "ja": "「インストール」を押すと、Windows が管理者の許可を求め、Microsoft からダウンロードしてインストールします。通常は数分かかります。その間も Veyra を使えます。",
+   "ko": "‘설치’를 누르면 Windows가 관리자 권한을 요청하고 Microsoft에서 팩을 내려받아 설치합니다. 보통 몇 분 걸리며 그동안 Veyra를 계속 사용할 수 있습니다.",
+   "es": "Al pulsar «Instalar», Windows pide permiso de administrador y descarga e instala el paquete desde Microsoft. Suele tardar unos minutos; mientras tanto puedes seguir usando Veyra.",
+   "fr": "Après un clic sur « Installer », Windows demande l’autorisation d’administrateur, puis télécharge et installe le module depuis Microsoft. Cela prend généralement quelques minutes ; vous pouvez continuer à utiliser Veyra.",
+   "de": "Nach einem Klick auf „Installieren“ fragt Windows nach Administratorrechten, lädt das Paket von Microsoft und installiert es. Das dauert meist einige Minuten; Veyra kannst du währenddessen weiter benutzen.",
+   "pt-BR": "Ao clicar em “Instalar”, o Windows pede permissão de administrador e baixa e instala o pacote da Microsoft. Costuma levar alguns minutos; enquanto isso, você pode continuar usando o Veyra.",
+   "ru": "После нажатия «Установить» Windows запросит права администратора, затем скачает пакет с серверов Microsoft и установит его. Обычно это занимает несколько минут; Veyra можно продолжать пользоваться.",
+   "tr": "“Kur” düğmesine tıkladığınızda Windows yönetici izni ister, paketi Microsoft’tan indirip kurar. Genellikle birkaç dakika sürer; bu sırada Veyra’yı kullanmaya devam edebilirsiniz.",
+   "pl": "Po kliknięciu „Zainstaluj” system Windows poprosi o uprawnienia administratora, a potem pobierze pakiet od Microsoft i go zainstaluje. Zwykle trwa to kilka minut; w tym czasie możesz dalej korzystać z Veyry."
   },
   {
    "zh": "点击“打开下载页”会在浏览器中打开新版本的发布页面，可以查看更新内容并下载。程序不会自动下载或安装。",
@@ -60094,6 +60304,36 @@
    "ru": "Автоматически устанавливает yt-dlp (onedir), Deno и портативный Streamlink с резервными зеркалами и проверкой SHA-256.",
    "tr": "Yedek yansı ve SHA-256 doğrulamasıyla yt-dlp (onedir), Deno ve taşınabilir Streamlink'i otomatik kurar.",
    "pl": "Automatycznie instaluje yt-dlp (onedir), Deno i przenośny Streamlink z zapasowymi serwerami lustrzanymi i weryfikacją SHA-256."
+  },
+  {
+   "zh": "自动安装没有成功。可以重试，或查看手动安装的方法。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "自動安裝沒有成功。可以重試，或查看手動安裝的方法。",
+   "en": "The automatic installation did not work. Try again, or see how to install it by hand.",
+   "ja": "自動インストールに失敗しました。再試行するか、手動でインストールする方法をご覧ください。",
+   "ko": "자동 설치에 실패했습니다. 다시 시도하거나 수동 설치 방법을 확인하세요.",
+   "es": "La instalación automática no funcionó. Inténtalo de nuevo o consulta cómo instalarlo a mano.",
+   "fr": "L’installation automatique a échoué. Réessayez ou consultez la méthode manuelle.",
+   "de": "Die automatische Installation hat nicht geklappt. Versuche es erneut oder sieh dir die manuelle Installation an.",
+   "pt-BR": "A instalação automática não funcionou. Tente de novo ou veja como instalar manualmente.",
+   "ru": "Автоматическая установка не удалась. Повторите попытку или посмотрите, как установить вручную.",
+   "tr": "Otomatik kurulum başarısız oldu. Yeniden deneyin veya elle kurma yöntemine bakın.",
+   "pl": "Automatyczna instalacja się nie powiodła. Spróbuj ponownie lub zobacz, jak zainstalować pakiet ręcznie."
+  },
+  {
+   "zh": "自动安装没有成功（错误 %1）。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "自動安裝沒有成功（錯誤 %1）。",
+   "en": "The automatic installation did not work (error %1).",
+   "ja": "自動インストールに失敗しました (エラー %1)。",
+   "ko": "자동 설치에 실패했습니다(오류 %1).",
+   "es": "La instalación automática no funcionó (error %1).",
+   "fr": "L’installation automatique a échoué (erreur %1).",
+   "de": "Die automatische Installation hat nicht geklappt (Fehler %1).",
+   "pt-BR": "A instalação automática não funcionou (erro %1).",
+   "ru": "Автоматическая установка не удалась (ошибка %1).",
+   "tr": "Otomatik kurulum başarısız oldu (hata %1).",
+   "pl": "Automatyczna instalacja się nie powiodła (błąd %1)."
   },
   {
    "zh": "自动对齐",
@@ -69591,6 +69831,36 @@
    "pl": "Na tym komputerze nie jest dostępna żadna metoda generowania klatek"
   },
   {
+   "zh": "这台电脑还没有安装，画面上的文字无法识别。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "這台電腦還沒有安裝，畫面上的文字無法識別。",
+   "en": "Not installed on this PC, so the text on the picture cannot be read.",
+   "ja": "この PC にはインストールされていないため、画面上の文字を認識できません。",
+   "ko": "이 PC에 설치되어 있지 않아 화면의 글자를 인식할 수 없습니다.",
+   "es": "No está instalado en este PC, así que no se puede leer el texto de la imagen.",
+   "fr": "Absent de ce PC : le texte de l’image ne peut pas être lu.",
+   "de": "Auf diesem PC nicht installiert, daher kann der Text im Bild nicht gelesen werden.",
+   "pt-BR": "Não está instalado neste PC, por isso o texto da imagem não pode ser lido.",
+   "ru": "На этом ПК не установлен, поэтому текст на изображении не распознаётся.",
+   "tr": "Bu bilgisayarda kurulu değil; görüntüdeki metin okunamıyor.",
+   "pl": "Nie jest zainstalowany na tym komputerze, więc tekstu na obrazie nie można odczytać."
+  },
+  {
+   "zh": "这台电脑还需要安装日语文字识别包，选择后可以一键安装。",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "這台電腦還需要安裝日語文字識別包，選擇後可以一鍵安裝。",
+   "en": " This PC also needs the Japanese text recognition pack; you can install it with one click after choosing the language.",
+   "ja": "この PC には日本語の文字認識パックも必要です。言語を選ぶとワンクリックでインストールできます。",
+   "ko": " 이 PC에는 일본어 텍스트 인식 팩도 필요합니다. 언어를 선택하면 한 번의 클릭으로 설치할 수 있습니다.",
+   "es": " Este PC también necesita el paquete de reconocimiento de texto en japonés; al elegir el idioma podrás instalarlo con un clic.",
+   "fr": " Ce PC a aussi besoin du module de reconnaissance de texte japonais ; vous pourrez l’installer en un clic après avoir choisi la langue.",
+   "de": " Dieser PC braucht außerdem das japanische Texterkennungspaket; nach der Sprachauswahl lässt es sich mit einem Klick installieren.",
+   "pt-BR": " Este PC também precisa do pacote de reconhecimento de texto em japonês; depois de escolher o idioma, você pode instalá-lo com um clique.",
+   "ru": " На этом ПК также нужен пакет распознавания японского текста; после выбора языка его можно установить одним нажатием.",
+   "tr": " Bu bilgisayara Japonca metin tanıma paketi de gerekir; dili seçtikten sonra tek tıkla kurabilirsiniz.",
+   "pl": " Ten komputer potrzebuje też japońskiego pakietu rozpoznawania tekstu; po wybraniu języka zainstalujesz go jednym kliknięciem."
+  },
+  {
    "zh": "这套参数需要重建管线，已回到上一套数值",
    "src": "src/engine/EngineController.cpp",
    "zh-TW": "這套參數需要重建管線，已回到上一套數值",
@@ -74044,6 +74314,21 @@
    "ru": "Разрешить настольные приложения в Windows Настройки → Конфиденциальность и безопасность → Микрофон",
    "tr": "Windows Ayarlar → Gizlilik ve güvenlik → Mikrofon bölümünde masaüstü uygulamalarına izin verin",
    "pl": "Zezwól aplikacjom klasycznym w Ustawienia systemu Windows → Prywatność i zabezpieczenia → Mikrofon"
+  },
+  {
+   "zh": "需要安装%1文字识别包",
+   "src": "qml/LiveTranslationDialog.qml",
+   "zh-TW": "需要安裝%1文字識別包",
+   "en": "The %1 text recognition pack is needed",
+   "ja": "%1の文字認識パックが必要です",
+   "ko": "%1 텍스트 인식 팩이 필요합니다",
+   "es": "Hace falta el reconocimiento de texto: %1",
+   "fr": "Reconnaissance de texte requise : %1",
+   "de": "Texterkennung wird benötigt: %1",
+   "pt-BR": "É necessário o reconhecimento de texto: %1",
+   "ru": "Нужно распознавание текста: %1",
+   "tr": "%1 metin tanıma paketi gerekli",
+   "pl": "Potrzebne rozpoznawanie tekstu: %1"
   },
   {
    "zh": "需要支持 DirectX 12 的硬件显卡",

@@ -195,8 +195,10 @@ void QmlPlayerBridge::tickSubtitles() {
     liveTranslation_->setOverlay(!gameSubEnabled() && i.prefInt("liveSubtitlePosition", 0) == 2, int(std::lround(overlayHold * 1000.0)),
                                 i.prefInt("liveOverlayMaxBlocks", 0)); // 0: no limit
     const bool screenText = !gameSubEnabled() && liveTranslation_->screenTextWanted();
+    const uint32_t requestBytes = liveTranslation_->provider() == LiveTranslation::MyMemory ? 480u : 900u; // (MyMemory takes 500)
     engine::ScreenTextOptions screenOptions;
     if (screenText) {
+        screenOptions.requestBytes = requestBytes;
         const QRectF r = liveTranslation_->screenTextRect();
         screenOptions.x = float(r.x()); screenOptions.y = float(r.y());
         screenOptions.w = float(r.width()); screenOptions.h = float(r.height());
@@ -235,6 +237,7 @@ void QmlPlayerBridge::tickSubtitles() {
     const bool captureText = liveTranslation_->captureActive();
     engine::ScreenTextOptions captureOptions;
     if (captureText) {
+        captureOptions.requestBytes = requestBytes;
         captureOptions.x = 0.0f; captureOptions.y = 0.0f; captureOptions.w = 1.0f; captureOptions.h = 1.0f;
         captureOptions.centeredOnly = false;
         captureOptions.language = liveTranslation_->screenTextLanguage().toStdWString();

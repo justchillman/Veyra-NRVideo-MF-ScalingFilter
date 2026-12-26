@@ -580,7 +580,7 @@ void ScreenTextCapture::State::run(){
         auto words=screentext::dropTallWords(std::move(reading.words));
         std::vector<screentext::Block> blocks;
         if(o.blocks&&frameWidth&&frameHeight)
-            blocks=screentext::groupBlocks(words,screentext::FrameMap{double(left),double(top),double(factor),double(frameWidth),double(frameHeight)},english,o.maxBlocks,o.loneLetters);
+            blocks=screentext::groupBlocks(words,screentext::FrameMap{double(left),double(top),double(factor),double(frameWidth),double(frameHeight)},english,o.maxBlocks,o.loneLetters,o.requestBytes);
         // the colour of each block's letters, from the picture the OCR read
         for(auto& b:blocks){
             bool lighter=false;
@@ -595,7 +595,7 @@ void ScreenTextCapture::State::run(){
         // the caption's text: made of the same blocks as the overlay on the source (whole sentences, one column after the other)
         std::wstring text;
         if(!o.blocks&&frameWidth&&frameHeight)
-            text=screentext::captionText(words,screentext::FrameMap{double(left),double(top),double(factor),double(frameWidth),double(frameHeight)},english,o.centeredOnly);
+            text=screentext::captionText(words,screentext::FrameMap{double(left),double(top),double(factor),double(frameWidth),double(frameHeight)},english,o.centeredOnly,o.requestBytes);
         else if(o.blocks)
             for(const auto& b:blocks){if(!text.empty())text+=L' ';text+=b.text;if(text.size()>300)break;} // (the settings' preview only)
         if(trackerEpoch!=generation){tracker.reset();blockTracker.reset();blockLooks.clear();blockGlyphs.clear();blockHome.clear();trackerEpoch=generation;}
@@ -1228,6 +1228,19 @@ void ScreenTextCapture::discarded(){
     if(s.pending<0)return;
     s.slots[size_t(s.pending)].state.store(0,std::memory_order_release);
     s.pending=-1;
+}
+
+bool screenTextLanguageInstalled(const std::wstring& tag){
+    const auto primary=primaryTag(tag.empty()?std::wstring(L"en"):tag);
+    try{
+        for(const auto& language:winrt::Windows::Media::Ocr::OcrEngine::AvailableRecognizerLanguages()){
+            const auto name=language.LanguageTag();
+            if(primaryTag(std::wstring(name.c_str(),name.size()))==primary)return true;
+        }
+    }catch(const winrt::hresult_error& e){
+        log::warn("screen-text",std::format("OCR languages hr=0x{:08X}",uint32_t(e.code())));
+    }
+    return false;
 }
 
 } // namespace veyra::engine

@@ -31,10 +31,49 @@ DialogLayer {
     // The area to read is outlined on the picture while this dialog is open (Area to read other than Whole picture).
     // Set by hand, not with a Binding: the dialog is created and destroyed by a Loader, and a destroyed Binding left the outline on the picture.
     function syncRegionPreview(on) { if (root.translation) root.translation.regionPreview = on }
-    onShownChanged: syncRegionPreview(shown)
-    Component.onCompleted: syncRegionPreview(shown)
+    onShownChanged: { syncRegionPreview(shown); if (shown && ocrPack) ocrPack.refresh() }
+    Component.onCompleted: { syncRegionPreview(shown); if (ocrPack) ocrPack.refresh() }
     Component.onDestruction: syncRegionPreview(false)
     readonly property rect customRegion: translation ? translation.customRegion : Qt.rect(0.08, 0.70, 0.84, 0.27)
+
+    // Text on the picture is read by Windows, which needs the OCR language of the source text (state: 0 idle, 1 installing, 2 failed, 3 restart).
+    readonly property var ocrPack: translation && translation.ocrPack ? translation.ocrPack : null
+    readonly property bool packNeeded: screenSource && ocrPack !== null && ocrPack.missing && ocrPack.installable
+    readonly property int packState: ocrPack ? ocrPack.state : 0
+    readonly property string sourceLanguageName: languageLabel(languages, translation && translation.sourceLanguage ? translation.sourceLanguage : "en")
+    function askForPack() {
+        if (!ocrPack) return
+        ocrPack.refresh()
+        if (packNeeded && packState !== 1) packPopup.offer()
+    }
+    onPackStateChanged: if (packNeeded && packState === 2) packPopup.explain()
+    // (the user may be adding the language in Windows Settings)
+    Timer { interval: 3000; repeat: true; running: root.shown && root.packNeeded; onTriggered: root.ocrPack.refresh() }
+    property VConfirm packPopup: VConfirm {
+        parent: root.dialogHost
+        objectName: "ocr-pack-popup"
+        cardWidth: 600
+        property bool manual: false
+        function offer() { manual = false; open() }
+        function explain() { manual = true; open() }
+        title: manual ? qsTr("手动安装%1文字识别包").arg(root.sourceLanguageName) : qsTr("需要安装%1文字识别包").arg(root.sourceLanguageName)
+        text: manual
+            ? (root.packState === 2 && root.ocrPack.errorCode.length ? qsTr("自动安装没有成功（错误 %1）。").arg(root.ocrPack.errorCode) + "\n\n" : "")
+              + qsTr("方法一：打开 Windows 设置 → 时间和语言 → 语言和区域 → 添加语言，选择%1并安装。").arg(root.sourceLanguageName) + "\n\n"
+              + qsTr("方法二：以管理员身份打开 PowerShell，运行下面的命令：") + "\n" + (root.ocrPack ? root.ocrPack.command : "") + "\n\n"
+              + qsTr("如果提示找不到源文件（0x800f081f），请重启电脑后再试一次；仍然失败时，先运行 DISM /Online /Cleanup-Image /RestoreHealth。")
+            : qsTr("Veyra 用 Windows 文字识别读取画面上的文字，这台电脑还没有%1的识别包。").arg(root.sourceLanguageName) + "\n\n"
+              + qsTr("点击“安装”后 Windows 会请求管理员权限，并从 Microsoft 下载安装，通常需要几分钟。安装期间可以继续使用 Veyra。")
+        rejectText: manual ? qsTr("关闭") : qsTr("稍后")
+        acceptText: manual ? qsTr("打开 Windows 设置") : qsTr("安装")
+        onAccepted: { if (manual) root.ocrPack.openWindowsSettings(); else root.ocrPack.install() }
+        VButton {
+            objectName: "ocr-pack-copy"
+            visible: root.packPopup.manual
+            text: qsTr("复制命令")
+            onClicked: root.ocrPack.copyCommand()
+        }
+    }
 
     readonly property bool useVeyraAudio: translation !== null && translation.recognitionSource === 0
     readonly property bool englishOnly: useVeyraAudio && translation.recognitionModel === 0
@@ -137,7 +176,7 @@ DialogLayer {
                 implicitWidth: 248
                 options: root.recognitionSources
                 value: root.languageLabel(options, String(root.source))
-                onPicked: id => { root.translation.recognitionSource = Number(id) }
+                onPicked: id => { root.translation.recognitionSource = Number(id); root.askForPack() }
             }
         }
         VRow {
@@ -310,10 +349,43 @@ DialogLayer {
             hintBelow: root.screenSource
             hint: root.screenSource ? qsTr("画面文字按此语言识别，“自动识别原文”按英语识别；其他语言需在 Windows 中安装对应语言。") : ""
             VSelect {
+                objectName: "live-translation-source-language"
                 enabled: !root.englishOnly
                 options: root.sourceLanguages
                 value: root.translation ? root.languageLabel(options, root.translation.sourceLanguage) : ""
-                onPicked: id => { root.translation.sourceLanguage = id }
+                onPicked: id => { root.translation.sourceLanguage = id; root.askForPack() }
+            }
+        }
+        DialogNote {
+            objectName: "ocr-pack-auto-note"
+            visible: root.supported && root.screenSource && root.translation.sourceLanguage === ""
+            text: qsTr("“自动识别原文”只读英文。要翻译日文，请把原文语言选为“日本語”。")
+                + (root.ocrPack && root.ocrPack.japaneseMissing ? qsTr("这台电脑还需要安装日语文字识别包，选择后可以一键安装。") : "")
+        }
+        VRow {
+            objectName: "ocr-pack-row"
+            visible: root.supported && root.packNeeded
+            label: qsTr("%1文字识别包").arg(root.sourceLanguageName)
+            hintBelow: true
+            hint: root.packState === 1 ? qsTr("正在安装，通常需要几分钟，可以继续使用 Veyra。")
+                : root.packState === 2 ? qsTr("自动安装没有成功。可以重试，或查看手动安装的方法。")
+                : root.packState === 3 ? qsTr("已安装。请重新打开 Veyra；如果仍不可用，请重启电脑。")
+                : qsTr("这台电脑还没有安装，画面上的文字无法识别。")
+            RowLayout {
+                spacing: 8
+                VButton {
+                    objectName: "ocr-pack-help"
+                    text: qsTr("手动安装")
+                    ghost: true
+                    visible: root.packState !== 1
+                    onClicked: root.packPopup.explain()
+                }
+                VButton {
+                    objectName: "ocr-pack-install"
+                    text: root.packState === 1 ? qsTr("正在安装…") : root.packState === 2 ? qsTr("重试") : qsTr("安装")
+                    enabled: root.packState !== 1
+                    onClicked: root.ocrPack.install()
+                }
             }
         }
         VRow {

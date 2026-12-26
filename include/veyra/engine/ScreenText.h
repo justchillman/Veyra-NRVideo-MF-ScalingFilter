@@ -177,11 +177,14 @@ int colorDistance(uint32_t a,uint32_t b); // largest difference of one channel
 // Blocks with no real text (numbers, scores, noise, scripts misread as Latin) are dropped.
 // At most maxBlocks are returned, the ones most worth translating (big, near the centre) first.
 std::vector<Block> groupBlocks(const std::vector<Word>& words,const FrameMap& map,bool english=true,size_t maxBlocks=12,
-                               size_t loneLetters=6); // a word by itself with fewer letters is a HUD label, not translated
+                               size_t loneLetters=6, // a word by itself with fewer letters is a HUD label, not translated
+                               size_t requestBytes=480); // Japanese and Chinese (three bytes a character): the longest text of one block
+// Japanese and Chinese (a reading with such characters, english false) have rules of their own in mergeReadings and groupBlocks: the OCR
+// reports every character as a word, there are no spaces, and furigana stand above the lines.
 // The text of a caption (a live translation that is not drawn over its source): the same blocks, put together in reading order. Sentences
 // when there are any (no button labels, no names beside them), as many of the most important ones as one request takes.
 // centredOnly: subtitles: the centred block of words, or a dialogue box that goes across the middle.
-std::wstring captionText(const std::vector<Word>& words,const FrameMap& map,bool english,bool centredOnly);
+std::wstring captionText(const std::vector<Word>& words,const FrameMap& map,bool english,bool centredOnly,size_t requestBytes=480);
 // Larger and nearer the middle of the picture first.
 double blockPriority(const Block& block);
 float blockIou(const Block& a,const Block& b);

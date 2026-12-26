@@ -106,10 +106,19 @@ QString sameLanguageCaption(const QString& text, const QString& source, const QS
     return converted;
 }
 
+bool unspaced(QChar c) {
+    const auto script = c.script();
+    return script == QChar::Script_Han || script == QChar::Script_Hiragana || script == QChar::Script_Katakana;
+}
+// How many gaps between words a text has; Japanese and Chinese have no spaces: about two characters make a word.
+qsizetype wordGaps(const QString& text) {
+    return text.count(u' ') + std::ranges::count_if(text, unspaced) / 2;
+}
+
 // The answer has no letter of the language asked for (an English reply where Thai was wanted): the model answered the text, or gave it back.
 // Only for languages with a script of their own, and not for a word or two (a name stays as it is).
 bool notInTargetScript(const QString& answer, const QString& text, const QString& target) {
-    if (text.count(u' ') < 2) return false;
+    if (wordGaps(text) < 2) return false;
     std::vector<QChar::Script> wanted;
     switch (QLocale(target).language()) {
     case QLocale::Thai: wanted = {QChar::Script_Thai}; break;
@@ -202,7 +211,7 @@ QByteArray chatRequest(const QString& text, const QStringList& context, const QS
         // Models with a thinking mode (Qwen3.5 based ones such as ChindaMT) would put the translation into reasoning_content and
         // leave content empty; other chat templates ignore this.
         request.insert(QStringLiteral("chat_template_kwargs"), QJsonObject{{"enable_thinking", false}});
-        request.insert(QStringLiteral("max_tokens"), int(std::min<qsizetype>(maxTokens, text.size() * 3 / 2 + 16)));
+        request.insert(QStringLiteral("max_tokens"), int(std::min<qsizetype>(maxTokens, text.size() * 3 / 2 + 16 + (std::ranges::count_if(text, unspaced) * 5) / 2))); // (a character of Japanese or Chinese becomes several letters)
     }
     return QJsonDocument(request).toJson(QJsonDocument::Compact);
 }
@@ -228,7 +237,7 @@ LiveTranslation::LiveTranslation(const QString& directory, QObject* parent)
     };
     overlay_.readMs = [](const QString& source, const QString& translation) -> int64_t {
         // a line somebody says: a few words or more, or something that ends like a sentence; not a page of text
-        const bool line = source.size() <= 240 && (source.count(u' ') >= 3 || (source.count(u' ') >= 1 && QStringView(u".!?\u2026\u3002\uFF01\uFF1F").contains(source.back())));
+        const bool line = source.size() <= 240 && (wordGaps(source) >= 3 || (wordGaps(source) >= 1 && QStringView(u".!?\u2026\u3002\uFF01\uFF1F\u300D\u300F").contains(source.back())));
         return line ? std::clamp<int64_t>(700 + 40 * translation.size(), 1000, 3500) : 0;
     };
     provider_ = std::clamp(settings_.value(QStringLiteral("provider"), int(Local)).toInt(), int(Local), int(MyMemory));
@@ -236,6 +245,7 @@ LiveTranslation::LiveTranslation(const QString& directory, QObject* parent)
     targetLanguage_ = settings_.value(QStringLiteral("target"), QLocale().bcp47Name()).toString();
     if (!sourceLanguage_.isEmpty() && !languageCode(sourceLanguage_)) sourceLanguage_ = QStringLiteral("en");
     if (provider_ == MyMemory && sourceLanguage_.isEmpty()) sourceLanguage_ = QStringLiteral("en");
+    ocrPack_.setLanguage(sourceLanguage_);
     if (targetLanguage_ == QLatin1String("zh")) targetLanguage_ = QStringLiteral("zh-CN");
     if (!languageCode(targetLanguage_)) targetLanguage_ = QStringLiteral("en");
     showOriginal_ = settings_.value(QStringLiteral("original"), true).toBool();
@@ -571,6 +581,7 @@ void LiveTranslation::setProvider(int value) {
     setEnabled(false);
     provider_ = value;
     if (provider_ == MyMemory && sourceLanguage_.isEmpty()) sourceLanguage_ = QStringLiteral("en");
+    ocrPack_.setLanguage(sourceLanguage_);
     settings_.setValue(QStringLiteral("provider"), value);
     settings_.setValue(QStringLiteral("source"), sourceLanguage_);
     configureAsr();
@@ -752,6 +763,7 @@ void LiveTranslation::setSourceLanguage(QString value) {
     if ((!value.isEmpty() && !languageCode(value)) || sourceLanguage_ == value) return;
     sourceLanguage_ = std::move(value);
     settings_.setValue(QStringLiteral("source"), sourceLanguage_);
+    ocrPack_.setLanguage(sourceLanguage_);
     resetCaption();
     configureAsr();
     emit changed();

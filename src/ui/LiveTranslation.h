@@ -3,6 +3,7 @@
 
 #include "CaptionPresenter.h"
 #include "LiveAsr.h"
+#include "OcrLanguagePack.h"
 #include "LiveSentences.h"
 #include "OverlayPresenter.h"
 #include <QCache>
@@ -57,6 +58,7 @@ class LiveTranslation final : public QObject {
     Q_PROPERTY(int skippedSentences READ skippedSentences NOTIFY changed)
     Q_PROPERTY(QString sourceLanguage READ sourceLanguage WRITE setSourceLanguage NOTIFY changed)
     Q_PROPERTY(QString targetLanguage READ targetLanguage WRITE setTargetLanguage NOTIFY changed)
+    Q_PROPERTY(QObject* ocrPack READ ocrPack CONSTANT) // OcrLanguagePack: the Windows language the screen text source needs
     Q_PROPERTY(bool showOriginal READ showOriginal WRITE setShowOriginal NOTIFY changed)
     Q_PROPERTY(QString apiBase READ apiBase WRITE setApiBase NOTIFY changed)
     Q_PROPERTY(QString apiModel READ apiModel WRITE setApiModel NOTIFY changed)
@@ -114,6 +116,7 @@ public:
     double averageTranslationMs() const { return averageTranslationMs_; }
     int skippedSentences() const { return skippedSentences_; }
     QString sourceLanguage() const;
+    QObject* ocrPack() { return &ocrPack_; }
     QString targetLanguage() const { return targetLanguage_; }
     bool showOriginal() const { return showOriginal_; }
     QString apiBase() const { return apiBase_; }
@@ -301,6 +304,7 @@ private:
     void prune(qint64 now);
 
     TranslationAssets assets_;
+    OcrLanguagePack ocrPack_;
     LiveAsr asr_;
     QSettings settings_;
     QNetworkAccessManager remoteNetwork_, localNetwork_;

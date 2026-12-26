@@ -23,12 +23,26 @@
 #include <cstdio>
 
 using veyra::ui::LiveTranslation;
+using veyra::ui::OcrLanguagePack;
 
 namespace {
 int failures = 0;
 void check(bool passed, const char* name) {
     std::printf("%s %s\n", passed ? "PASS" : "FAIL", name);
     if (!passed) ++failures;
+}
+
+void ocrLanguagePack() {
+    check(OcrLanguagePack::capability("ja") == "Language.OCR~~~ja-JP~0.0.1.0", "ocr pack: Japanese");
+    check(OcrLanguagePack::capability("th").isEmpty() && OcrLanguagePack::capability("\" & calc").isEmpty(), "ocr pack: only languages Windows has one for");
+    check(OcrLanguagePack::outcome(0, true) == OcrLanguagePack::Idle && OcrLanguagePack::outcome(3010, false) == OcrLanguagePack::RestartNeeded &&
+          OcrLanguagePack::outcome(0x800f081f, false) == OcrLanguagePack::Failed, "ocr pack: what the installer's exit code means");
+    OcrLanguagePack pack;
+    pack.setLanguage("th");
+    pack.refresh();
+    check(!pack.installable() && pack.command().isEmpty(), "ocr pack: nothing to install for Thai");
+    pack.setLanguage("ja");
+    check(pack.installable() && pack.command().contains("Language.OCR~~~ja-JP") && pack.state() == OcrLanguagePack::Idle, "ocr pack: the command to run by hand");
 }
 
 // LiveTranslation launches its own executable for the OS reader. In this test
@@ -1113,6 +1127,7 @@ int main(int argc, char** argv) {
         stressChecks(args[1], args[3], std::clamp(args[4].toInt(), 15, 270), std::clamp(args[5].toInt(), 0, 3000));
         return failures ? 1 : 0;
     }
+    ocrLanguagePack();
     sentenceChecks();
     speechHypothesisChecks();
     audioTapChecks();
