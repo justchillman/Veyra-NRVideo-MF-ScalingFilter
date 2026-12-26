@@ -25,6 +25,8 @@ and the affected files will be removed.
 - The update check (2.2.6-mf.5) asks this repository's latest Release and only announces it; since 2.2.7-mf.2 in a pop-up whose button opens
   the Release page. In-app installing and launcher cleanup stay disabled.
 - 2.2.7-mf.2: the C, S and V keys also work with a Thai (or other non-Latin) keyboard layout; "Report a problem" opens this repository.
+- 2.2.7-mf.3: Live translation reads Japanese text on the picture (Windows OCR; Veyra can install the Windows Japanese OCR pack after you
+  confirm it). The source languages for text on the picture are Detect (reads English), English and Japanese.
 - Fix: non-ASCII media paths opened from the command line.
 - Preview scaling: 16 filters with independent strength, including Anime4K CNN and retro filters.
   See `app/docs/PRESENTATION_SCALING_FILTERS.md` and `app/THIRD_PARTY_NOTICES.md`.

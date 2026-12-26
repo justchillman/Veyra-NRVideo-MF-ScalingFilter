@@ -24,6 +24,8 @@ licences and notices remain in the resulting folder.
   the Release page). In-app installing and launcher cleanup are disabled so the fork cannot be
   replaced by an upstream package.
 - 2.2.7-mf.2: the C, S and V keys also work with a Thai (or other non-Latin) keyboard layout; "Report a problem" opens this repository.
+- 2.2.7-mf.3: Live translation reads Japanese text on the picture (Windows OCR; Veyra can install the Windows Japanese OCR pack after you
+  confirm it). The source languages for text on the picture are Detect (reads English), English and Japanese.
 - Fix: media paths with non-ASCII characters opened from the command line.
 - Preview scaling: 16 filters with independent strength, including Anime4K CNN and retro filters.
   See `app/docs/PRESENTATION_SCALING_FILTERS.md` and `app/THIRD_PARTY_NOTICES.md`.
