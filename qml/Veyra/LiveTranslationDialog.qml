@@ -150,14 +150,16 @@ DialogLayer {
     ]
     readonly property var languages: [
         {id: "zh-CN", label: qsTr("简体中文")}, {id: "zh-TW", label: qsTr("繁體中文")},
-        {id: "en", label: "English"}, {id: "ja", label: "日本語"}, {id: "ko", label: "한국어"},
+        {id: "en", label: "English"}, {id: "ja", label: "日本語 (Japan)"}, {id: "ko", label: "한국어"},
         {id: "fr", label: "Français"}, {id: "de", label: "Deutsch"}, {id: "es", label: "Español"},
         {id: "pt-BR", label: "Português (Brasil)"}, {id: "ru", label: "Русский"}, {id: "tr", label: "Türkçe"},
         {id: "it", label: "Italiano"}, {id: "ar", label: "العربية"},
         {id: "th", label: "ไทย"}, {id: "vi", label: "Tiếng Việt"}
     ]
-    readonly property var sourceLanguages: provider === 2 ? languages :
-        [{id: "", label: qsTr("自动识别原文") }].concat(languages)
+    // Text on the picture: only the languages its reader is made for (LiveTranslation::screenTextLanguage). Speech has them all.
+    readonly property var readableLanguages: screenSource ? languages.filter(l => l.id === "en" || l.id === "ja") : languages
+    readonly property var sourceLanguages: provider === 2 ? readableLanguages :
+        [{id: "", label: qsTr("自动识别原文") }].concat(readableLanguages)
     function languageLabel(options, value) {
         return options.find(option => option.id === value)?.label || value
     }

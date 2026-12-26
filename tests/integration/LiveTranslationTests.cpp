@@ -471,6 +471,16 @@ void screenChecks(const QString& root) {
     translation.setTargetLanguage(QStringLiteral("ar"));
     translation.setEnabled(true);
     check(translation.enabled() && translation.screenTextWanted(), "enabled source asks the engine to read the picture");
+    translation.setSourceLanguage(QStringLiteral("ko"));
+    check(translation.screenTextLanguage() == QStringLiteral("en") && translation.sourceLanguage().isEmpty(), "a language the picture is not read in counts as auto");
+    translation.setRecognitionSource(LiveTranslation::VeyraAudio);
+    translation.setRecognitionModel(1);
+    check(translation.sourceLanguage() == QStringLiteral("ko"), "and is kept for speech");
+    translation.setRecognitionModel(0);
+    translation.setRecognitionSource(LiveTranslation::ScreenText);
+    translation.setSourceLanguage(QStringLiteral("ja"));
+    check(translation.screenTextLanguage() == QStringLiteral("ja") && translation.sourceLanguage() == QStringLiteral("ja"), "Japanese is read");
+    translation.setSourceLanguage({});
     check(translation.screenTextLanguage() == QStringLiteral("en") && translation.screenTextCentered()
           && translation.screenTextRect().bottom() > 0.9, "auto source reads English in the centred bottom band");
     translation.setPlayback(7, true, false);

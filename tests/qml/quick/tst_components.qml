@@ -298,7 +298,15 @@ Item {
             const language = findChild(dialog, "live-translation-source-language")
             const row = findChild(dialog, "ocr-pack-row"), note = findChild(dialog, "ocr-pack-auto-note")
             verify(language && row && note && popup)
+            // speech: every language; text on the picture: those it can be read in; the target: every language
+            const target = findChild(dialog, "live-translation-target")
+            t.recognitionSource = 0
+            compare(language.options.length, 16)
             t.recognitionSource = 2
+            compare(language.options.map(o => o.id).join(), ",en,ja")
+            compare(language.options[2].label, "日本語 (Japan)")
+            compare(target.options.length, 15)
+            compare(target.options.find(o => o.id === "ja").label, "日本語 (Japan)")
             t.sourceLanguage = ""
             tryCompare(note, "visible", true)
             const missing = note.text

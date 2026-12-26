@@ -246,7 +246,7 @@ LiveTranslation::LiveTranslation(const QString& directory, QObject* parent)
     targetLanguage_ = settings_.value(QStringLiteral("target"), QLocale().bcp47Name()).toString();
     if (!sourceLanguage_.isEmpty() && !languageCode(sourceLanguage_)) sourceLanguage_ = QStringLiteral("en");
     if (provider_ == MyMemory && sourceLanguage_.isEmpty()) sourceLanguage_ = QStringLiteral("en");
-    ocrPack_.setLanguage(sourceLanguage_);
+    ocrPack_.setLanguage(screenTextLanguage());
     if (targetLanguage_ == QLatin1String("zh")) targetLanguage_ = QStringLiteral("zh-CN");
     if (!languageCode(targetLanguage_)) targetLanguage_ = QStringLiteral("en");
     showOriginal_ = settings_.value(QStringLiteral("original"), true).toBool();
@@ -438,7 +438,8 @@ bool LiveTranslation::screenTextCentered() const {
 
 // OCR needs a language; "auto" reads English, the usual language of game text.
 QString LiveTranslation::screenTextLanguage() const {
-    return sourceLanguage_.isEmpty() ? QStringLiteral("en") : sourceLanguage_;
+    // Only the languages the reader is made for (LiveTranslationDialog.qml offers the same ones). Another one, chosen for speech, is kept for that.
+    return sourceLanguage_ == QLatin1String("ja") ? sourceLanguage_ : QStringLiteral("en");
 }
 
 int LiveTranslation::screenTextIntervalMs() const {
@@ -447,6 +448,8 @@ int LiveTranslation::screenTextIntervalMs() const {
 
 QString LiveTranslation::sourceLanguage() const {
     if (recognitionSource_ == VeyraAudio && recognitionModel_ == asr::Parakeet) return QStringLiteral("en");
+    if (recognitionSource_ == ScreenText && !sourceLanguage_.isEmpty() && sourceLanguage_ != screenTextLanguage())
+        return provider_ == MyMemory ? QStringLiteral("en") : QString{};
     return sourceLanguage_;
 }
 
@@ -582,7 +585,7 @@ void LiveTranslation::setProvider(int value) {
     setEnabled(false);
     provider_ = value;
     if (provider_ == MyMemory && sourceLanguage_.isEmpty()) sourceLanguage_ = QStringLiteral("en");
-    ocrPack_.setLanguage(sourceLanguage_);
+    ocrPack_.setLanguage(screenTextLanguage());
     settings_.setValue(QStringLiteral("provider"), value);
     settings_.setValue(QStringLiteral("source"), sourceLanguage_);
     configureAsr();
@@ -764,7 +767,7 @@ void LiveTranslation::setSourceLanguage(QString value) {
     if ((!value.isEmpty() && !languageCode(value)) || sourceLanguage_ == value) return;
     sourceLanguage_ = std::move(value);
     settings_.setValue(QStringLiteral("source"), sourceLanguage_);
-    ocrPack_.setLanguage(sourceLanguage_);
+    ocrPack_.setLanguage(screenTextLanguage());
     resetCaption();
     configureAsr();
     emit changed();
