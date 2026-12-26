@@ -894,6 +894,8 @@ void japanese() {
     check(found.size() == 1 && found[0].text == L"200年前の話", "japanese: a number whose digits are reported one by one");
     found = blocksOf(all({line(L"用語確認", 400, 800, 0), {Word{L"②", {540, 799, 34, 34}, 0}}, line(L"戻る", 580, 800, 0)}));
     check(found.size() == 2, "japanese: a button's icon parts two labels");
+    found = blocksOf(all({line(L"用語確認", 400, 800, 0), {Word{L"3", {540, 798, 35, 35}, 0}}, line(L"戻る", 580, 800, 0)}));
+    check(found.size() == 2, "japanese: also one that was read as a digit");
     found = blocksOf(all({line(L"謁見", 400, 500, 0), line(L"凶異", 400, 640, 0), line(L"足音", 400, 780, 0)}));
     check(found.size() == 3, "japanese: labels the OCR took for one line are apart");
     found = blocksOf(all({line(L"石化現象が起きた。それは", 400, 500, 0), {Word{L"ZR", {2000, 500, 26, 19}, 1}}}));
@@ -923,6 +925,10 @@ void japanese() {
     check(t.shown().size() == 1 && t.shown()[0].text == one, "japanese: settled");
     t.feed({block(L"国王は、隣国が戦の備えを整えつつあると告ける。")}, true, 1600);
     check(t.shown()[0].text == one, "japanese: one misread changes nothing");
+    BlockTracker soften;
+    for (int i = 0; i < 4; ++i) soften.feed({block(L"ストーリーを選んでくたさい")}, true, i * 400);
+    for (int i = 4; i < 12; ++i) soften.feed({block(i % 3 ? L"ストーリーを選んでくたさい" : L"ストーリーを選んでください")}, true, i * 400);
+    check(soften.shown().size() == 1 && soften.shown()[0].text == L"ストーリーを選んでください", "japanese: a voicing mark seen twice is there");
     for (int i = 5; i < 9; ++i) t.feed({block(two)}, true, i * 400);
     check(t.shown().size() == 1 && t.shown()[0].text == two, "japanese: the next line of the dialogue takes its place");
     check(partialOf(L"隣国が戦の備えを", one) && !partialOf(L"会談は物別れに", one), "japanese: a part of a line");

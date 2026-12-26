@@ -527,7 +527,7 @@ Merged mergeCharacters(const std::vector<std::vector<Word>>& all,size_t lead){
         // a Latin word that lost a letter at an end ("eo" for "Leo")
         if(!agreed&&w.text.size()>=2&&std::all_of(w.text.begin(),w.text.end(),asciiAlpha))for(size_t r=0;r<readings.size()&&!agreed;++r)for(const auto& o:readings[r]){
             if(r==baseAt||o.text.size()!=w.text.size()+1||o.text.find(w.text)==std::wstring::npos||!std::all_of(o.text.begin(),o.text.end(),asciiAlpha)||
-               !meets(o,w)||std::any_of(base.begin(),base.end(),[&](const Word& x){return hasCjk(x.text)&&meets(o,x);}))continue;
+               !meets(o,w)||std::any_of(base.begin(),base.end(),[&](const Word& x){return !(core(x.text).empty()&&!isCjk(x.text[0]))&&sameRow(o.rect,x.rect)&&overlapX(o.rect,x.rect)>0.25*std::min(o.rect.w,x.rect.w)&&x.rect.x!=w.rect.x;}))continue;
             w.text=o.text;w.rect=o.rect;agreed=true;break;
         }
         count(w,agreed);
@@ -1362,7 +1362,7 @@ std::vector<Block> groupCharacters(const std::vector<Word>& read,const FrameMap&
                 // The picture of a button before what it does ("\u24B7 \u623B\u308B"): it is no text, and the next label begins there.
                 const wchar_t c=w.text.size()==1?w.text[0]:L' ';
                 const bool alone=(!i||!asciiAlnum(row[i-1].text.empty()?L' ':row[i-1].text.back()))&&(i+1>=row.size()||!asciiAlnum(row[i+1].text.empty()?L' ':row[i+1].text.front()));
-                if((c>=0x2460&&c<=0x24FF)||(alone&&contains(L"0OoQ\u3007",c)&&w.rect.w*10>=w.rect.h*9&&w.rect.h>median(sizes))){flush();cur.label=true;continue;}
+                if((c>=0x2460&&c<=0x24FF)||(alone&&((asciiAlnum(c)&&!contains(L"MWmw",c))||c==L'\u3007')&&w.rect.w*10>=w.rect.h*9&&w.rect.h>median(sizes))){flush();cur.label=true;continue;}
                 if(!cur.chars.empty()&&double(w.rect.x)>end+gap)flush();
                 end=cur.chars.empty()?double(w.rect.x)+w.rect.w:std::max(end,double(w.rect.x)+w.rect.w);
                 cur.chars.push_back(std::move(w));
@@ -1453,9 +1453,12 @@ std::vector<Block> groupCharacters(const std::vector<Word>& read,const FrameMap&
             const bool cjk=hasCjk(text);
             // an ornament read as strokes ("\u30C8\u30CB\u4E8C"): numbers do not stand in so short a katakana word
             bool strokes=false;
-            if(letters<=3)for(size_t i=0;i+1<text.size();++i)strokes=strokes||(isKatakana(text[i])&&contains(/* i18n: bilingual */ L"\u4E00\u4E8C\u4E09",text[i+1]));
+            if(letters-size_t(std::count(text.begin(),text.end(),L'\u30FC'))<=3)for(size_t i=0;i+1<text.size();++i)strokes=strokes||(isKatakana(text[i])&&contains(/* i18n: bilingual */ L"\u4E00\u4E8C\u4E09",text[i+1]));
+            // parts of characters that are no text by themselves: the ornaments of a frame
+            const bool parts=letters<=10&&std::any_of(text.begin(),text.end(),[](wchar_t c){return contains(/* i18n: bilingual */ L"\u51AB\u5196\u4EA0\u51F5\u52F9\u531A\u5369\u53B6\u5902\u5B80\u5DDB\u5E7A\u5EF4\u5EFE\u5F50\u5F61\u5F73\u4E36\u4E85",c);});
+            if(part.size()==1&&letters<10)while(!text.empty()&&contains(L"\u3001,",text.back()))text.pop_back();
             // (Latin letters by themselves on such a screen: a button, "HP")
-            if(letters>=2&&letters*2>solid&&!strokes&&(cjk||(letters>=loneLetters&&looksLikeWords(text)))){
+            if(letters>=2&&letters*2>solid&&!strokes&&!parts&&(cjk||(letters>=loneLetters&&looksLikeWords(text)))){
                 b.text=text;b.lines=uint32_t(part.size());
                 b.u0=float(clamp01((map.cropX+x0*map.scale)/map.frameW));b.v0=float(clamp01((map.cropY+y0*map.scale)/map.frameH));
                 b.u1=float(clamp01((map.cropX+x1*map.scale)/map.frameW));b.v1=float(clamp01((map.cropY+y1*map.scale)/map.frameH));
@@ -2050,6 +2053,8 @@ bool BlockTracker::takeReading(Entry& e,const std::wstring& text)const{
             for(const auto& [t,n]:said[k])if(t==have[k])own=n;
             for(const auto& [t,n]:said[k]){
                 if(lowered(core(t))==lowered(core(have[k])))continue;
+                if(voicedOf(have[k],t))continue; // (a lost voicing mark is no other reading)
+                if(voicedOf(t,have[k])){if(n>=2){better[k]=t;own=n;other=true;}continue;}
                 const int is=strangeIn(t),was=strangeIn(better[k]);
                 // (fewer strange letters only because some were not read: "Farore" is no better than "Farore's")
                 if(is&&core(t).size()<core(have[k]).size()&&lowered(core(have[k])).find(lowered(core(t)))!=std::wstring::npos)continue;

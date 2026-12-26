@@ -237,7 +237,8 @@ LiveTranslation::LiveTranslation(const QString& directory, QObject* parent)
     };
     overlay_.readMs = [](const QString& source, const QString& translation) -> int64_t {
         // a line somebody says: a few words or more, or something that ends like a sentence; not a page of text
-        const bool line = source.size() <= 240 && (wordGaps(source) >= 3 || (wordGaps(source) >= 1 && QStringView(u".!?\u2026\u3002\uFF01\uFF1F\u300D\u300F").contains(source.back())));
+        // (a character of Japanese or Chinese says as much as two or three letters)
+        const bool line = source.size() + std::ranges::count_if(source, unspaced) * 3 / 2 <= 240 && (wordGaps(source) >= 3 || (wordGaps(source) >= 1 && QStringView(u".!?\u2026\u3002\uFF01\uFF1F\u300D\u300F").contains(source.back())));
         return line ? std::clamp<int64_t>(700 + 40 * translation.size(), 1000, 3500) : 0;
     };
     provider_ = std::clamp(settings_.value(QStringLiteral("provider"), int(Local)).toInt(), int(Local), int(MyMemory));
