@@ -24,7 +24,7 @@
 <!-- veyra-creator-and-tutorials:end -->
 
 <!-- veyra-main-pr-integration -->
-**Veyra-NRVideo-MF 2.2.7-mf.2** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.7-mf.2) · based on [Veyra 2.2.7](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.7)
+**Veyra-NRVideo-MF 2.2.7-mf.3** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.7-mf.3) · based on [Veyra 2.2.7](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.7)
 
 **Already using 2.2.5 RadioSub?** Keep your `GameSub` folder. [Upgrade without downloading the libraries again](#radiosub-upgrade).
 
@@ -94,7 +94,7 @@ This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRV
 - **Capture SDR transfer:** Auto (preserves the existing capture behaviour), sRGB, BT.709 and BT.1886 (ideal-black gamma 2.4). This setting does not apply to video files or override HDR transfer metadata.
 - **Scaling Filters:** 16 preview filters with independent 0–200% strength, including Anime4K CNN and retro pixel-art scalers. Works after AI Super Resolution even when the SR output already fills the display. See [Scaling Filters for console capture](#scaling-filters-for-console-capture).
 - **Capture SDR debanding:** reduce visible banding in gradients with adjustable strength (0–200%, default 35% when enabled).
-- **Live OCR translation and the C shortcut:** translate detected text over its original position, continuously or on demand. See [Live translation and one-shot screen translation](#live-translation-and-one-shot-screen-translation).
+- **Live OCR translation and the C shortcut:** translate detected English or Japanese text over its original position, continuously or on demand. See [Live translation and one-shot screen translation](#live-translation-and-one-shot-screen-translation).
 - **Performance and stability:** selected 2.2.6 changes include DirectML graph replay for VFG, steadier 2× scheduling for supported fixed-refresh capture, preservation of NR/VFG history during continuous preview-clock corrections, more responsive idle controls and a faster QML cache check. See the [port notes and test limits](plan/UPSTREAM_2.2.6_PERF_PORT_2026-12-20.md) and [capture-backend measurements](#measured-results-capture-backends).
 - **More 2.2.6 backports:** NR anti-flicker tier follows the pass that runs, centred chroma siting for YUY2/UYVY/YVYU (also from Media Foundation), a stale move marker no longer pins a fullscreen buffer, interlaced MPEG-2 field handling and AC-3 recovery after a seek for local files, and scoped restore of presets, VFG, enhancement, audio and export choices across restarts. Details: [backport notes](plan/UPSTREAM_2.2.6_COMPAT_PORT_2026-12-21.md).
 - **Updates:** each start checks this repository's latest Release once, in the background. If it is newer, a pop-up shows the new version; its button opens the Release page in the browser. Nothing is downloaded or installed by the app, and the launcher's update/cleanup logic stays disabled so an upstream package cannot replace this fork. Versions up to 2.2.6-mf.4 do not have this check.
@@ -158,7 +158,7 @@ DirectShow has no 4K60 NV12 mode on this card. The DirectShow "device → callba
 
 Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately. The **NVIDIA** package is the tested one. An **AMD** package is provided too, but it **has not been tested on an AMD GPU**: the maintainer has no AMD card, so please [report](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/issues) how it works for you.
 
-1. Download `Veyra-MF-2.2.7-mf.2-NVIDIA-win64-portable.zip` (or `Veyra-MF-2.2.7-mf.2-AMD-win64-portable.zip`, untested) from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt` (AMD: `SHA256SUMS-AMD.txt`).
+1. Download `Veyra-MF-2.2.7-mf.3-NVIDIA-win64-portable.zip` (or `Veyra-MF-2.2.7-mf.3-AMD-win64-portable.zip`, untested) from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt` (AMD: `SHA256SUMS-AMD.txt`).
 2. Extract to a **new folder** and run `Veyra.exe`. Do not extract over an existing Veyra folder.
 3. Alternative: use the small overlay ZIP with `Apply-Veyra-MF-Overlay.ps1` and the official upstream 2.2.7 ZIP for the same GPU vendor.
 
@@ -199,6 +199,7 @@ Choose a supported FG backend/multiplier and check cadence, display sync, low-qu
 ### Live translation and one-shot screen translation
 
 - **Live:** In **Live translation**, select the on-screen text source and **Overlay on source** to place translations over the original text. Choose **Whole picture**, a subtitle band or **Custom Area**. The settings dialog outlines the read area on the preview and can be dragged by its title bar. Moving text can be followed, and animated dots mark blocks waiting for translation. Press **S** to hide or show live translations.
+- **Languages read on the picture:** English and Japanese (since 2.2.7-mf.3). For Japanese, set **Source language** to **日本語 (Japan)**; **Detect source language** reads English only. Japanese needs the Windows Japanese OCR pack: Veyra offers to install it when it is missing. Vertical text is not supported.
 - **Sentences and dialogues:** The lines of a sentence are translated as one text, in every read area, as a caption or over the source. When a dialogue changes faster than it can be translated, its lines are queued and shown in order. For fast dialogue, a subtitle band or **Custom Area** is read more often than **Whole picture**.
 - **On demand:** Press **C** to translate the current picture once, even with live translation off. If live OCR is reading part of the picture, **C** skips its area to avoid duplicate boxes. When live OCR is already reading **Whole picture**, **C** is unavailable.
 - **Display time:** Adjust **Screen translation display time** separately from the live overlay’s **Keep translation after source disappears** setting. A tap starts the timer when the translation appears. If you hold **C** while it appears, the timer starts when you release the key. Shortcuts can be changed in **Settings → Shortcuts**.

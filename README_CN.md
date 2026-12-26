@@ -28,7 +28,7 @@
 <!-- veyra-main-pr-integration -->
 > **非官方分支 / Unofficial fork：** 本仓库是基于 [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.7 的 **Veyra-NRVideo-MF-ScalingFilter**，由 `justchillman` 维护，不是官方 Veyra，也未获上游作者认可。仅从[本分支 Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases) 下载并核对 `SHA256SUMS.txt`。
 
-**Veyra-NRVideo-MF 2.2.7-mf.2** · [下载和发行说明](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.7-mf.2)
+**Veyra-NRVideo-MF 2.2.7-mf.3** · [下载和发行说明](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.7-mf.3)
 
 本分支新增 Media Foundation 采集（NV12、YUY2、RGB24、MJPEG；维护者在 LCC5046B 上以 1080p60 测试，未测量延迟或 CPU 占用）；不含 PS5/PS4 Remote Play、Xbox 与 PC（Moonlight）串流；启动时仅提示本仓库的新版本，请从 Releases 手动更新；基于官方 2.2.7 便携包（NVIDIA；AMD 包未经实卡测试）。实测（单卡单机，仅供参考）：4K60 下 MF NV12 的 Veyra 进程 CPU 约比 DirectShow MJPEG 低 2.6 倍（约 0.40 对 1.07 个核心），显示均为 60 fps 且无丢帧，但整机 CPU 无可测差异；4K60 下不建议使用 MF MJPEG（实测丢帧、1% low 偏低）。详见 [英文说明](README.md#measured-results-capture-backends)。上游 runtime 原样包含，本分支未独立审计其再分发权利。详见 [英文说明](README.md)。
 
@@ -53,7 +53,7 @@ Windows 视频、图片、采集卡与串流增强工具。在同一处理链组
 
 **Veyra Windows 免安装软件包累计下载 17.8 万+ 次**（截至 2026-11-18 美西时间，178,996 次，包含早期 `.7z` 软件包及虚拟摄像头版本）；**GitHub Release 全部附件累计下载 21.4 万+ 次**（214,277 次，包含源码包、校验文件及图片等）。[GitHub Releases](https://github.com/Likely7/Veyra-NRVideo/releases) · 下载次数不是独立用户数。
 
-[下载本分支 2.2.7-mf.2](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.7-mf.2) · [📖 英文使用文档 / GitHub Wiki](https://github.com/Likely7/Veyra-NRVideo/wiki) · [完整更新（中文/English）](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.4) · [反馈](https://github.com/Likely7/Veyra-NRVideo/issues)
+[下载本分支 2.2.7-mf.3](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.7-mf.3) · [📖 英文使用文档 / GitHub Wiki](https://github.com/Likely7/Veyra-NRVideo/wiki) · [完整更新（中文/English）](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.4) · [反馈](https://github.com/Likely7/Veyra-NRVideo/issues)
 
 
 **本机新增效果开销示例：** RTX5070，4K标准测试抗锯齿FXAA约0.15ms、SMAA/MLAA约0.30ms；最终网格美颜一张脸1080p约0.93ms、4K约1.42ms。不同素材/显卡会变化；AMD新模型没有本机实卡性能百分比。[条件与限制](docs/history/releases/RELEASE_NOTES_2.1.0.md)。
